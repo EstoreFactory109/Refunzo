@@ -1,6 +1,7 @@
 # Client (web) CI/CD (one repository: this workflow only runs for changes under client/)
 #   pull request      -> typecheck + tests + build + the production image is built (not pushed)
-#   push to main      -> the same, then the image is pushed to GHCR and deployed to the `staging` environment
+#   push to main      -> the same, then the image is pushed to Amazon ECR and deployed to the `staging` environment
+# AWS access is keyless (GitHub OIDC): repository variables AWS_ROLE_ARN and AWS_REGION, no AWS secrets.
 #   manual run        -> optional `rollback_tag`: deploy an image that was built earlier (skips tests and build)
 # The server stack must already be running on the host (it creates the Docker network the web container joins).
 # One-time setup (secrets, host, environment): server/docs/CICD.md
@@ -21,6 +22,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  ECR_REPOSITORY: refunds-client
 
 defaults:
   run:
@@ -59,21 +63,25 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      packages: write
+      id-token: write   # lets the job exchange its GitHub OIDC token for AWS credentials
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - name: Log in to GHCR
+      - name: Configure AWS credentials
         if: ${{ github.event_name != 'pull_request' }}
-        uses: docker/login-action@v3
+        uses: aws-actions/configure-aws-credentials@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: aws-actions/amazon-ecr-login@v2
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository }}
+          # a pull request only builds (never pushes), so the registry part is just a placeholder there
+          images: ${{ steps.login-ecr.outputs.registry || 'local' }}/${{ env.ECR_REPOSITORY }}
           tags: |
             type=sha,prefix=sha-,format=long
             type=raw,value=latest,enable={{is_default_branch}}
@@ -105,6 +113,7 @@ jobs:
         working-directory: .
     permissions:
       contents: read
+      id-token: write
     concurrency:
       group: deploy-client-staging
       cancel-in-progress: false
@@ -115,15 +124,24 @@ jobs:
       DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
       DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
       ROLLBACK_TAG: ${{ inputs.rollback_tag }}
-      GHCR_USER: ${{ github.actor }}
-      GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
     steps:
       - uses: actions/checkout@v4
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Find the ECR registry
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
       - name: Work out the image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
-          repo="$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           tag="${ROLLBACK_TAG:-sha-$GITHUB_SHA}"
-          echo "IMAGE=ghcr.io/$repo:$tag" >> "$GITHUB_ENV"
+          echo "REGISTRY=$REGISTRY" >> "$GITHUB_ENV"
+          echo "IMAGE=$REGISTRY/$ECR_REPOSITORY:$tag" >> "$GITHUB_ENV"
       - name: Prepare ssh
         run: |
           install -m 700 -d ~/.ssh
@@ -133,10 +151,10 @@ jobs:
       - name: Copy the compose file
         run: |
           scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes client/docker-compose.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/docker-compose.yml"
-      - name: Let the host pull from GHCR (token lives for this run only)
+      - name: Let the host pull from ECR (the token is valid for 12 hours and is never stored in a file here)
         run: |
-          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            "docker login ghcr.io -u '$GHCR_USER' --password-stdin"
+          aws ecr get-login-password --region "$AWS_REGION" | ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "docker login --username AWS --password-stdin '$REGISTRY'"
       - name: Deploy, wait until healthy, roll back if not
         run: |
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \

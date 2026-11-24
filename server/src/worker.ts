@@ -1,5 +1,6 @@
 import { Redis } from 'ioredis';
 import { buildContainer } from './container.js';
+import { checkDatabase, formatDbCheck } from './db/connection.js';
 import { HttpLwaClient } from './integrations/lwa.js';
 import { nodeHttp } from './integrations/rawHttp.js';
 import { SpApiClient, createStsRoleAssumer } from './integrations/spapi.js';
@@ -10,6 +11,7 @@ import type { PipelineDeps } from './workers/tokenPipeline.js';
 
 const c = await buildContainer();
 const { env } = c;
+void checkDatabase(c.pool).then((r) => (r.ok ? console.log : console.error)(formatDbCheck(env, r)));
 const connection = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
 const queues = createQueues(connection);
 const log = (m: string) => console.log(`${new Date().toISOString()} ${m}`);

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Runs ON the deployment host (the workflow pipes it through ssh).
-#   usage: remote-deploy.sh <IMAGE_VAR> <IMAGE> "<SERVICES>" <DEPLOY_DIR>
-#   e.g.   remote-deploy.sh SERVER_IMAGE ghcr.io/acme/refunds-server:sha-abc "api worker" /opt/refunds/server
+#   usage: remote-deploy.sh <IMAGE_VAR> <IMAGE> "<SERVICES>" <DEPLOY_DIR> ["<CHECK>"]
+#   e.g.   remote-deploy.sh SERVER_IMAGE 123456789012.dkr.ecr.us-west-2.amazonaws.com/refunds-server:sha-abc "api worker" /opt/refunds/server "api node dist/dbCheck.js"
 # Starts the new image, waits until every service is healthy / running, and goes back to the last good image if it is not.
+# CHECK (optional) = "<service> <command>", run inside that container once everything is healthy (the server uses it to test the database).
 set -euo pipefail
 
-IMAGE_VAR="$1"; IMAGE="$2"; SERVICES="$3"; DIR="$4"
+IMAGE_VAR="$1"; IMAGE="$2"; SERVICES="$3"; DIR="$4"; CHECK="${5:-}"
 cd "$DIR"
 
 STATE=".last_good_${IMAGE_VAR}"
@@ -56,6 +57,15 @@ if [ "$failed" -eq 0 ]; then
   docker image prune -f >/dev/null
   docker compose ps
   echo "Deployed $IMAGE"
+  if [ -n "$CHECK" ]; then
+    echo "---- post-deploy check: $CHECK ----"
+    # no rollback here: the image is healthy, so a failure points outside it (database down, network, .env.production)
+    # shellcheck disable=SC2086
+    if ! docker compose exec -T $CHECK; then
+      echo "::error::post-deploy check failed ($CHECK); the new version keeps running"
+      exit 1
+    fi
+  fi
   exit 0
 fi
 

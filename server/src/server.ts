@@ -1,8 +1,11 @@
 import { IoRedisSessionStore } from './http/redisSessionStore.js';
 import { createApp } from './http/app.js';
 import { buildContainer } from './container.js';
+import { checkDatabase, formatDbCheck } from './db/connection.js';
 
 const c = await buildContainer();
+// logged only (the API still starts): the deploy script runs the same check and fails the deploy if MySQL is unreachable
+void checkDatabase(c.pool).then((r) => (r.ok ? console.log : console.error)(formatDbCheck(c.env, r)));
 const app = createApp(c.deps, {
   basePath: c.env.API_BASE_PATH,
   sessionSecret: c.env.SESSION_SECRET,
