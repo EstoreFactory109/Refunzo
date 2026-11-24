@@ -1,0 +1,169 @@
+import { and, eq, getTableColumns, isNull, or, sql } from 'drizzle-orm';
+import { guidEq, newGuid } from '../common/guid.js';
+import { isNullOrWhiteSpace } from '../common/dotnetString.js';
+import type { PasswordCrypto } from '../common/encryption.js';
+import { argon2Hasher, type PasswordHasher } from '../common/passwordHash.js';
+import { toLowerNet, toTitleCase } from '../common/titleCase.js';
+import { CommonRepository } from '../db/commonRepository.js';
+import { ZERO_GUID } from '../db/csharpDefaults.js';
+import { InvalidOperationError } from '../db/errors.js';
+import { personCreditCards, personTokens, persons } from '../db/schema/tables.js';
+import { tableMeta } from '../db/schema/meta.js';
+import { newPersons, type PersonTokens, type Persons } from '../db/schema/entities.js';
+import {
+  newErrorTokenSellerDetailsViewModel, newProfilePersonViewModel,
+  type AuthenticationViewModel, type ErrorTokenSellerDetailsViewModel, type LoginViewModel, type PasswordChangeViewModel, type PasswordResetViewModel, type ProfilePersonViewModel,
+} from '../models/viewModels.js';
+import { rawRows, type RepoDeps } from './support.js';
+
+/** PersonDatabase */
+export class PersonsRepository extends CommonRepository<Persons> {
+  private readonly crypto: PasswordCrypto | undefined;
+  private readonly hasher: PasswordHasher;
+  constructor(private readonly deps: RepoDeps) {
+    super(deps.db, persons, tableMeta.persons, { now: deps.now });
+    this.crypto = deps.crypto;
+    this.hasher = deps.passwords ?? argon2Hasher;
+  }
+
+  /**
+   * Fix #21: passwords are argon2id hashes in `PasswordHash`. A row that still only has the old AES blob (not re-hashed yet) is checked with AES once
+   * and upgraded to a hash on that successful login; without AES_KEY/AES_IV configured such a row simply never matches.
+   * A blank stored or typed password never matches (as before).
+   */
+  private async passwordMatches(p: Persons, typed: string): Promise<boolean> {
+    if (isNullOrWhiteSpace(typed)) return false;
+    if (p.passwordHash) return this.hasher.verify(p.passwordHash, typed);
+    if (!this.crypto || p.password.length === 0) return false;
+    const dec = this.crypto.decrypt(p.password) ?? '';
+    if (isNullOrWhiteSpace(dec) || dec !== typed) return false;
+    await this.setPassword(p, typed);
+    return true;
+  }
+
+  /** Stores the hash and empties the AES blob (the column is NOT NULL). */
+  private async setPassword(p: Persons, password: string): Promise<void> {
+    p.passwordHash = await this.hasher.hash(password);
+    p.password = Buffer.alloc(0);
+    await this.update(p, p.id);
+  }
+
+  /** Get(p => p.Email.ToLower().Equals(email.ToLower())): in-memory ordinal match. The SQL prefilter (case-insensitive equality) is a superset. */
+  private async byEmail(email: string): Promise<Persons[]> {
+    const wanted = toLowerNet(email);
+    return this.get((p) => toLowerNet(p.email) === wanted, eq(persons.email, email));
+  }
+
+
+  /** Returns the new person's id, or the zero Guid when the e-mail is already registered. Name is title-cased; the password is stored encrypted. */
+  async createSubscriberAccount(viewModel: AuthenticationViewModel): Promise<string> {
+    if ((await this.checkIfAccountExists(viewModel.email)) !== false) return ZERO_GUID;
+    const sub = newPersons({
+      id: newGuid(), name: toTitleCase(toLowerNet(viewModel.name)), email: viewModel.email, password: Buffer.alloc(0), passwordHash: await this.hasher.hash(viewModel.password),
+      countryCode: viewModel.countryCode, mobileNumber: viewModel.mobileNumber,
+    });
+    await this.insert(sub, ZERO_GUID);
+    return sub.id;
+  }
+
+  /** SQL: LOWER(Email) = @lowered (no IsActive filter). SQL Server ignores trailing spaces in `=`; RTRIM reproduces that on MySQL. */
+  async checkIfAccountExists(email: string): Promise<boolean> {
+    const lowered = toLowerNet(email);
+    const rows = await rawRows<{ c: number | string }>(this.deps.db, sql`SELECT COUNT(*) AS c FROM Persons WHERE LOWER(RTRIM(Email)) = RTRIM(${lowered})`);
+    return Number(rows[0]!.c) > 0;
+  }
+
+  /** The first ACTIVE e-mail match whose password matches, else null (fixes PARITY-QUIRK 25: deactivated people could log in). */
+  async performLogin(viewModel: LoginViewModel): Promise<Persons | null> {
+    const person = (await this.byEmail(viewModel.email)).find((p) => p.isActive === true);
+    if (person && (await this.passwordMatches(person, viewModel.password))) return person;
+    return null;
+  }
+
+  async checkPasswordIsCorrect(email: string, pass: string): Promise<boolean> {
+    const existing = (await this.byEmail(email))[0];
+    return existing ? this.passwordMatches(existing, pass) : false;
+  }
+
+  async changePassword(viewModel: PasswordChangeViewModel, email: string): Promise<boolean> {
+    const existing = (await this.byEmail(email))[0];
+    if (existing && viewModel.newPassword === viewModel.confirmPassword && (await this.passwordMatches(existing, viewModel.existingPassword))) {
+      await this.setPassword(existing, viewModel.newPassword);
+      return true;
+    }
+    return false;
+  }
+
+  /** Reset (forgot-password, after the OTP check): sets the new password when new and confirm match. */
+  async resetPassword(viewModel: PasswordResetViewModel): Promise<boolean> {
+    const existing = (await this.byEmail(viewModel.email))[0];
+    if (existing && viewModel.newPassword === viewModel.confirmPassword) {
+      await this.setPassword(existing, viewModel.newPassword);
+      return true;
+    }
+    return false;
+  }
+
+  async getPersonById(id: string): Promise<Persons | null> {
+    return this.getById(id);
+  }
+
+  /** Clients (IsClient = 1) with no PersonTokens row at all (inactive tokens count as tokens). */
+  async getPersonsWithoutAnyToken(): Promise<Persons[]> {
+    return this.deps.db
+      .select(getTableColumns(persons))
+      .from(persons)
+      .leftJoin(personTokens, eq(persons.id, personTokens.personId))
+      .where(and(isNull(personTokens.id), eq(persons.isActive, true), eq(persons.isClient, 1)))
+      .orderBy(persons.id) as unknown as Promise<Persons[]>;
+  }
+
+  /**
+   * INNER JOIN tokens and cards, so a person appears once per (active token x blank card) pair (duplicates kept, as in the original).
+   * IsNullOrWhiteSpace is `IS NULL OR = N''` in SQL Server, which is true for all-space strings (trailing spaces are ignored): RTRIM here.
+   */
+  async getPersonsWithoutCreditCards(): Promise<Persons[]> {
+    return this.deps.db
+      .select(getTableColumns(persons))
+      .from(persons)
+      .innerJoin(personTokens, eq(persons.id, personTokens.personId))
+      .innerJoin(personCreditCards, eq(persons.id, personCreditCards.personId))
+      .where(and(eq(persons.isActive, true), eq(personTokens.isActive, true), or(isNull(personCreditCards.last4Digits), sql`RTRIM(${personCreditCards.last4Digits}) = ''`)))
+      .orderBy(persons.id, personTokens.id, personCreditCards.id) as unknown as Promise<Persons[]>;
+  }
+
+  /** Seller details for the admin e-mail. The password field stays empty: passwords are no longer readable (fix #21). */
+  async getErrorPerson(allErrorTokens: PersonTokens[]): Promise<ErrorTokenSellerDetailsViewModel[]> {
+    const result: ErrorTokenSellerDetailsViewModel[] = [];
+    for (const token of allErrorTokens) {
+      const existing = (await this.get((p) => guidEq(p.id, token.personId), eq(persons.id, token.personId.toLowerCase())))[0];
+      if (existing) {
+        result.push(newErrorTokenSellerDetailsViewModel({
+          sellerPartnerId: token.sellerPartnerId, sellerName: token.sellerName, email: existing.email, password: '',
+        }));
+      }
+    }
+    return result;
+  }
+
+  async getProfilePerson(id: string): Promise<ProfilePersonViewModel> {
+    const person = await this.getById(id);
+    if (!person) throw new InvalidOperationError('Backend person not found.'); // (sic: it says "Backend")
+    return newProfilePersonViewModel({ id: person.id, name: person.name, email: person.email });
+  }
+
+  /** Edits the person named by `list.id`; the controller sets it from the session. */
+  async updateProfilePerson(list: ProfilePersonViewModel | null): Promise<void> {
+    if (list === null || list === undefined) throw new Error("Value cannot be null. (Parameter 'list')"); // ArgumentNullException
+    const person = await this.getById(list.id);
+    if (!person) throw new InvalidOperationError('Person not found.');
+    person.name = list.name;
+    person.email = list.email;
+    await this.update(person, person.id);
+  }
+
+
+  async sendForgotPasswordEmail(email: string): Promise<Persons | null> {
+    return (await this.byEmail(email))[0] ?? null;
+  }
+}

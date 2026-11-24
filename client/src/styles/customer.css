@@ -1,0 +1,10 @@
+/*
+ * Customer pages: Bootstrap (grid, forms, buttons, utilities), the SpinKit spinner base, the React-only additions (app.css) and the shared UI layer (ui.css) LAST so it wins.
+ * The original Blazor stylesheet (original-app.css) and the Blazorise CSS are no longer loaded here: every customer page is styled by ui.css now.
+ * Font Awesome and the Nunito font are <link>s in index.html.
+ * Written as @import so Vite inlines them into ONE stylesheet in exactly this order (separate JS imports would let the bundler hoist the parts both sides
+ * share into a common file that loads before the side's own file and reverse the order).
+ */
+@import 'bootstrap/dist/css/bootstrap.min.css';
+@import './app.css';
+@import './ui.css'; /* the shared UI layer, last so it wins */

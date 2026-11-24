@@ -1,0 +1,187 @@
+import { and, eq, gt, type SQL } from 'drizzle-orm';
+import type { AnyMySqlColumn, AnyMySqlTable } from 'drizzle-orm/mysql-core';
+import { roundAwayFromZero } from '../../common/dotnetMath.js';
+import { guidEq } from '../../common/guid.js';
+import type { CommonRepository, BaseEntity } from '../../db/commonRepository.js';
+import { newNotifications } from '../../db/schema/entities.js';
+import type {
+  BackendDamagedInventory, BackendDisposedInventory, BackendFees, BackendLostInventory, BackendMissingInventory, BackendUnderpaid,
+} from '../../db/schema/entities.js';
+import * as t from '../../db/schema/tables.js';
+import type { Repositories } from '../../repositories/index.js';
+import type { RepoDeps } from '../../repositories/support.js';
+import * as vm from '../models/viewModels.js';
+import type { AdminCoreRepos } from './index.js';
+import { SCOPE_ALL, inScope, scopeSql, type AdminScope } from '../scope.js';
+import { caseMessage } from '../caseNotification.js';
+
+/** What every reconciliation row has in common (the six Backend* tables the admin tool lists). */
+export interface CaseRow extends BaseEntity {
+  personId: string; region: string; personTokenId: string; highlightColor: number;
+  asin: string; fnSKU: string; caseId: string | null; caseStatus: string | null; caseLastSavedOn: Date | null;
+  reimbursedAmount: number | null; expectedAmount: number | null;
+  /** not on BackendFees (that table has no currency) */
+  currency?: string | null;
+}
+
+/** Math.Round(x ?? 0.0, 2, MidpointRounding.AwayFromZero) */
+const r2 = (x: number | null): number => roundAwayFromZero(x ?? 0.0, 2);
+const s = (x: string | null): string => x ?? '';
+
+interface Spec<E extends CaseRow> {
+  /** Route prefix (the .NET controller name, lower-cased). */
+  path: string;
+  repo: (r: Repositories) => CommonRepository<E>;
+  table: AnyMySqlTable;
+  /** The grid hides rows without an expected amount (only Lost does). */
+  onlyPositiveExpected: boolean;
+  /** The text the "case opened / resolved / updated" notification names the row by. */
+  label: 'ASIN' | 'FnSKU';
+  updateModel: string;
+  /** The id carried by the Update*CaseViewModel. */
+  idOf: (m: never) => string;
+  grid: (e: E) => unknown;
+}
+
+export interface ReconciliationType {
+  path: string;
+  updateModel: string;
+  idOf: (m: never) => string;
+}
+
+/** Specs are written with their concrete entity type and stored type-erased (the repository only needs the CaseRow part). */
+const spec = <E extends CaseRow>(x: Spec<E>): Spec<CaseRow> => x as unknown as Spec<CaseRow>;
+const SPECS: Spec<CaseRow>[] = [
+  spec({ // LostInventory
+    path: 'lostinventory', repo: (r) => r.backendLostInventory, table: t.backendLostInventory, onlyPositiveExpected: true, label: 'ASIN',
+    updateModel: 'AdminUpdateLostInventoryCaseViewModel', idOf: (m: vm.AdminUpdateLostInventoryCaseViewModel) => m.lostInventoryId,
+    grid: (e: BackendLostInventory) => vm.newAdminLostInventoryGridViewModel({
+      personId: e.personId, personTokenId: e.personTokenId, lostInventoryId: e.id, sku: e.sku, fnSKU: e.fnSKU, asin: e.asin, lost: e.lostUnits ?? 0, found: e.foundUnits ?? 0,
+      reimbursed: e.reimbursedUnits ?? 0, discrepancy: e.discrepancyUnits ?? 0, expectedAmount: r2(e.expectedAmount), currency: e.currency, reimbursedAmount: r2(e.reimbursedAmount),
+      caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
+    }),
+  }),
+  spec({ // DamagedInventory
+    path: 'damagedinventory', repo: (r) => r.backendDamagedInventory, table: t.backendDamagedInventory, onlyPositiveExpected: false, label: 'FnSKU',
+    updateModel: 'AdminUpdateDamagedInventoryCaseViewModel', idOf: (m: vm.AdminUpdateDamagedInventoryCaseViewModel) => m.damagedInventoryId,
+    grid: (e: BackendDamagedInventory) => vm.newAdminDamagedInventoryGridViewModel({
+      personId: e.personId, personTokenId: e.personTokenId, damagedInventoryId: e.id, asin: e.asin, fnSKU: e.fnSKU, dateAndTime: e.dateAndTime ?? undefined, referenceId: s(e.referenceId),
+      reason: s(e.reasonCode), disposition: s(e.disposition), discrepancy: e.discrepancyUnits ?? 0, expectedAmount: r2(e.expectedAmount), currency: e.currency,
+      reimbursedAmount: r2(e.reimbursedAmount), caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
+    }),
+  }),
+  spec({ // DisposedInventory
+    path: 'disposedinventory', repo: (r) => r.backendDisposedInventory, table: t.backendDisposedInventory, onlyPositiveExpected: false, label: 'FnSKU',
+    updateModel: 'AdminUpdateDisposedInventoryCaseViewModel', idOf: (m: vm.AdminUpdateDisposedInventoryCaseViewModel) => m.disposedInventoryId,
+    grid: (e: BackendDisposedInventory) => vm.newAdminDisposedInventoryGridViewModel({
+      personId: e.personId, personTokenId: e.personTokenId, disposedInventoryId: e.id, asin: e.asin, fnSKU: e.fnSKU, dateAndTime: e.dateAndTime ?? undefined, referenceId: s(e.referenceId),
+      reason: s(e.reasonCode), disposition: s(e.disposition), discrepancy: e.discrepancyUnits ?? 0, expectedAmount: r2(e.expectedAmount), currency: e.currency,
+      reimbursedAmount: r2(e.reimbursedAmount), caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
+    }),
+  }),
+  spec({ // MissingInventory
+    path: 'missinginventory', repo: (r) => r.backendMissingInventory, table: t.backendMissingInventory, onlyPositiveExpected: false, label: 'FnSKU',
+    updateModel: 'AdminUpdateMissingInventoryCaseViewModel', idOf: (m: vm.AdminUpdateMissingInventoryCaseViewModel) => m.missingInventoryId,
+    grid: (e: BackendMissingInventory) => vm.newAdminMissingInventoryGridViewModel({
+      personId: e.personId, personTokenId: e.personTokenId, missingInventoryId: e.id, asin: e.asin, fnSKU: e.fnSKU, dateAndTime: e.dateAndTime ?? undefined, referenceId: s(e.referenceId),
+      reason: s(e.reasonCode), disposition: s(e.disposition), discrepancy: e.discrepancyUnits ?? 0, expectedAmount: r2(e.expectedAmount), currency: e.currency,
+      reimbursedAmount: r2(e.reimbursedAmount), caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
+    }),
+  }),
+  spec({ // Underpaid
+    path: 'underpaid', repo: (r) => r.backendUnderpaid, table: t.backendUnderpaid, onlyPositiveExpected: false, label: 'ASIN',
+    updateModel: 'AdminUpdateUnderpaidCaseViewModel', idOf: (m: vm.AdminUpdateUnderpaidCaseViewModel) => m.underpaidId,
+    grid: (e: BackendUnderpaid) => vm.newAdminUnderpaidGridViewModel({
+      personId: e.personId, personTokenId: e.personTokenId, underpaidId: e.id, sku: e.sku, fnSKU: e.fnSKU, asin: e.asin, reimbursedDate: e.reimbursedDate ?? undefined,
+      reimbursementId: s(e.reimbursementId), reason: s(e.reasonCode), amountPerUnit: r2(e.amountPerUnitReimbursed), amountActual: r2(e.amountPerUnitActual),
+      reimbursedUnits: e.reimbursedUnits, expectedAmount: r2(e.expectedAmount), currency: e.currency, reimbursedAmount: r2(e.reimbursedAmount),
+      caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
+    }),
+  }),
+  spec({ // Fees
+    path: 'fees', repo: (r) => r.backendFees, table: t.backendFees, onlyPositiveExpected: false, label: 'ASIN',
+    updateModel: 'AdminUpdateFeesCaseViewModel', idOf: (m: vm.AdminUpdateFeesCaseViewModel) => m.feesId,
+    grid: (e: BackendFees) => vm.newAdminFeesGridViewModel({
+      personId: e.personId, personTokenId: e.personTokenId, feesId: e.id, fnSKU: e.fnSKU, asin: e.asin, quantity: e.quantity, chargedFee: r2(e.chargedFee), actualFee: r2(e.actualFee),
+      differenceInFees: r2(e.differenceInFees), expectedAmount: r2(e.expectedAmount), reimbursedAmount: r2(e.reimbursedAmount),
+      caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
+    }),
+  }),
+];
+
+export const RECONCILIATION_TYPES: ReconciliationType[] = SPECS.map((x) => ({ path: x.path, updateModel: x.updateModel, idOf: x.idOf }));
+
+/**
+ * BackendLostInventory/Damaged/Disposed/Missing/Underpaid/FeesDatabase of the admin tool: grid of every client's rows, case information, highlight, soft delete.
+ * The six .NET classes are copies of each other; they differ only in columns, the grid filter and whether the notification names the ASIN or the FnSKU,
+ * so one table-driven implementation serves all (each spec was checked against its own .NET class).
+ */
+export class AdminReconciliationRepository {
+  constructor(protected readonly deps: RepoDeps, protected readonly repos: Repositories, protected readonly core: AdminCoreRepos) {}
+  private now(): Date { return (this.deps.now ?? (() => new Date()))(); }
+  private spec(path: string): Spec<CaseRow> {
+    const sp = SPECS.find((x) => x.path === path);
+    if (!sp) throw new Error(`unknown reconciliation type ${path}`);
+    return sp;
+  }
+  private col(sp: Spec<CaseRow>, name: string): AnyMySqlColumn { return (sp.table as unknown as Record<string, AnyMySqlColumn>)[name]!; }
+  /** The active row with this id, if the signed-in user may see it (a row outside the scope is treated as missing). */
+  private activeById(sp: Spec<CaseRow>, id: string, scope: AdminScope): Promise<CaseRow | undefined> {
+    return sp.repo(this.repos).get((e) => e.isActive === true && guidEq(e.id, id), and(eq(this.col(sp, 'id'), id.toLowerCase()), eq(this.col(sp, 'isActive'), true)) as SQL)
+      .then((rows) => rows.find((r) => inScope(scope, r.personId, r.personTokenId)));
+  }
+
+  /**
+   * Every active row the user may see (IsAdmin: every client; others: their granted merchants. Fix ADMIN_QUIRKS 19), Lost: only rows with an expected amount > 0,
+   * in table order. The UI filters by client / merchant itself.
+   */
+  async getGridViewModel(path: string, scope: AdminScope = SCOPE_ALL): Promise<unknown[]> {
+    const sp = this.spec(path);
+    const where = and(
+      eq(this.col(sp, 'isActive'), true), sp.onlyPositiveExpected ? gt(this.col(sp, 'expectedAmount'), 0) : undefined,
+      scopeSql(scope, this.col(sp, 'personId'), this.col(sp, 'personTokenId')),
+    );
+    const rows = (await sp.repo(this.repos).get((e) => e.isActive === true && (!sp.onlyPositiveExpected || (e.expectedAmount ?? 0) > 0), where as SQL))
+      .filter((r) => inScope(scope, r.personId, r.personTokenId));
+    return rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map(sp.grid);
+  }
+
+  /**
+   * UpdateCaseInformation: stores CaseId / CaseStatus / ReimbursedAmount / CaseLastSavedOn and tells the client ("opened" / "resolved ... You got X refund." /
+   * "updated"). The status is validated by the controller and the amount is written with two decimals and the currency (fix ADMIN_QUIRKS 20).
+   */
+  async updateCaseInformation(path: string, model: unknown, adminId: string, scope: AdminScope = SCOPE_ALL): Promise<boolean> {
+    const sp = this.spec(path);
+    const input = model as { caseId: string | null; caseStatus: string | null; reimbursedAmount: number | null };
+    const existing = await this.activeById(sp, sp.idOf(model as never), scope);
+    if (!existing) return false;
+    existing.caseId = input.caseId;
+    existing.caseStatus = input.caseStatus;
+    existing.reimbursedAmount = input.reimbursedAmount;
+    existing.caseLastSavedOn = this.now();
+    await sp.repo(this.repos).update(existing, adminId);
+    const name = sp.label === 'ASIN' ? existing.asin : existing.fnSKU;
+    const message = caseMessage(sp.label, name, existing.caseStatus ?? '', existing.reimbursedAmount, existing.currency);
+    await this.repos.notifications.insertNotification(newNotifications({
+      backendPersonId: adminId, personId: existing.personId, region: existing.region, personTokenId: existing.personTokenId, notificationId: existing.caseId,
+      notificationMessage: message, notificationDate: this.now(), isDismissed: false, highlightColor: 1,
+    }));
+    return true;
+  }
+
+  async saveHighlightColor(path: string, id: string, color: number, adminId: string, scope: AdminScope = SCOPE_ALL): Promise<void> {
+    const sp = this.spec(path);
+    const existing = await this.activeById(sp, id, scope);
+    if (existing) {
+      existing.highlightColor = color;
+      await sp.repo(this.repos).update(existing, adminId);
+    }
+  }
+
+  /** Soft delete (IsActive = 0): the row leaves the grid, stays in the table. */
+  async deleteRow(path: string, id: string, adminId: string, scope: AdminScope = SCOPE_ALL): Promise<void> {
+    const sp = this.spec(path);
+    const existing = await this.activeById(sp, id, scope);
+    if (existing) await sp.repo(this.repos).delete(existing, adminId);
+  }
+}

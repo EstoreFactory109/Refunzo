@@ -1,0 +1,28 @@
+import type { ReactNode } from 'react';
+
+export type ChipTone = 'neutral' | 'green' | 'amber' | 'red' | 'blue';
+
+/** A small status pill with a colour dot. */
+export function Chip({ tone = 'neutral', children, dot = true }: { tone?: ChipTone; children: ReactNode; dot?: boolean }) {
+  return <span className={`ui-chip${tone !== 'neutral' ? ` tone-${tone}` : ''}${dot ? '' : ' tone-plain'}`}>{children}</span>;
+}
+
+/** Case status of the reconciliation rows and tickets: Open (amber), Pending (blue), Resolved (green); anything else (blank) shows as is. */
+export function caseTone(status: string | null | undefined): ChipTone {
+  const v = (status ?? '').trim().toLowerCase();
+  return v === 'open' ? 'amber' : v === 'pending' ? 'blue' : v === 'resolved' ? 'green' : 'neutral';
+}
+export function CaseChip({ status }: { status: string | null | undefined }) {
+  const text = (status ?? '').trim();
+  return text === '' ? null : <Chip tone={caseTone(text)}>{text}</Chip>;
+}
+
+/** Ticket status: NEW (blue), OPEN (amber), CLOSED (green); anything else neutral. */
+export function ticketTone(status: string | null | undefined): ChipTone {
+  const v = (status ?? '').trim().toLowerCase();
+  return v === 'new' ? 'blue' : v === 'open' ? 'amber' : v === 'closed' ? 'green' : 'neutral';
+}
+export function TicketChip({ status }: { status: string | null | undefined }) {
+  const text = (status ?? '').trim();
+  return text === '' ? null : <Chip tone={ticketTone(text)}>{text}</Chip>;
+}

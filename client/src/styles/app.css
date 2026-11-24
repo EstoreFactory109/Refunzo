@@ -1,0 +1,6 @@
+/* Additions the React port needs on top of the original public/css/app.css (which is loaded as-is). */
+.rf-grid .rf-sort { cursor: pointer; user-select: none; }
+.rf-grid .rf-filter { width: 100%; }
+.rf-grid-pager { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rf-modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 1040; }
+.rf-modal { position: fixed; inset: 0; z-index: 1050; display: block; overflow: auto; color: #212529; }

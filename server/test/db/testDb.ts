@@ -1,0 +1,38 @@
+import { readFileSync } from 'node:fs';
+import mysql from 'mysql2/promise';
+import { createDb, createPool, type Db } from '../../src/db/connection.js';
+
+/** Set TEST_MYSQL_URL=mysql://user:pass@host:port (server level, no database). Each run creates and drops its own throw-away database. */
+export const TEST_MYSQL_URL = process.env.TEST_MYSQL_URL;
+
+export interface TestDb {
+  db: Db;
+  pool: mysql.Pool;
+  name: string;
+  drop(): Promise<void>;
+}
+
+export async function createTestDb(): Promise<TestDb> {
+  const url = new URL(TEST_MYSQL_URL!);
+  const base = { host: url.hostname, port: Number(url.port || 3306), user: decodeURIComponent(url.username), password: decodeURIComponent(url.password) };
+  const name = `refunds_test_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
+  const admin = await mysql.createConnection({ ...base, multipleStatements: true });
+  try {
+    await admin.query(`CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_ci`);
+    await admin.query(`USE \`${name}\``);
+    await admin.query(readFileSync('sql/schema.mysql.sql', 'utf8'));
+  } finally {
+    await admin.end();
+  }
+  const pool = createPool({ DB_HOST: base.host, DB_PORT: base.port, DB_USER: base.user, DB_PASSWORD: base.password, DB_NAME: name }, 5);
+  return {
+    db: createDb(pool),
+    pool,
+    name,
+    async drop() {
+      await pool.end();
+      const c = await mysql.createConnection(base);
+      try { await c.query(`DROP DATABASE IF EXISTS \`${name}\``); } finally { await c.end(); }
+    },
+  };
+}

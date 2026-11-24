@@ -1,0 +1,96 @@
+# Production stack for the Node server: API + background worker + Redis.
+#
+# MySQL is NOT part of this file: production uses your managed / existing MySQL (DB_HOST in .env.production).
+# For a throw-away local stack with its own MySQL use docker-compose.local.yml.
+#
+# First time:
+#   cp .env.production.example .env.production      # then fill in the real values
+#   docker compose up -d --build                      # start this file FIRST: it creates the network the web container joins
+# Update:
+#   docker compose up -d --build
+#
+# The browser never talks to the API directly: the client's nginx (../client/docker-compose.yml) is the only public door and
+# reaches the API on the private network `edge` under the name `server`.
+name: refunds-server
+
+x-app: &app
+  build:
+    context: .
+    target: production
+  # CI/CD sets SERVER_IMAGE to the registry image of the commit being deployed; the fallback is what a local `--build` produces
+  image: ${SERVER_IMAGE:-refunds-server:latest}
+  env_file: .env.production
+  environment: &app_env
+    NODE_ENV: production
+    PORT: "5000"
+    # the compose services are used instead of whatever .env.production says
+    REDIS_URL: redis://redis:6379
+    FILE_STORAGE_ROOT: /app/storage/imageupload
+    # nginx (client container) serves the pages; the API answers /app/api, /admin/api and /app/imageupload only
+    CLIENT_DIST_DIR: ""
+  init: true               # a real PID 1: signals reach node and zombie processes are reaped
+  restart: unless-stopped
+  read_only: true          # the container cannot be written to except the volume and /tmp
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  volumes:
+    - imageupload:/app/storage/imageupload
+  depends_on:
+    redis:
+      condition: service_healthy
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+services:
+  api:
+    <<: *app
+    command: ["node", "dist/server.js"]
+    expose: ["5000"]                       # reachable inside the Docker networks only, not published on the host
+    networks:
+      default:
+      edge:
+        aliases: [server]                  # the client's nginx proxies to http://server:5000
+    healthcheck:
+      # no health route exists in the API; a successful TCP connection on the port is enough to know it is listening
+      test: ["CMD", "node", "-e", "require('net').connect(5000,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # Nightly token pipeline, weekly e-mails, BullMQ schedulers. Run exactly ONE (do not scale it): two workers would run every job twice.
+  worker:
+    <<: *app
+    command: ["node", "dist/worker.js"]
+    networks: [default]
+
+  redis:
+    image: redis:7-alpine
+    # sessions, OTP codes, rate limits, BullMQ queues and the list cache counters live here:
+    #   appendonly   - survives a restart (queued jobs and sessions are not lost)
+    #   noeviction   - Redis must never throw keys away to save memory (the cache version counters and queues would break)
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    restart: unless-stopped
+    networks: [default]                    # no published port: only api and worker can reach it
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+networks:
+  default: {}
+  # shared with ../client/docker-compose.yml (that file declares it as external)
+  edge:
+    name: refunds_edge
+
+volumes:
+  imageupload:      # product pictures and report files: back it up; copy the original app's ImageUpload folder in here once
+  redis_data:

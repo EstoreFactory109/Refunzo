@@ -1,0 +1,119 @@
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import express, { type ErrorRequestHandler, type Express, type Router } from 'express';
+import session from 'express-session';
+import { authenticationRoutes } from '../controllers/authenticationController.js';
+import { settingsRoutes } from '../controllers/settingsController.js';
+import { dashboardRoutes, feeRoutes, notificationRoutes, reportsRoutes, shipmentRoutes, ticketRoutes } from '../controllers/otherControllers.js';
+import type { AppDeps } from './deps.js';
+import type { AdminDeps } from '../admin/deps.js';
+import { adminRoutes } from '../admin/routes.js';
+
+/** The admin back office, served by the same app under /admin with its own session cookie and store (a customer cookie never opens an admin route). */
+export interface AdminAppOptions {
+  deps: AdminDeps;
+  /** Defaults to the customer sessionSecret. */
+  sessionSecret?: string;
+  sessionStore?: session.Store;
+  /** Default /admin/api. */
+  basePath?: string;
+}
+
+export interface AppOptions {
+  /** Present = the admin tool is mounted. */
+  admin?: AdminAppOptions;
+  /** Where the API is mounted: the IIS virtual directory /app plus the controllers' `api/` prefix. */
+  basePath?: string;
+  sessionSecret: string;
+  /** Server-side session store (Redis in production; the default MemoryStore is for tests). */
+  sessionStore?: session.Store;
+  /** AddSession(): IdleTimeout 20 minutes, sliding. */
+  idleMinutes?: number;
+  /** Large enough for the base64 file uploads (the original runs with the Kestrel/IIS defaults of about 30 MB; the plan asks for >= 40 MB). */
+  bodyLimit?: string;
+  secureCookie?: boolean;
+  /**
+   * Built React client (client/dist): ONE app for both doors. Its files are served under /app; its index page is the fallback for the customer routes (/app/...)
+   * and, when the admin tool is mounted, for the back-office routes (/admin/...). The API paths are never answered with the page.
+   */
+  clientDir?: string;
+  /** FILE_STORAGE_ROOT: listing images are served from it under /app/imageupload (images only; report CSVs there stay private). */
+  imageDir?: string;
+}
+
+export const SESSION_COOKIE = '.AspNetCore.Session';
+/** The admin tool's cookie: a different name and path, so the two sessions never mix. */
+export const ADMIN_SESSION_COOKIE = '.Refunds.Admin.Session';
+const isAdminPath = (path: string) => /^\/admin(?:\/|$)/i.test(path);
+
+export function createApp(deps: AppDeps, opts: AppOptions): Express {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', true);
+  app.use(express.raw({ type: () => true, limit: opts.bodyLimit ?? '40mb' }));
+  const customerSession = session({
+    name: SESSION_COOKIE,
+    secret: opts.sessionSecret,
+    store: opts.sessionStore,
+    resave: false,
+    saveUninitialized: false,
+    rolling: true,
+    cookie: { httpOnly: true, path: '/', sameSite: 'lax', secure: opts.secureCookie ?? false }, // no maxAge: a browser-session cookie, like ASP.NET's
+  });
+  if (opts.admin) {
+    const adminSession = session({
+      name: ADMIN_SESSION_COOKIE,
+      secret: opts.admin.sessionSecret || opts.sessionSecret,
+      store: opts.admin.sessionStore,
+      resave: false,
+      saveUninitialized: false,
+      rolling: true,
+      cookie: { httpOnly: true, path: '/admin', sameSite: 'lax', secure: opts.secureCookie ?? false },
+    });
+    app.use((req, res, next) => (isAdminPath(req.path) ? adminSession(req, res, next) : customerSession(req, res, next)));
+  } else {
+    app.use(customerSession);
+  }
+
+  const api: Router = express.Router();
+  api.use('/authentication', authenticationRoutes(deps));
+  api.use('/dashboard', dashboardRoutes(deps));
+  api.use('/fee', feeRoutes(deps));
+  api.use('/notification', notificationRoutes(deps));
+  api.use('/reports', reportsRoutes(deps));
+  api.use('/settings', settingsRoutes(deps));
+  api.use('/shipment', shipmentRoutes(deps));
+  api.use('/ticket', ticketRoutes(deps));
+  app.use(opts.basePath ?? '/app/api', api);
+
+  if (opts.admin) {
+    app.use(opts.admin.basePath ?? '/admin/api', adminRoutes(opts.admin.deps));
+  }
+
+  if (opts.imageDir) {
+    const images = express.static(resolve(opts.imageDir), { index: false, fallthrough: false });
+    app.use('/app/imageupload', (req, res, next) => (/\.(jpe?g|png|gif|webp|bmp)$/i.test(req.path) ? images(req, res, next) : res.status(404).end()));
+  }
+
+  if (opts.clientDir) {
+    const dir = resolve(opts.clientDir);
+    if (!existsSync(join(dir, 'index.html'))) throw new Error(`CLIENT_DIST_DIR has no index.html: ${dir}`);
+    // The build's files under /assets have the content hash in their name: a browser may keep them for a year. The page itself (index.html) is always re-checked,
+    // so a new deployment is picked up at once.
+    app.use('/app', express.static(dir, { index: false, setHeaders: (res, file) => { if (/[\\/]assets[\\/]/.test(file)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); } }));
+    const sendIndex = (res: import('express').Response) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(join(dir, 'index.html')); };
+    app.get(/^\/app(?:\/.*)?$/, (req, res, next) => (req.path.startsWith(`${opts.basePath ?? '/app/api'}`) ? next() : sendIndex(res)));
+    if (opts.admin) {
+      const adminApi = opts.admin.basePath ?? '/admin/api';
+      app.get(/^\/admin(?:\/.*)?$/i, (req, res, next) => (req.path.toLowerCase().startsWith(adminApi.toLowerCase()) ? next() : sendIndex(res)));
+    }
+  }
+
+  const onError: ErrorRequestHandler = (err: { status?: number; statusCode?: number }, _req, res, next) => {
+    if (res.headersSent) { next(err); return; }
+    const status = err.status ?? err.statusCode ?? 500;
+    res.status(status >= 400 && status < 600 ? status : 500).type('html').end('<!DOCTYPE html><html><body><h1>Error.</h1><h2>An error occurred while processing your request.</h2></body></html>');
+  };
+  app.use(onError);
+  return app;
+}

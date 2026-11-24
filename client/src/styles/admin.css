@@ -1,0 +1,11 @@
+/*
+ * Back office pages: the order of eStore.Refunds.Backend/Server/App.razor: app.css, Bootstrap, then Blazorise, Blazorise.Bootstrap, Blazorise.SpinKit
+ * (Bootstrap before Blazorise here, the opposite of the customer pages: that is how the two original host pages differ). React-only additions last.
+ * @import on purpose, see customer.css.
+ */
+@import '../admin/styles/admin-original.css';
+@import 'bootstrap/dist/css/bootstrap.min.css';
+@import './blazorise/blazorise.css';
+@import './blazorise/blazorise.bootstrap.css';
+@import './app.css';
+@import './ui.css'; /* the new look, last so it wins */

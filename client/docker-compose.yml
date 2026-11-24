@@ -1,0 +1,37 @@
+# Production web container: nginx serving the built React app (customer /app, back office /admin) and forwarding the API calls to the Node server.
+#
+# Start the SERVER stack first (../server/docker-compose.yml): it creates the network `refunds_edge` and the container name `server` that nginx forwards to.
+#   docker compose up -d --build
+#
+# Port 80 here is plain HTTP; put your TLS load balancer / certificate in front of it (it must send X-Forwarded-Proto: https).
+name: refunds-client
+
+services:
+  web:
+    build:
+      context: .
+      target: production
+    # CI/CD sets CLIENT_IMAGE to the registry image of the commit being deployed; the fallback is what a local `--build` produces
+    image: ${CLIENT_IMAGE:-refunds-client:latest}
+    environment:
+      BACKEND_URL: http://server:5000
+    ports:
+      - "80:8080"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx:uid=101,gid=101,mode=755
+      - /etc/nginx/conf.d:uid=101,gid=101,mode=755   # nginx (user 101) writes the rendered config here at start
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [edge]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+networks:
+  edge:
+    name: refunds_edge
+    external: true

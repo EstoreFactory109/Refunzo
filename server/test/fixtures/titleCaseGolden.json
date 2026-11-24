@@ -1,0 +1,424 @@
+{
+  "rows": [
+    {
+      "input": "john smith",
+      "lowered": "john smith",
+      "titled": "John Smith",
+      "titledRaw": "John Smith"
+    },
+    {
+      "input": "JOHN SMITH",
+      "lowered": "john smith",
+      "titled": "John Smith",
+      "titledRaw": "JOHN SMITH"
+    },
+    {
+      "input": "o\u0027neil",
+      "lowered": "o\u0027neil",
+      "titled": "O\u0027neil",
+      "titledRaw": "O\u0027neil"
+    },
+    {
+      "input": "o\u0027neil\u0027s",
+      "lowered": "o\u0027neil\u0027s",
+      "titled": "O\u0027neil\u0027s",
+      "titledRaw": "O\u0027neil\u0027s"
+    },
+    {
+      "input": "d\u0027angelo",
+      "lowered": "d\u0027angelo",
+      "titled": "D\u0027angelo",
+      "titledRaw": "D\u0027angelo"
+    },
+    {
+      "input": "mcdonald",
+      "lowered": "mcdonald",
+      "titled": "Mcdonald",
+      "titledRaw": "Mcdonald"
+    },
+    {
+      "input": "macdonald",
+      "lowered": "macdonald",
+      "titled": "Macdonald",
+      "titledRaw": "Macdonald"
+    },
+    {
+      "input": "jean-luc picard",
+      "lowered": "jean-luc picard",
+      "titled": "Jean-Luc Picard",
+      "titledRaw": "Jean-Luc Picard"
+    },
+    {
+      "input": "mary-jane o\u0027brien-smith",
+      "lowered": "mary-jane o\u0027brien-smith",
+      "titled": "Mary-Jane O\u0027brien-Smith",
+      "titledRaw": "Mary-Jane O\u0027brien-Smith"
+    },
+    {
+      "input": "x1 y2",
+      "lowered": "x1 y2",
+      "titled": "X1 Y2",
+      "titledRaw": "X1 Y2"
+    },
+    {
+      "input": "a.b.c",
+      "lowered": "a.b.c",
+      "titled": "A.B.C",
+      "titledRaw": "A.B.C"
+    },
+    {
+      "input": "dr. who",
+      "lowered": "dr. who",
+      "titled": "Dr. Who",
+      "titledRaw": "Dr. Who"
+    },
+    {
+      "input": "john  smith",
+      "lowered": "john  smith",
+      "titled": "John  Smith",
+      "titledRaw": "John  Smith"
+    },
+    {
+      "input": " leading",
+      "lowered": " leading",
+      "titled": " Leading",
+      "titledRaw": " Leading"
+    },
+    {
+      "input": "trailing ",
+      "lowered": "trailing ",
+      "titled": "Trailing ",
+      "titledRaw": "Trailing "
+    },
+    {
+      "input": "123abc",
+      "lowered": "123abc",
+      "titled": "123Abc",
+      "titledRaw": "123Abc"
+    },
+    {
+      "input": "abc123def",
+      "lowered": "abc123def",
+      "titled": "Abc123def",
+      "titledRaw": "Abc123def"
+    },
+    {
+      "input": "hello_world",
+      "lowered": "hello_world",
+      "titled": "Hello_World",
+      "titledRaw": "Hello_World"
+    },
+    {
+      "input": "it\u0027s",
+      "lowered": "it\u0027s",
+      "titled": "It\u0027s",
+      "titledRaw": "It\u0027s"
+    },
+    {
+      "input": "rock\u0027n\u0027roll",
+      "lowered": "rock\u0027n\u0027roll",
+      "titled": "Rock\u0027n\u0027roll",
+      "titledRaw": "Rock\u0027n\u0027roll"
+    },
+    {
+      "input": "o’neil",
+      "lowered": "o’neil",
+      "titled": "O’Neil",
+      "titledRaw": "O’Neil"
+    },
+    {
+      "input": "l\u0027oreal paris",
+      "lowered": "l\u0027oreal paris",
+      "titled": "L\u0027oreal Paris",
+      "titledRaw": "L\u0027oreal Paris"
+    },
+    {
+      "input": "ab",
+      "lowered": "ab",
+      "titled": "Ab",
+      "titledRaw": "Ab"
+    },
+    {
+      "input": "a",
+      "lowered": "a",
+      "titled": "A",
+      "titledRaw": "A"
+    },
+    {
+      "input": "",
+      "lowered": "",
+      "titled": "",
+      "titledRaw": ""
+    },
+    {
+      "input": " ",
+      "lowered": " ",
+      "titled": " ",
+      "titledRaw": " "
+    },
+    {
+      "input": "z",
+      "lowered": "z",
+      "titled": "Z",
+      "titledRaw": "Z"
+    },
+    {
+      "input": "john\tsmith\nlee",
+      "lowered": "john\tsmith\nlee",
+      "titled": "John\tSmith\nLee",
+      "titledRaw": "John\tSmith\nLee"
+    },
+    {
+      "input": "smith,john",
+      "lowered": "smith,john",
+      "titled": "Smith,John",
+      "titledRaw": "Smith,John"
+    },
+    {
+      "input": "(john) [smith]",
+      "lowered": "(john) [smith]",
+      "titled": "(John) [Smith]",
+      "titledRaw": "(John) [Smith]"
+    },
+    {
+      "input": "john/jane",
+      "lowered": "john/jane",
+      "titled": "John/Jane",
+      "titledRaw": "John/Jane"
+    },
+    {
+      "input": "jane\u002Bjohn",
+      "lowered": "jane\u002Bjohn",
+      "titled": "Jane\u002BJohn",
+      "titledRaw": "Jane\u002BJohn"
+    },
+    {
+      "input": "élodie dupont",
+      "lowered": "élodie dupont",
+      "titled": "Élodie Dupont",
+      "titledRaw": "Élodie Dupont"
+    },
+    {
+      "input": "àéî",
+      "lowered": "àéî",
+      "titled": "Àéî",
+      "titledRaw": "Àéî"
+    },
+    {
+      "input": "ça va",
+      "lowered": "ça va",
+      "titled": "Ça Va",
+      "titledRaw": "Ça Va"
+    },
+    {
+      "input": "straße",
+      "lowered": "straße",
+      "titled": "Straße",
+      "titledRaw": "Straße"
+    },
+    {
+      "input": "ıstanbul",
+      "lowered": "ıstanbul",
+      "titled": "Istanbul",
+      "titledRaw": "Istanbul"
+    },
+    {
+      "input": "ǆ",
+      "lowered": "ǆ",
+      "titled": "ǅ",
+      "titledRaw": "ǅ"
+    },
+    {
+      "input": "ǉubav",
+      "lowered": "ǉubav",
+      "titled": "ǈubav",
+      "titledRaw": "ǈubav"
+    },
+    {
+      "input": "abçd",
+      "lowered": "abçd",
+      "titled": "Abçd",
+      "titledRaw": "Abçd"
+    },
+    {
+      "input": "mañana señor",
+      "lowered": "mañana señor",
+      "titled": "Mañana Señor",
+      "titledRaw": "Mañana Señor"
+    },
+    {
+      "input": "o\u0027émile",
+      "lowered": "o\u0027émile",
+      "titled": "O\u0027émile",
+      "titledRaw": "O\u0027émile"
+    },
+    {
+      "input": "iván o\u0027connor-pérez",
+      "lowered": "iván o\u0027connor-pérez",
+      "titled": "Iván O\u0027connor-Pérez",
+      "titledRaw": "Iván O\u0027connor-Pérez"
+    },
+    {
+      "input": "van der berg",
+      "lowered": "van der berg",
+      "titled": "Van Der Berg",
+      "titledRaw": "Van Der Berg"
+    },
+    {
+      "input": "de la cruz",
+      "lowered": "de la cruz",
+      "titled": "De La Cruz",
+      "titledRaw": "De La Cruz"
+    },
+    {
+      "input": "ali bin abu",
+      "lowered": "ali bin abu",
+      "titled": "Ali Bin Abu",
+      "titledRaw": "Ali Bin Abu"
+    },
+    {
+      "input": "nguyen van a",
+      "lowered": "nguyen van a",
+      "titled": "Nguyen Van A",
+      "titledRaw": "Nguyen Van A"
+    },
+    {
+      "input": "wang xiaoming",
+      "lowered": "wang xiaoming",
+      "titled": "Wang Xiaoming",
+      "titledRaw": "Wang Xiaoming"
+    },
+    {
+      "input": "中文 名字",
+      "lowered": "中文 名字",
+      "titled": "中文 名字",
+      "titledRaw": "中文 名字"
+    },
+    {
+      "input": "नमस्ते दुनिया",
+      "lowered": "नमस्ते दुनिया",
+      "titled": "नमस्ते दुनिया",
+      "titledRaw": "नमस्ते दुनिया"
+    },
+    {
+      "input": "josé maría",
+      "lowered": "josé maría",
+      "titled": "José María",
+      "titledRaw": "José María"
+    },
+    {
+      "input": "a\u0027b\u0027c d\u0027e",
+      "lowered": "a\u0027b\u0027c d\u0027e",
+      "titled": "A\u0027b\u0027c D\u0027e",
+      "titledRaw": "A\u0027b\u0027c D\u0027e"
+    },
+    {
+      "input": "\u0027quoted\u0027",
+      "lowered": "\u0027quoted\u0027",
+      "titled": "\u0027Quoted\u0027",
+      "titledRaw": "\u0027Quoted\u0027"
+    },
+    {
+      "input": "\u0022dq\u0022 word",
+      "lowered": "\u0022dq\u0022 word",
+      "titled": "\u0022Dq\u0022 Word",
+      "titledRaw": "\u0022Dq\u0022 Word"
+    },
+    {
+      "input": "dash-",
+      "lowered": "dash-",
+      "titled": "Dash-",
+      "titledRaw": "Dash-"
+    },
+    {
+      "input": "-dash",
+      "lowered": "-dash",
+      "titled": "-Dash",
+      "titledRaw": "-Dash"
+    },
+    {
+      "input": "o\u0027\u0027neil",
+      "lowered": "o\u0027\u0027neil",
+      "titled": "O\u0027\u0027neil",
+      "titledRaw": "O\u0027\u0027neil"
+    },
+    {
+      "input": "a­b c",
+      "lowered": "a­b c",
+      "titled": "A­B C",
+      "titledRaw": "A­B C"
+    },
+    {
+      "input": "ab12cd 34ef",
+      "lowered": "ab12cd 34ef",
+      "titled": "Ab12cd 34Ef",
+      "titledRaw": "Ab12cd 34Ef"
+    },
+    {
+      "input": "københavn",
+      "lowered": "københavn",
+      "titled": "København",
+      "titledRaw": "København"
+    },
+    {
+      "input": "ALL CAPS ALREADY",
+      "lowered": "all caps already",
+      "titled": "All Caps Already",
+      "titledRaw": "ALL CAPS ALREADY"
+    },
+    {
+      "input": "mIxEd CaSe",
+      "lowered": "mixed case",
+      "titled": "Mixed Case",
+      "titledRaw": "Mixed Case"
+    },
+    {
+      "input": "mc\u0027donald",
+      "lowered": "mc\u0027donald",
+      "titled": "Mc\u0027donald",
+      "titledRaw": "Mc\u0027donald"
+    },
+    {
+      "input": "o\u0027",
+      "lowered": "o\u0027",
+      "titled": "O\u0027",
+      "titledRaw": "O\u0027"
+    },
+    {
+      "input": "\u0027o",
+      "lowered": "\u0027o",
+      "titled": "\u0027O",
+      "titledRaw": "\u0027O"
+    },
+    {
+      "input": "o\u0027n",
+      "lowered": "o\u0027n",
+      "titled": "O\u0027n",
+      "titledRaw": "O\u0027n"
+    },
+    {
+      "input": "john smith jr.",
+      "lowered": "john smith jr.",
+      "titled": "John Smith Jr.",
+      "titledRaw": "John Smith Jr."
+    },
+    {
+      "input": "sri lanka",
+      "lowered": "sri lanka",
+      "titled": "Sri Lanka",
+      "titledRaw": "Sri Lanka"
+    },
+    {
+      "input": "\uD83D\uDE00 emoji name",
+      "lowered": "\uD83D\uDE00 emoji name",
+      "titled": "\uD83D\uDE00 Emoji Name",
+      "titledRaw": "\uD83D\uDE00 Emoji Name"
+    },
+    {
+      "input": "naïve café",
+      "lowered": "naïve café",
+      "titled": "Naïve Café",
+      "titledRaw": "Naïve Café"
+    }
+  ]
+}

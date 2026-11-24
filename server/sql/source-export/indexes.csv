@@ -1,0 +1,12 @@
+TableName,IndexName,is_primary_key,is_unique,type_desc,key_ordinal,is_included_column,ColumnName,is_descending_key
+BackendDamagedInventory,index_casestatus,False,False,NONCLUSTERED,1,False,CaseStatus,False
+BackendDisposedInventory,index_casestatus,False,False,NONCLUSTERED,1,False,CaseStatus,False
+BackendFees,index_casestatus,False,False,NONCLUSTERED,1,False,CaseStatus,False
+BackendLostInventory,index_casestatus,False,False,NONCLUSTERED,1,False,CaseStatus,False
+BackendMissingInventory,index_casestatus,False,False,NONCLUSTERED,1,False,CaseStatus,False
+BackendShipments,index_casestatus,False,False,NONCLUSTERED,1,False,CaseStatus,False
+BackendUnderpaid,index_casestatus,False,False,NONCLUSTERED,1,False,CaseStatus,False
+IBEXReports,PK__IBEXRepo__3214EC0731B11B6B,True,True,CLUSTERED,1,False,Id,False
+IBEXReportsDocuments,PK__IBEXRepo__3214EC071CB2C012,True,True,CLUSTERED,1,False,Id,False
+IBEXStrategy,PK__IBEXStra__3214EC07E8CBC4E6,True,True,CLUSTERED,1,False,Id,False
+IBEXStrategyDocuments,PK__IBEXStra__3214EC077D2C6D8A,True,True,CLUSTERED,1,False,Id,False

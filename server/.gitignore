@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+*.log
+storage/
+
+# local-only secrets / samples
+.private/
+
+# .NET golden-vector harness build output
+scripts/golden/*/bin/
+scripts/golden/*/obj/
+!.env.production.example

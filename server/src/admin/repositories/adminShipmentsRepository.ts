@@ -1,0 +1,96 @@
+import { and, eq, inArray, type SQL } from 'drizzle-orm';
+import { roundAwayFromZero } from '../../common/dotnetMath.js';
+import { guidEq } from '../../common/guid.js';
+import { newNotifications, type BackendShipments } from '../../db/schema/entities.js';
+import { backendShipments, shipmentUploads } from '../../db/schema/tables.js';
+import type { Repositories } from '../../repositories/index.js';
+import type { RepoDeps } from '../../repositories/support.js';
+import { newAdminShipmentGridFileViewModel, newAdminShipmentGridViewModel, type AdminShipmentGridViewModel } from '../models/viewModels.js';
+import type { AdminCoreRepos } from './index.js';
+import { SCOPE_ALL, inScope, scopeSql, type AdminScope } from '../scope.js';
+import { caseMessage } from '../caseNotification.js';
+
+const INVOICE = 'Invoices / Proof of Ownership';
+const BOL = 'Proof of Delivery / Bill of Lading';
+
+/** BackendShipmentsDatabase + ShipmentUploadsDatabase of the admin tool. */
+export class AdminShipmentsRepository {
+  constructor(protected readonly deps: RepoDeps, protected readonly repos: Repositories, protected readonly core: AdminCoreRepos) {}
+  private now(): Date { return (this.deps.now ?? (() => new Date()))(); }
+
+  /**
+   * Every active shipment row the user may see (fix ADMIN_QUIRKS 19) with its seller-central URL and its uploaded files.
+   * Fix (ADMIN-QUIRK): the .NET matched files by ShipmentId alone, so two clients with the same ShipmentId saw each other's invoices / BOLs; files are now matched
+   * by ShipmentId AND PersonId. The file bytes are not loaded (the .NET pulled every document blob into memory for this list).
+   */
+  async getGridViewModel(scope: AdminScope = SCOPE_ALL): Promise<AdminShipmentGridViewModel[]> {
+    const regions = await this.repos.amazonRegions.getAllRegions();
+    const rows = (await this.repos.backendShipments.get((s) => s.isActive === true,
+      and(eq(backendShipments.isActive, true), scopeSql(scope, backendShipments.personId, backendShipments.personTokenId)) as SQL))
+      .filter((s) => inScope(scope, s.personId, s.personTokenId));
+    rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const ids = [...new Set(rows.map((r) => r.shipmentId))];
+    const files = ids.length === 0 ? [] : await this.deps.db.select({
+      id: shipmentUploads.id, personId: shipmentUploads.personId, shipmentId: shipmentUploads.shipmentId, documentType: shipmentUploads.documentType, name: shipmentUploads.originalFileName,
+    }).from(shipmentUploads).where(and(eq(shipmentUploads.isActive, true), inArray(shipmentUploads.shipmentId, ids))).orderBy(shipmentUploads.id);
+    const filesOf = (s: BackendShipments, type: string) => files
+      .filter((f) => f.shipmentId === s.shipmentId && guidEq(f.personId, s.personId) && f.documentType === type)
+      .map((f) => newAdminShipmentGridFileViewModel({ fileName: f.name, fileGuid: f.id }));
+    return rows.map((s) => newAdminShipmentGridViewModel({
+      personId: s.personId, personTokenId: s.personTokenId, sellerCentralUrl: regions.find((r) => r.region === s.region)?.sellerCentralUrl ?? '',
+      shipmentId: s.shipmentId, shipmentName: s.shipmentName, shippedQuantity: s.shippedQuantity, locatedQuantity: s.locatedQuantity, discrepancyQuantity: s.discrepancyQuantity,
+      expectedAmount: roundAwayFromZero(s.expectedAmount ?? 0, 2), currency: s.currency, highlightColor: s.highlightColor,
+      reimbursedAmount: s.reimbursedAmount === null ? null : roundAwayFromZero(s.reimbursedAmount, 2), caseId: s.caseId, caseStatus: s.caseStatus,
+      invoiceFiles: filesOf(s, INVOICE), bolFiles: filesOf(s, BOL),
+    }));
+  }
+
+  /** GetActualFile: the stored document of an active upload the user may see, or null (the .NET answered an empty file with an empty name). */
+  async getActualFile(uploadId: string, scope: AdminScope = SCOPE_ALL): Promise<{ name: string; data: Buffer } | null> {
+    const u = await this.repos.shipmentUploads.getById(uploadId);
+    return u && inScope(scope, u.personId, u.personTokenId) ? { name: u.originalFileName, data: u.documentData } : null;
+  }
+
+  /**
+   * ShipmentId is NOT unique across clients, so the merchant (`personTokenId`) is required by the controller (fix ADMIN_QUIRKS 22) and picks the row; a row the user may
+   * not see is treated as missing.
+   */
+  private async activeByShipment(shipmentId: string, personTokenId: string, scope: AdminScope): Promise<BackendShipments | undefined> {
+    const rows = await this.repos.backendShipments.get(
+      (s) => s.isActive === true && s.shipmentId === shipmentId && guidEq(s.personTokenId, personTokenId),
+      and(eq(backendShipments.isActive, true), eq(backendShipments.shipmentId, shipmentId), eq(backendShipments.personTokenId, personTokenId.toLowerCase())),
+    );
+    return rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).find((r) => inScope(scope, r.personId, r.personTokenId));
+  }
+
+  /** UpdateCaseInformation (status validated by the controller; the message uses the shared wording, fix ADMIN_QUIRKS 20). */
+  async updateCaseInformation(input: { shipmentId: string | null; caseId: string | null; caseStatus: string | null; reimbursedAmount: number | null }, personTokenId: string, adminId: string, scope: AdminScope = SCOPE_ALL): Promise<boolean> {
+    const existing = input.shipmentId === null ? undefined : await this.activeByShipment(input.shipmentId, personTokenId, scope);
+    if (!existing) return false;
+    existing.caseId = input.caseId;
+    existing.caseStatus = input.caseStatus;
+    existing.reimbursedAmount = input.reimbursedAmount;
+    existing.caseLastSavedOn = this.now();
+    await this.repos.backendShipments.update(existing, adminId);
+    const message = caseMessage('Shipment Id', existing.shipmentId, existing.caseStatus ?? '', existing.reimbursedAmount, existing.currency);
+    await this.repos.notifications.insertNotification(newNotifications({
+      backendPersonId: adminId, personId: existing.personId, region: existing.region, personTokenId: existing.personTokenId, notificationId: existing.caseId,
+      notificationMessage: message, notificationDate: this.now(), isDismissed: false, highlightColor: 1,
+    }));
+    return true;
+  }
+
+  async saveHighlightColor(shipmentId: string, color: number, personTokenId: string, adminId: string, scope: AdminScope = SCOPE_ALL): Promise<void> {
+    const existing = await this.activeByShipment(shipmentId, personTokenId, scope);
+    if (existing) {
+      existing.highlightColor = color;
+      await this.repos.backendShipments.update(existing, adminId);
+    }
+  }
+
+  /** Soft delete. */
+  async deleteShipment(shipmentId: string, personTokenId: string, adminId: string, scope: AdminScope = SCOPE_ALL): Promise<void> {
+    const existing = await this.activeByShipment(shipmentId, personTokenId, scope);
+    if (existing) await this.repos.backendShipments.delete(existing, adminId);
+  }
+}

@@ -1,0 +1,1481 @@
+{
+  "localTz": "Asia/Calcutta",
+  "cases": [
+    {
+      "kind": "bind",
+      "prop": "s",
+      "json": "\"abc\"",
+      "ok": true,
+      "result": "\"abc\""
+    },
+    {
+      "kind": "bind",
+      "prop": "s",
+      "json": "\"\"",
+      "ok": true,
+      "result": "\"\""
+    },
+    {
+      "kind": "bind",
+      "prop": "s",
+      "json": "null",
+      "ok": true,
+      "result": "null"
+    },
+    {
+      "kind": "bind",
+      "prop": "s",
+      "json": "5",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "s",
+      "json": "true",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "s",
+      "json": "{}",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "s",
+      "json": "[]",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "s",
+      "json": "\"\\u00e9\\n\"",
+      "ok": true,
+      "result": "\"\\u00E9\\n\""
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "5",
+      "ok": true,
+      "result": "5"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "-5",
+      "ok": true,
+      "result": "-5"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "0",
+      "ok": true,
+      "result": "0"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "5.0",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "5.5",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "\"5\"",
+      "ok": true,
+      "result": "5"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "2147483647",
+      "ok": true,
+      "result": "2147483647"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "2147483648",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "-2147483648",
+      "ok": true,
+      "result": "-2147483648"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "-2147483649",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "1e2",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "null",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "true",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "\"\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "l",
+      "json": "9007199254740993",
+      "ok": true,
+      "result": "9007199254740993"
+    },
+    {
+      "kind": "bind",
+      "prop": "l",
+      "json": "9223372036854775807",
+      "ok": true,
+      "result": "9223372036854775807"
+    },
+    {
+      "kind": "bind",
+      "prop": "l",
+      "json": "9223372036854775808",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "l",
+      "json": "5.0",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "l",
+      "json": "\"7\"",
+      "ok": true,
+      "result": "7"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "5",
+      "ok": true,
+      "result": "5"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "5.5",
+      "ok": true,
+      "result": "5.5"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "-0",
+      "ok": true,
+      "result": "-0"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "1e3",
+      "ok": true,
+      "result": "1000"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "1E-7",
+      "ok": true,
+      "result": "1E-07"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "\"5.5\"",
+      "ok": true,
+      "result": "5.5"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "\"NaN\"",
+      "ok": true,
+      "result": "NaN"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "\"Infinity\"",
+      "ok": true,
+      "result": "Infinity"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "\"-Infinity\"",
+      "ok": true,
+      "result": "-Infinity"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "null",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "true",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "1e400",
+      "ok": true,
+      "result": "Infinity"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "-1e400",
+      "ok": true,
+      "result": "-Infinity"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "123456789012345678901234567890",
+      "ok": true,
+      "result": "1.2345678901234568E+29"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "\"1e2\"",
+      "ok": true,
+      "result": "100"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "\" 5\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "\"5 \"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "\"+5\"",
+      "ok": true,
+      "result": "5"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "\"1,5\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "\"1_0\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "\".5\"",
+      "ok": true,
+      "result": "0.5"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "\"5.\"",
+      "ok": true,
+      "result": "5"
+    },
+    {
+      "kind": "bind",
+      "prop": "d",
+      "json": "\"0x10\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "\"+5\"",
+      "ok": true,
+      "result": "5"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "\" 5\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "\"5 \"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "\"5.0\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "\"1e2\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "\"-0\"",
+      "ok": true,
+      "result": "0"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "\"05\"",
+      "ok": true,
+      "result": "5"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "\"\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "i",
+      "json": "\"2147483648\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "b",
+      "json": "true",
+      "ok": true,
+      "result": "true"
+    },
+    {
+      "kind": "bind",
+      "prop": "b",
+      "json": "false",
+      "ok": true,
+      "result": "false"
+    },
+    {
+      "kind": "bind",
+      "prop": "b",
+      "json": "\"true\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "b",
+      "json": "1",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "b",
+      "json": "0",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "b",
+      "json": "null",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "g",
+      "json": "\"123e4567-e89b-12d3-a456-426614174000\"",
+      "ok": true,
+      "result": "\"123e4567-e89b-12d3-a456-426614174000\""
+    },
+    {
+      "kind": "bind",
+      "prop": "g",
+      "json": "\"123E4567-E89B-12D3-A456-426614174000\"",
+      "ok": true,
+      "result": "\"123e4567-e89b-12d3-a456-426614174000\""
+    },
+    {
+      "kind": "bind",
+      "prop": "g",
+      "json": "\"123e4567e89b12d3a456426614174000\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "g",
+      "json": "\"{123e4567-e89b-12d3-a456-426614174000}\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "g",
+      "json": "\"(123e4567-e89b-12d3-a456-426614174000)\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "g",
+      "json": "\"\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "g",
+      "json": "\"abc\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "g",
+      "json": "null",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "g",
+      "json": "5",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "g",
+      "json": "\"00000000-0000-0000-0000-000000000000\"",
+      "ok": true,
+      "result": "\"00000000-0000-0000-0000-000000000000\""
+    },
+    {
+      "kind": "bind",
+      "prop": "g",
+      "json": "\"123e4567-e89b-12d3-a456-42661417400\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"2024-03-14T09:25:02\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:02\""
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"2024-03-14T09:25:02\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:02\""
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"2024-03-14T09:25:02.5\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:02.5\""
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"2024-03-14T09:25:02.5\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:02.5\""
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"2024-03-14T09:25:02.1234567\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:02.1234567\""
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"2024-03-14T09:25:02.1234567\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:02.1234567\""
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"2024-03-14T09:25:02.12345678\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:02.1234567\""
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"2024-03-14T09:25:02.12345678\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:02.1234567\""
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"2024-03-14T09:25:02Z\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:02Z\""
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"2024-03-14T09:25:02Z\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:02Z\""
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"2024-03-14T09:25:02+05:30\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:02+05:30\""
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"2024-03-14T09:25:02+05:30\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:02+05:30\""
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"2024-03-14T09:25:02.123-08:00\"",
+      "ok": true,
+      "result": "\"2024-03-14T22:55:02.123+05:30\""
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"2024-03-14T09:25:02.123-08:00\"",
+      "ok": true,
+      "result": "\"2024-03-14T22:55:02.123+05:30\""
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"2024-03-14\"",
+      "ok": true,
+      "result": "\"2024-03-14T00:00:00\""
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"2024-03-14\"",
+      "ok": true,
+      "result": "\"2024-03-14T00:00:00\""
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"2024-03-14 09:25:02\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"2024-03-14 09:25:02\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"2024-03-14T09:25\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:00\""
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"2024-03-14T09:25\"",
+      "ok": true,
+      "result": "\"2024-03-14T09:25:00\""
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"2024-02-30T00:00:00\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"2024-02-30T00:00:00\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"0001-01-01T00:00:00\"",
+      "ok": true,
+      "result": "\"0001-01-01T00:00:00\""
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"0001-01-01T00:00:00\"",
+      "ok": true,
+      "result": "\"0001-01-01T00:00:00\""
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"9999-12-31T23:59:59.9999999\"",
+      "ok": true,
+      "result": "\"9999-12-31T23:59:59.9999999\""
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"9999-12-31T23:59:59.9999999\"",
+      "ok": true,
+      "result": "\"9999-12-31T23:59:59.9999999\""
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"not a date\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"not a date\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "null",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "null",
+      "ok": true,
+      "result": "null"
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "5",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "5",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"2024-03-14T24:00:00\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"2024-03-14T24:00:00\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\"2024-03-14t09:25:02\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\"2024-03-14t09:25:02\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "dt",
+      "json": "\" 2024-03-14T09:25:02\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "nDt",
+      "json": "\" 2024-03-14T09:25:02\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "by",
+      "json": "\"AQID\"",
+      "ok": true,
+      "result": "\"AQID\""
+    },
+    {
+      "kind": "bind",
+      "prop": "by",
+      "json": "\"\"",
+      "ok": true,
+      "result": "\"\""
+    },
+    {
+      "kind": "bind",
+      "prop": "by",
+      "json": "null",
+      "ok": true,
+      "result": "null"
+    },
+    {
+      "kind": "bind",
+      "prop": "by",
+      "json": "\"AQI=\"",
+      "ok": true,
+      "result": "\"AQI=\""
+    },
+    {
+      "kind": "bind",
+      "prop": "by",
+      "json": "\"AQI\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "by",
+      "json": "\"!!\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "by",
+      "json": "[1,2,3]",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "by",
+      "json": "5",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "nI",
+      "json": "null",
+      "ok": true,
+      "result": "null"
+    },
+    {
+      "kind": "bind",
+      "prop": "nI",
+      "json": "5",
+      "ok": true,
+      "result": "5"
+    },
+    {
+      "kind": "bind",
+      "prop": "nI",
+      "json": "\"5\"",
+      "ok": true,
+      "result": "5"
+    },
+    {
+      "kind": "bind",
+      "prop": "nD",
+      "json": "null",
+      "ok": true,
+      "result": "null"
+    },
+    {
+      "kind": "bind",
+      "prop": "nD",
+      "json": "5.5",
+      "ok": true,
+      "result": "5.5"
+    },
+    {
+      "kind": "bind",
+      "prop": "nG",
+      "json": "null",
+      "ok": true,
+      "result": "null"
+    },
+    {
+      "kind": "bind",
+      "prop": "nG",
+      "json": "\"123e4567-e89b-12d3-a456-426614174000\"",
+      "ok": true,
+      "result": "\"123e4567-e89b-12d3-a456-426614174000\""
+    },
+    {
+      "kind": "bind",
+      "prop": "nG",
+      "json": "\"\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "ls",
+      "json": "[\"a\",\"b\"]",
+      "ok": true,
+      "result": "[\"a\",\"b\"]"
+    },
+    {
+      "kind": "bind",
+      "prop": "ls",
+      "json": "[]",
+      "ok": true,
+      "result": "[]"
+    },
+    {
+      "kind": "bind",
+      "prop": "ls",
+      "json": "null",
+      "ok": true,
+      "result": "null"
+    },
+    {
+      "kind": "bind",
+      "prop": "ls",
+      "json": "[1]",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "ls",
+      "json": "\"a\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "ls",
+      "json": "[null]",
+      "ok": true,
+      "result": "[null]"
+    },
+    {
+      "kind": "bind",
+      "prop": "li",
+      "json": "[1,2]",
+      "ok": true,
+      "result": "[1,2]"
+    },
+    {
+      "kind": "bind",
+      "prop": "li",
+      "json": "[1.5]",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "bind",
+      "prop": "li",
+      "json": "[\"1\"]",
+      "ok": true,
+      "result": "[1]"
+    },
+    {
+      "kind": "bind",
+      "prop": "li",
+      "json": "null",
+      "ok": true,
+      "result": "null"
+    },
+    {
+      "kind": "body",
+      "label": "empty object",
+      "body": "{}",
+      "ok": true,
+      "result": "{\"s\":\"unset\",\"i\":-777,\"l\":-777,\"d\":-777.5,\"b\":false,\"g\":\"00000000-0000-0000-0000-000000000000\",\"dt\":\"0001-01-01T00:00:00\",\"by\":\"CQ==\",\"ni\":-1,\"nd\":-1,\"ng\":null,\"nDt\":null,\"ls\":[],\"li\":[],\"child\":null}"
+    },
+    {
+      "kind": "body",
+      "label": "unknown props ignored",
+      "body": "{\"zzz\":1,\"s\":\"x\"}",
+      "ok": true,
+      "result": "{\"s\":\"x\",\"i\":-777,\"l\":-777,\"d\":-777.5,\"b\":false,\"g\":\"00000000-0000-0000-0000-000000000000\",\"dt\":\"0001-01-01T00:00:00\",\"by\":\"CQ==\",\"ni\":-1,\"nd\":-1,\"ng\":null,\"nDt\":null,\"ls\":[],\"li\":[],\"child\":null}"
+    },
+    {
+      "kind": "body",
+      "label": "case-insensitive",
+      "body": "{\"S\":\"up\",\"I\":3,\"nI\":4}",
+      "ok": true,
+      "result": "{\"s\":\"up\",\"i\":3,\"l\":-777,\"d\":-777.5,\"b\":false,\"g\":\"00000000-0000-0000-0000-000000000000\",\"dt\":\"0001-01-01T00:00:00\",\"by\":\"CQ==\",\"ni\":4,\"nd\":-1,\"ng\":null,\"nDt\":null,\"ls\":[],\"li\":[],\"child\":null}"
+    },
+    {
+      "kind": "body",
+      "label": "duplicate keys last wins",
+      "body": "{\"s\":\"a\",\"s\":\"b\"}",
+      "ok": true,
+      "result": "{\"s\":\"b\",\"i\":-777,\"l\":-777,\"d\":-777.5,\"b\":false,\"g\":\"00000000-0000-0000-0000-000000000000\",\"dt\":\"0001-01-01T00:00:00\",\"by\":\"CQ==\",\"ni\":-1,\"nd\":-1,\"ng\":null,\"nDt\":null,\"ls\":[],\"li\":[],\"child\":null}"
+    },
+    {
+      "kind": "body",
+      "label": "duplicate keys different case",
+      "body": "{\"s\":\"a\",\"S\":\"b\"}",
+      "ok": true,
+      "result": "{\"s\":\"b\",\"i\":-777,\"l\":-777,\"d\":-777.5,\"b\":false,\"g\":\"00000000-0000-0000-0000-000000000000\",\"dt\":\"0001-01-01T00:00:00\",\"by\":\"CQ==\",\"ni\":-1,\"nd\":-1,\"ng\":null,\"nDt\":null,\"ls\":[],\"li\":[],\"child\":null}"
+    },
+    {
+      "kind": "body",
+      "label": "nested child",
+      "body": "{\"child\":{\"s\":\"in\",\"i\":9}}",
+      "ok": true,
+      "result": "{\"s\":\"unset\",\"i\":-777,\"l\":-777,\"d\":-777.5,\"b\":false,\"g\":\"00000000-0000-0000-0000-000000000000\",\"dt\":\"0001-01-01T00:00:00\",\"by\":\"CQ==\",\"ni\":-1,\"nd\":-1,\"ng\":null,\"nDt\":null,\"ls\":[],\"li\":[],\"child\":{\"s\":\"in\",\"i\":9,\"l\":-777,\"d\":-777.5,\"b\":false,\"g\":\"00000000-0000-0000-0000-000000000000\",\"dt\":\"0001-01-01T00:00:00\",\"by\":\"CQ==\",\"ni\":-1,\"nd\":-1,\"ng\":null,\"nDt\":null,\"ls\":[],\"li\":[],\"child\":null}}"
+    },
+    {
+      "kind": "body",
+      "label": "array body",
+      "body": "[1]",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "body",
+      "label": "null body",
+      "body": "null",
+      "ok": true,
+      "result": "null"
+    },
+    {
+      "kind": "body",
+      "label": "string body",
+      "body": "\"x\"",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "body",
+      "label": "trailing comma",
+      "body": "{\"s\":\"a\",}",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "body",
+      "label": "comments",
+      "body": "{\"s\":\"a\"/*c*/}",
+      "ok": false,
+      "result": "JsonException"
+    },
+    {
+      "kind": "body",
+      "label": "empty",
+      "body": "",
+      "ok": false,
+      "result": "JsonException"
+    }
+  ],
+  "ser": [
+    {
+      "kind": "double",
+      "input": "0",
+      "bits": "0",
+      "json": "0"
+    },
+    {
+      "kind": "double",
+      "input": "1",
+      "bits": "4607182418800017408",
+      "json": "1"
+    },
+    {
+      "kind": "double",
+      "input": "-1",
+      "bits": "-4616189618054758400",
+      "json": "-1"
+    },
+    {
+      "kind": "double",
+      "input": "1.5",
+      "bits": "4609434218613702656",
+      "json": "1.5"
+    },
+    {
+      "kind": "double",
+      "input": "0.1",
+      "bits": "4591870180066957722",
+      "json": "0.1"
+    },
+    {
+      "kind": "double",
+      "input": "100",
+      "bits": "4636737291354636288",
+      "json": "100"
+    },
+    {
+      "kind": "double",
+      "input": "1000000000000000",
+      "bits": "4831355200913801216",
+      "json": "1000000000000000"
+    },
+    {
+      "kind": "double",
+      "input": "10000000000000000",
+      "bits": "4846369599423283200",
+      "json": "10000000000000000"
+    },
+    {
+      "kind": "double",
+      "input": "1E+20",
+      "bits": "4906019910204099648",
+      "json": "1E+20"
+    },
+    {
+      "kind": "double",
+      "input": "1E+21",
+      "bits": "4921056587992461136",
+      "json": "1E+21"
+    },
+    {
+      "kind": "double",
+      "input": "1.5E-05",
+      "bits": "4534972062662729065",
+      "json": "1.5E-05"
+    },
+    {
+      "kind": "double",
+      "input": "1E-06",
+      "bits": "4517329193108106637",
+      "json": "1E-06"
+    },
+    {
+      "kind": "double",
+      "input": "1E-07",
+      "bits": "4502148214488346440",
+      "json": "1E-07"
+    },
+    {
+      "kind": "double",
+      "input": "123456789.12345679",
+      "bits": "4728057454355442549",
+      "json": "123456789.12345679"
+    },
+    {
+      "kind": "double",
+      "input": "1.2345678901234567E+19",
+      "bits": "4892433759222981601",
+      "json": "1.2345678901234567E+19"
+    },
+    {
+      "kind": "double",
+      "input": "-0",
+      "bits": "-9223372036854775808",
+      "json": "-0"
+    },
+    {
+      "kind": "double",
+      "input": "0.30000000000000004",
+      "bits": "4599075939470750516",
+      "json": "0.30000000000000004"
+    },
+    {
+      "kind": "double",
+      "input": "5E-324",
+      "bits": "1",
+      "json": "5E-324"
+    },
+    {
+      "kind": "double",
+      "input": "1.7976931348623157E+308",
+      "bits": "9218868437227405311",
+      "json": "1.7976931348623157E+308"
+    },
+    {
+      "kind": "double",
+      "input": "100",
+      "bits": "4636737291354636288",
+      "json": "100"
+    },
+    {
+      "kind": "double",
+      "input": "2.5E-10",
+      "bits": "4463399334375249557",
+      "json": "2.5E-10"
+    },
+    {
+      "kind": "double",
+      "input": "1E+17",
+      "bits": "4861130398305394688",
+      "json": "1E+17"
+    },
+    {
+      "kind": "double",
+      "input": "1E+18",
+      "bits": "4876203697187506176",
+      "json": "1E+18"
+    },
+    {
+      "kind": "double",
+      "input": "1E+19",
+      "bits": "4891288408196988160",
+      "json": "1E+19"
+    },
+    {
+      "kind": "double",
+      "input": "1.2345678901234568E+17",
+      "bits": "4862596447618666293",
+      "json": "1.2345678901234568E+17"
+    },
+    {
+      "kind": "double",
+      "input": "999999999999999.9",
+      "bits": "4831355200913801215",
+      "json": "999999999999999.9"
+    },
+    {
+      "kind": "double",
+      "input": "0.0001",
+      "bits": "4547007122018943789",
+      "json": "0.0001"
+    },
+    {
+      "kind": "double",
+      "input": "0.001",
+      "bits": "4562254508917369340",
+      "json": "0.001"
+    },
+    {
+      "kind": "double",
+      "input": "0.00012",
+      "bits": "4548482861544840553",
+      "json": "0.00012"
+    },
+    {
+      "kind": "double",
+      "input": "1E-05",
+      "bits": "4532020583610935537",
+      "json": "1E-05"
+    },
+    {
+      "kind": "double",
+      "input": "1.234E-05",
+      "bits": "4533401875807174908",
+      "json": "1.234E-05"
+    },
+    {
+      "kind": "double",
+      "input": "0.000123456789",
+      "bits": "4548686775598520385",
+      "json": "0.000123456789"
+    },
+    {
+      "kind": "double",
+      "input": "1234567890123456",
+      "bits": "4832797072101665536",
+      "json": "1234567890123456"
+    },
+    {
+      "kind": "double",
+      "input": "12345678901234568",
+      "bits": "4847542438873900484",
+      "json": "12345678901234568"
+    },
+    {
+      "kind": "double",
+      "input": "4.35",
+      "bits": "4616583683022153318",
+      "json": "4.35"
+    },
+    {
+      "kind": "double",
+      "input": "100",
+      "bits": "4636737291354636288",
+      "json": "100"
+    },
+    {
+      "kind": "double",
+      "input": "30000000000",
+      "bits": "4763665526503243776",
+      "json": "30000000000"
+    },
+    {
+      "kind": "double",
+      "input": "255",
+      "bits": "4643176031446892544",
+      "json": "255"
+    },
+    {
+      "kind": "datetime",
+      "ticks": "638460435020000000",
+      "dtKind": "Unspecified",
+      "json": "\"2024-03-14T20:05:02\"",
+      "zoneIndependent": true
+    },
+    {
+      "kind": "datetime",
+      "ticks": "638460435020000000",
+      "dtKind": "Utc",
+      "json": "\"2024-03-14T20:05:02Z\"",
+      "zoneIndependent": true
+    },
+    {
+      "kind": "datetime",
+      "ticks": "638460435020000000",
+      "dtKind": "Local",
+      "json": "\"2024-03-14T20:05:02+05:30\"",
+      "zoneIndependent": false
+    },
+    {
+      "kind": "datetime",
+      "ticks": "638460435025000000",
+      "dtKind": "Unspecified",
+      "json": "\"2024-03-14T20:05:02.5\"",
+      "zoneIndependent": true
+    },
+    {
+      "kind": "datetime",
+      "ticks": "638460435025000000",
+      "dtKind": "Utc",
+      "json": "\"2024-03-14T20:05:02.5Z\"",
+      "zoneIndependent": true
+    },
+    {
+      "kind": "datetime",
+      "ticks": "638460435025000000",
+      "dtKind": "Local",
+      "json": "\"2024-03-14T20:05:02.5+05:30\"",
+      "zoneIndependent": false
+    },
+    {
+      "kind": "datetime",
+      "ticks": "638460435021234567",
+      "dtKind": "Unspecified",
+      "json": "\"2024-03-14T20:05:02.1234567\"",
+      "zoneIndependent": true
+    },
+    {
+      "kind": "datetime",
+      "ticks": "638460435021234567",
+      "dtKind": "Utc",
+      "json": "\"2024-03-14T20:05:02.1234567Z\"",
+      "zoneIndependent": true
+    },
+    {
+      "kind": "datetime",
+      "ticks": "638460435021234567",
+      "dtKind": "Local",
+      "json": "\"2024-03-14T20:05:02.1234567+05:30\"",
+      "zoneIndependent": false
+    },
+    {
+      "kind": "datetime",
+      "ticks": "638460435020000001",
+      "dtKind": "Unspecified",
+      "json": "\"2024-03-14T20:05:02.0000001\"",
+      "zoneIndependent": true
+    },
+    {
+      "kind": "datetime",
+      "ticks": "638460435020000001",
+      "dtKind": "Utc",
+      "json": "\"2024-03-14T20:05:02.0000001Z\"",
+      "zoneIndependent": true
+    },
+    {
+      "kind": "datetime",
+      "ticks": "638460435020000001",
+      "dtKind": "Local",
+      "json": "\"2024-03-14T20:05:02.0000001+05:30\"",
+      "zoneIndependent": false
+    },
+    {
+      "kind": "datetime",
+      "ticks": "630822816000000000",
+      "dtKind": "Unspecified",
+      "json": "\"2000-01-01T00:00:00\"",
+      "zoneIndependent": true
+    },
+    {
+      "kind": "datetime",
+      "ticks": "630822816000000000",
+      "dtKind": "Utc",
+      "json": "\"2000-01-01T00:00:00Z\"",
+      "zoneIndependent": true
+    },
+    {
+      "kind": "datetime",
+      "ticks": "630822816000000000",
+      "dtKind": "Local",
+      "json": "\"2000-01-01T00:00:00+05:30\"",
+      "zoneIndependent": false
+    },
+    {
+      "kind": "datetime",
+      "ticks": "3155378975999999999",
+      "dtKind": "Unspecified",
+      "json": "\"9999-12-31T23:59:59.9999999\"",
+      "zoneIndependent": true
+    },
+    {
+      "kind": "datetime",
+      "ticks": "3155378975999999999",
+      "dtKind": "Utc",
+      "json": "\"9999-12-31T23:59:59.9999999Z\"",
+      "zoneIndependent": true
+    },
+    {
+      "kind": "datetime",
+      "ticks": "3155378975999999999",
+      "dtKind": "Local",
+      "json": "\"9999-12-31T23:59:59.9999999+05:30\"",
+      "zoneIndependent": false
+    },
+    {
+      "kind": "bytes",
+      "json": "\"AAEC+v8=\""
+    },
+    {
+      "kind": "bytes",
+      "json": "\"\""
+    },
+    {
+      "kind": "guid",
+      "json": "\"123e4567-e89b-12d3-a456-426614174000\""
+    },
+    {
+      "kind": "string",
+      "input": "<>&'\"é\u2028\n\t\u0001\uD83D\uDE00",
+      "json": "\"\\u003C\\u003E\\u0026\\u0027\\u0022\\u00E9\\u2028\\n\\t\\u0001\\uD83D\\uDE00\""
+    },
+    {
+      "kind": "ascii",
+      "input": " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\u007F\u00A0­é\u2028\uFEFF߿",
+      "json": "\" !\\u0022#$%\\u0026\\u0027()*\\u002B,-./0123456789:;\\u003C=\\u003E?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\\\]^_\\u0060abcdefghijklmnopqrstuvwxyz{|}~\\u007F\\u00A0\\u00AD\\u00E9\\u2028\\uFEFF\\u07FF\""
+    },
+    {
+      "kind": "object",
+      "json": "{\"s\":null,\"i\":-777,\"l\":-777,\"d\":-777.5,\"b\":false,\"g\":\"00000000-0000-0000-0000-000000000000\",\"dt\":\"0001-01-01T00:00:00\",\"by\":\"CQ==\",\"ni\":-1,\"nd\":-1,\"ng\":null,\"nDt\":null,\"ls\":[],\"li\":[],\"child\":{\"s\":\"unset\",\"i\":-777,\"l\":-777,\"d\":-777.5,\"b\":false,\"g\":\"00000000-0000-0000-0000-000000000000\",\"dt\":\"0001-01-01T00:00:00\",\"by\":\"CQ==\",\"ni\":-1,\"nd\":-1,\"ng\":null,\"nDt\":null,\"ls\":[],\"li\":[],\"child\":null}}"
+    },
+    {
+      "kind": "int",
+      "json": "-2147483648"
+    },
+    {
+      "kind": "nonfinite",
+      "input": "NaN",
+      "json": "ArgumentException",
+      "threw": true
+    },
+    {
+      "kind": "nonfinite",
+      "input": "∞",
+      "json": "ArgumentException",
+      "threw": true
+    }
+  ]
+}

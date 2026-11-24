@@ -1,0 +1,81 @@
+# Public door of the whole product. Rendered by the nginx image at start: ${BACKEND_URL} is the only variable substituted, the $names are nginx's own.
+#   /app/...    customer pages (the built React app)         /admin/...   back-office pages (same app, index.html)
+#   /app/api, /admin/api, /app/imageupload   -> the Node server
+
+# TLS is normally ended by a load balancer in front of this container; it tells us the original scheme. The API needs the real one (secure cookies).
+map $http_x_forwarded_proto $forwarded_proto {
+    default $http_x_forwarded_proto;
+    ""      $scheme;
+}
+
+server {
+    listen 8080;
+    server_name _;
+    server_tokens off;
+    # redirects stay relative: behind a load balancer the public host / port is not the container's (otherwise Location would say :8080)
+    absolute_redirect off;
+
+    root /usr/share/nginx/html;
+
+    # the API accepts uploads up to 40 MB (invoices, templates)
+    client_max_body_size 45m;
+
+    gzip on;
+    gzip_vary on;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_types text/css application/javascript application/json image/svg+xml text/plain;
+
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    add_header X-Frame-Options SAMEORIGIN always;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # ---- API + pictures: the Node server ----
+    location ~ ^/(app/api|app/imageupload|admin/api)(/|$) {
+        proxy_pass ${BACKEND_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+    }
+
+    location = / {
+        return 302 /app/;
+    }
+
+    # ---- static files of the build: file names carry a content hash, so they can be cached for a year ----
+    location /app/assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header X-Content-Type-Options nosniff always;
+        try_files $uri =404;
+    }
+
+    # ---- customer pages: a file if it exists (icons, css, vendor), otherwise the app's index.html (client-side routes) ----
+    location /app/ {
+        add_header Cache-Control "no-cache";
+        try_files $uri /app/index.html;
+    }
+
+    # ---- back-office pages: the same index.html (src/root.tsx picks the back office from the URL) ----
+    location = /admin {
+        return 301 /admin/;
+    }
+    location /admin/ {
+        add_header Cache-Control "no-cache";
+        rewrite ^ /app/index.html break;
+    }
+
+    location / {
+        return 404;
+    }
+}

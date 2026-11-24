@@ -1,0 +1,85 @@
+# Local development stack for the TypeScript server.
+# Credentials here are throw-away local values, not production secrets.
+services:
+  api:
+    build:
+      context: .
+      target: production
+    command: node dist/server.js
+    environment: &app_env
+      NODE_ENV: production
+      PORT: 5000
+      API_BASE_PATH: /app/api
+      APP_PUBLIC_URL: http://localhost:5000/app
+      APP_TZ: UTC
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: local_root_pw
+      DB_NAME: Refunds
+      REDIS_URL: redis://redis:6379
+      SESSION_SECRET: local-dev-session-secret-change-me
+      SESSION_IDLE_MINUTES: 20
+      IS_EMAIL_SEND: "false"
+      NEW_SELLER_NAME_METHOD: "true"
+      FILE_STORAGE_ROOT: /app/storage/imageupload
+      CLIENT_DIST_DIR: ""
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./storage/imageupload:/app/storage/imageupload
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      target: production
+    profiles: ["worker"]
+    command: node dist/worker.js
+    environment:
+      <<: *app_env
+    volumes:
+      - ./storage/imageupload:/app/storage/imageupload
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  mysql:
+    image: mysql:8.0
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+    environment:
+      MYSQL_ROOT_PASSWORD: local_root_pw
+      MYSQL_DATABASE: Refunds
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./sql/schema.mysql.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./sql/seed.amazon_regions.sql:/docker-entrypoint-initdb.d/02-seed-amazon-regions.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-plocal_root_pw"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  mysql_data:

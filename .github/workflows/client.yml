@@ -1,0 +1,146 @@
+# Client (web) CI/CD (one repository: this workflow only runs for changes under client/)
+#   pull request      -> typecheck + tests + build + the production image is built (not pushed)
+#   push to main      -> the same, then the image is pushed to GHCR and deployed to the `staging` environment
+#   manual run        -> optional `rollback_tag`: deploy an image that was built earlier (skips tests and build)
+# The server stack must already be running on the host (it creates the Docker network the web container joins).
+# One-time setup (secrets, host, environment): server/docs/CICD.md
+name: Client CI/CD
+
+on:
+  push:
+    branches: [main]
+    paths: ["client/**", ".github/workflows/client.yml", ".github/scripts/**"]
+  pull_request:
+    paths: ["client/**", ".github/workflows/client.yml", ".github/scripts/**"]
+  workflow_dispatch:
+    inputs:
+      rollback_tag:
+        description: "Deploy an existing image tag instead of building (for example sha-0123abc...). Leave empty for a normal run."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: client
+
+concurrency:
+  group: client-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Typecheck, test and build
+    if: ${{ inputs.rollback_tag == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Known vulnerabilities in runtime dependencies (information only)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
+  image:
+    name: Build image
+    needs: test
+    if: ${{ inputs.rollback_tag == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=sha,prefix=sha-,format=long
+            type=raw,value=latest,enable={{is_default_branch}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./client
+          target: production
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to staging
+    needs: image
+    if: >-
+      ${{ !cancelled() && (
+        (needs.image.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'workflow_dispatch' && inputs.rollback_tag != '')
+      ) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    defaults:
+      run:
+        working-directory: .
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy-client-staging
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH_CLIENT }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      ROLLBACK_TAG: ${{ inputs.rollback_tag }}
+      GHCR_USER: ${{ github.actor }}
+      GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Work out the image
+        run: |
+          repo="$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          tag="${ROLLBACK_TAG:-sha-$GITHUB_SHA}"
+          echo "IMAGE=ghcr.io/$repo:$tag" >> "$GITHUB_ENV"
+      - name: Prepare ssh
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Copy the compose file
+        run: |
+          scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes client/docker-compose.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/docker-compose.yml"
+      - name: Let the host pull from GHCR (token lives for this run only)
+        run: |
+          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "docker login ghcr.io -u '$GHCR_USER' --password-stdin"
+      - name: Deploy, wait until healthy, roll back if not
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            bash -s -- CLIENT_IMAGE "$IMAGE" web "$DEPLOY_PATH" < .github/scripts/remote-deploy.sh
+      - name: Remove the ssh key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

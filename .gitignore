@@ -1,0 +1,26 @@
+# One repository for the whole Refunds folder, but ONLY client/ and server/ may ever be committed or pushed.
+
+# ignore everything at the top level (the .NET projects, spreadsheets, test CSVs, notes, backups) ...
+/*
+# ... except the two projects, their CI/CD workflows (GitHub only runs workflows from the root .github/) and this file
+!/client/
+!/server/
+!/.github/
+!/.gitignore
+
+# the original .NET projects are never committed (already covered by /* above; listed so it is obvious)
+/eStore.Refunds/
+/eStore.Refunds.Backend/
+
+# inside them: never commit secrets, installs, build output or uploaded files
+**/node_modules/
+**/dist/
+**/coverage/
+**/storage/
+**/.private/
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.production.example
+**/*.log
+.DS_Store
