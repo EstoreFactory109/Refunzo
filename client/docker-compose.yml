@@ -3,7 +3,8 @@
 # Start the SERVER stack first (../server/docker-compose.yml): it creates the network `refunds_edge` and the container name `server` that nginx forwards to.
 #   docker compose up -d --build
 #
-# Port 80 here is plain HTTP; put your TLS load balancer / certificate in front of it (it must send X-Forwarded-Proto: https).
+# This container speaks plain HTTP on the private network only. HTTPS comes from the proxy stack in ../server/deploy/proxy (client.refunzo.com / server.refunzo.com);
+# any other TLS front door works too, as long as it sends X-Forwarded-Proto: https.
 # CI/CD (.github/workflows/client.yml) copies this file to the host and deploys the image from Amazon ECR.
 name: refunds-client
 
@@ -16,8 +17,8 @@ services:
     image: ${CLIENT_IMAGE:-refunds-client:latest}
     environment:
       BACKEND_URL: http://server:5000
-    ports:
-      - "80:8080"
+    # not published on the host: the HTTPS proxy (../server/deploy/proxy) is the public door and reaches this container on the network `edge` as `web`
+    expose: ["8080"]
     init: true
     restart: unless-stopped
     read_only: true

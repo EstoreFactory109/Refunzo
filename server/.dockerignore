@@ -13,6 +13,7 @@ storage
 test
 scripts
 docs
+deploy
 sql
 *.md
 docker-compose*.yml
