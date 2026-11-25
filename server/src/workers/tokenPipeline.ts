@@ -203,7 +203,8 @@ export async function processToken(token: PersonTokens, region: AmazonRegionView
         let listing: ListingItemResponseViewModel = newListingItemResponseViewModel();
         try {
           await regenerate();
-          listing = await call<ListingItemResponseViewModel>('GET', `/listings/2021-08-01/items/${token.sellerPartnerId}/${sku}`, [['marketplaceIds', region.marketPlaceId]], 'ListingItemResponseViewModel');
+          // the SKU is one path segment: a "/" (or space) inside it must be encoded or Amazon reads a different path and answers 403
+          listing = await call<ListingItemResponseViewModel>('GET', `/listings/2021-08-01/items/${token.sellerPartnerId}/${encodeURIComponent(sku)}`, [['marketplaceIds', region.marketPlaceId]], 'ListingItemResponseViewModel');
         } catch (exc) {
           log(`${stamp()} ${who()} Error in processing listing item API for SKU ${sku}: ${errText(exc)}`);
         }
