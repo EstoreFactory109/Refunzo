@@ -3,7 +3,7 @@
 #   push to main      -> the same, then the image is pushed to Amazon ECR and deployed to the `staging` environment
 # AWS access is keyless (GitHub OIDC): repository variables AWS_ROLE_ARN and AWS_REGION, no AWS secrets.
 #   manual run        -> optional `rollback_tag`: deploy an image that was built earlier (skips tests and build)
-# The server stack must already be running on the host (it creates the Docker network the web container joins).
+# The server stack must already be running on the host (it creates the Docker network the web container joins: deploy the server first).
 # One-time setup (secrets, host, environment): server/docs/CICD.md
 name: Client CI/CD
 
