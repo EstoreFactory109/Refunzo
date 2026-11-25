@@ -50,7 +50,18 @@ const DOCUMENTS = '/reports/2021-06-30/documents';
 const POLL_MAX = 600;
 const POLL_SLEEP_MS = 10_000;
 
-const errText = (e: unknown) => (e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e));
+/** message + stack, then the nested causes (drizzle wraps MySQL's own error: its code and sqlMessage are what explain a "Failed query"). */
+const errText = (e: unknown) => {
+  if (!(e instanceof Error)) return String(e);
+  let out = `${e.message}\n${e.stack ?? ''}`;
+  let cause = (e as { cause?: unknown }).cause;
+  for (let depth = 0; cause && depth < 3; depth++) {
+    const c = cause as { code?: string; errno?: number; sqlMessage?: string; message?: string; cause?: unknown };
+    out += `\nCaused by: ${[c.code, c.errno, c.sqlMessage ?? c.message].filter((x) => x !== undefined).join(' ')}`;
+    cause = c.cause;
+  }
+  return out;
+};
 const blank = (s: string | null | undefined) => isNullOrWhiteSpace(s);
 
 export async function processToken(token: PersonTokens, region: AmazonRegionViewModel, d: PipelineDeps): Promise<void> {
