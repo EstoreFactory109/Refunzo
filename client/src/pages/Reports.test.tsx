@@ -55,10 +55,10 @@ describe('Reports', () => {
     expect(screen.getByText('Jan, 2026')).toBeInTheDocument();
     expect(screen.getByText('10-Jan-2026')).toBeInTheDocument();
     await openActions(0);
-    expect(screen.getByRole('menuitem', { name: 'Download Report' }).getAttribute('href')).toBe('api/Reports/download/rid-1');
+    expect(screen.getByRole('menuitem', { name: 'Download Report' }).getAttribute('href')).toBe('/app/api/Reports/download/rid-1');
     await userEvent.keyboard('{Escape}');
     await openActions(1);
-    expect(screen.getByRole('menuitem', { name: 'Download Report' }).getAttribute('href')).toBe('api/Reports/download/rid-2');
+    expect(screen.getByRole('menuitem', { name: 'Download Report' }).getAttribute('href')).toBe('/app/api/Reports/download/rid-2');
   });
 
   it('filters text columns by contains (case-insensitive)', async () => {

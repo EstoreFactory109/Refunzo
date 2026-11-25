@@ -29,8 +29,9 @@ const columns: Column<ReportsGridViewModel>[] = [
     key: 'ReportsId', caption: 'Action', width: '10%', filterable: false, sortable: false, searchable: false, stickyRight: true, ...cell,
     render: (r) => (
       <div className="ui-cell-actions">
-        {/* plain GET download link (the server answers the CSV file), href exactly as stored (ReportLink) */}
-        <ActionMenu items={[{ kind: 'link', label: 'Download Report', icon: 'fa-download', href: s(r.reportLink) }]} />
+        {/* plain GET download link to Reports/download/:id (the server checks the owner and answers the CSV). The stored ReportLink is a server file path
+            (imageupload/<guid>.csv) that is deliberately not served, so it must not be used as the href. */}
+        <ActionMenu items={[{ kind: 'link', label: 'Download Report', icon: 'fa-download', href: api.url(`Reports/download/${encodeURIComponent(r.reportsId)}`) }]} />
       </div>
     ),
   },
