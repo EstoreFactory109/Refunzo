@@ -2,6 +2,7 @@
 #
 # MySQL is NOT part of this file: production uses your managed / existing MySQL (DB_HOST in .env.production).
 # For a throw-away local stack with its own MySQL use docker-compose.local.yml.
+# CI/CD (.github/workflows/server.yml) copies this file to the host and deploys the image from Amazon ECR.
 #
 # First time:
 #   cp .env.production.example .env.production      # then fill in the real values

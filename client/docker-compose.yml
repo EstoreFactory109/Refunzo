@@ -4,6 +4,7 @@
 #   docker compose up -d --build
 #
 # Port 80 here is plain HTTP; put your TLS load balancer / certificate in front of it (it must send X-Forwarded-Proto: https).
+# CI/CD (.github/workflows/client.yml) copies this file to the host and deploys the image from Amazon ECR.
 name: refunds-client
 
 services:
