@@ -104,18 +104,26 @@ export class FetchRepository {
   async tasksOfSeller(runDate: string, personTokenId: string): Promise<FetchTask[]> {
     return (await this.rows(sql`SELECT * FROM FetchTasks WHERE RunDate = ${runDate} AND PersonTokenId = ${personTokenId.toLowerCase()}`)).map(toTask);
   }
-  /** Pending tasks whose time has come, oldest run first. */
-  async duePending(limit: number): Promise<FetchTask[]> {
-    return (await this.rows(sql`SELECT * FROM FetchTasks WHERE Status = 'pending' AND (NotBefore IS NULL OR NotBefore <= ${this.now()})
-      ORDER BY RunDate, Stage, Id LIMIT ${limit}`)).map(toTask);
+  /**
+   * Pending tasks whose time has come, at most `perStage` of EACH stage (oldest run first). A plain LIMIT over all stages let thousands of
+   * tasks that wait for others (backendFees, lostCleanup, later report types sort first) fill the window, so the always-ready `shipments`
+   * tasks were never even looked at and nothing ever started. Without Payload: the dispatcher only needs the keys.
+   */
+  async duePending(perStage: number): Promise<FetchTask[]> {
+    return (await this.rows(sql`SELECT Id, RunDate, PersonTokenId, PersonId, Stage, Chunk, NULL AS Payload, Status, Attempts, NotBefore, StartedAt, FinishedAt, NULL AS Error FROM (
+        SELECT Id, RunDate, PersonTokenId, PersonId, Stage, Chunk, Status, Attempts, NotBefore, StartedAt, FinishedAt,
+               ROW_NUMBER() OVER (PARTITION BY Stage ORDER BY RunDate, Id) AS rn
+        FROM FetchTasks WHERE Status = 'pending' AND (NotBefore IS NULL OR NotBefore <= ${this.now()})
+      ) due WHERE rn <= ${perStage}`)).map(toTask);
   }
-  /** Every task of the given sellers' runs (the dispatcher's dependency check). */
+  /** Every task of the given sellers' runs, keys and status only (the dispatcher's dependency check). */
   async tasksOfRuns(keys: { runDate: string; personTokenId: string }[]): Promise<FetchTask[]> {
     if (keys.length === 0) return [];
     const out: FetchTask[] = [];
     for (let i = 0; i < keys.length; i += 300) {
       const cond = sql.join(keys.slice(i, i + 300).map((k) => sql`(RunDate = ${k.runDate} AND PersonTokenId = ${k.personTokenId.toLowerCase()})`), sql` OR `);
-      out.push(...(await this.rows(sql`SELECT * FROM FetchTasks WHERE ${cond}`)).map(toTask));
+      out.push(...(await this.rows(sql`SELECT Id, RunDate, PersonTokenId, PersonId, Stage, Chunk, NULL AS Payload, Status, Attempts, NotBefore, StartedAt, FinishedAt, Error
+        FROM FetchTasks WHERE ${cond}`)).map(toTask));
     }
     return out;
   }

@@ -85,8 +85,8 @@ const rank = (t: FetchTask) => {
   return `${t.runDate}|${i >= 0 ? i : 9}|${t.stage}`;
 };
 
-export async function readyTasks(d: EngineDeps, limit = 2000): Promise<FetchTask[]> {
-  const due = await d.repos.fetch.duePending(limit);
+export async function readyTasks(d: EngineDeps, perStage = 1000): Promise<FetchTask[]> {
+  const due = await d.repos.fetch.duePending(perStage);
   if (due.length === 0) return [];
   const keys = [...new Map(due.map((t) => [`${t.runDate}|${t.personTokenId}`, { runDate: t.runDate, personTokenId: t.personTokenId }])).values()];
   const all = await d.repos.fetch.tasksOfRuns(keys);

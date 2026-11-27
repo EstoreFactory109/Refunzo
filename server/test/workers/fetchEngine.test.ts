@@ -327,6 +327,16 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'backendFees'`))[0].s).toBe('done');
   });
 
+  it('tasks that wait for others never hide the ready ones (production: 5,129 pending, nothing ever started)', async () => {
+    for (let n = 1; n <= 3; n++) await seller(n);
+    const e = engine(() => undefined);
+    await planDay(e.d);
+    // with room for only ONE task per stage, every stage is still represented, so the always-ready shipments tasks are found
+    const ready = await readyTasks(e.d, 1);
+    expect(ready.map((t) => t.stage)).toContain('shipments');
+    expect(ready.every((t) => ['shipments', 'sellerName'].includes(t.stage))).toBe(true);
+  });
+
   it('a seller still busy from an earlier run is not planned again', async () => {
     await seller();
     const e = engine(() => undefined);
