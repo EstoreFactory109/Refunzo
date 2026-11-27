@@ -154,7 +154,8 @@ describe.skipIf(!TEST_MYSQL_URL)('processToken (steps 0-11, real MySQL, fake SP-
     expect(h.api.calls.filter((c) => c.resource === '/fba/inbound/v0/shipments').map((c) => c.query!.find(([n]) => n === 'QueryType')![1])).toEqual(['DATE_RANGE', 'NEXT_TOKEN']);
     expect(await raw('SELECT * FROM ShipmentItems')).toHaveLength(2);
     expect((await raw('SELECT ItemName n, Base64ImageUrl b FROM ListingItems ORDER BY ItemName')).map((r) => r.n)).toEqual(['Item sku-1', 'Item sku-2']);
-    expect(k.images.downloads).toEqual(['https://img/sku-1.jpg', 'https://img/sku-2.jpg']); // listing images go through the repository's ImageStore
+    expect((await raw('SELECT Base64ImageUrl b FROM ListingItems ORDER BY ItemName')).map((r) => r.b)).toEqual(['https://img/sku-1.jpg', 'https://img/sku-2.jpg']); // Amazon's link is stored, not downloaded
+    expect(k.images.downloads).toEqual([]);
     expect((await raw("SELECT Fees f, UnitsSold u FROM FeeProtector WHERE ASIN = 'A1'"))[0]).toEqual({ f: 4, u: 12 });
     expect((await raw("SELECT * FROM BackendShipments WHERE ShipmentId = 'FBA1'"))[0]).toMatchObject({ ShippedQuantity: 10, LocatedQuantity: 6, DiscrepancyQuantity: 4, ExpectedAmount: 64 }); // 4 x (20 - 4)
     const lost = (await raw("SELECT * FROM BackendLostInventory WHERE ASIN = 'A1'"))[0];

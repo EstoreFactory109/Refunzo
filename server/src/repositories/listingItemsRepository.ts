@@ -44,21 +44,12 @@ export class ListingItemsRepository extends CommonRepository<ListingItems> {
         if (listings.includes(existing) && !updateItems.includes(existing)) updateItems.push(existing);
         continue;
       }
-      const guid = newGuid().replaceAll('-', '');
-      // fix #50: forward-slash relative path, and the extension of the URL PATH (a query string used to end up in it); old values stay readable
-      let fileName = guid;
-      if (summ.mainImage != null) {
-        fileName += imageExtension(summ.mainImage.link);
-        if (!isNullOrWhiteSpace(summ.mainImage.link)) {
-          const images = this.deps.images;
-          if (!images) throw new Error('No ImageStore configured');
-          const bytes = await images.download(summ.mainImage.link);
-          await images.saveNew(fileName, bytes);
-        }
-      }
+      // the picture is shown straight from Amazon's own link (the client uses an https:// value as is): nothing is downloaded or kept on our disk.
+      // Rows written before this change hold 'imageupload/<file>' and still resolve to the files already stored.
+      const imageLink = summ.mainImage?.link;
       insertItems.push(newListingItems({
         id: newGuid(), personId: token.personId, region: token.region, personTokenId: token.id, shipmentId, fnSKU: summ.fnSku, ...fields,
-        base64ImageUrl: 'imageupload/' + fileName, imageHeight: summ.mainImage?.height ?? 0, imageWidth: summ.mainImage?.width ?? 0,
+        base64ImageUrl: isNullOrWhiteSpace(imageLink) ? '' : imageLink!.trim(), imageHeight: summ.mainImage?.height ?? 0, imageWidth: summ.mainImage?.width ?? 0,
       }));
     }
     await this.insertRange(insertItems, token.personId);
@@ -96,13 +87,4 @@ export class ListingItemsRepository extends CommonRepository<ListingItems> {
       discrepancy: dbNum(r.Discrepancy), adjustedShipped: nn(r.AdjustedShipped), adjustedReceived: nn(r.AdjustedReceived), adjustedDiscrepancy: nn(r.AdjustedDiscrepancy),
     }));
   }
-}
-
-/** ".jpg" from "https://x/y/pic.jpg?v=1": the extension of the URL path only, lower-cased; "" when there is none or the link is not a URL. */
-export function imageExtension(link: string | null | undefined): string {
-  if (!link) return '';
-  let path: string;
-  try { path = new URL(link).pathname; } catch { path = link.split(/[?#]/)[0]!; }
-  const m = /\.([A-Za-z0-9]{1,5})$/.exec(path);
-  return m ? `.${m[1]!.toLowerCase()}` : '';
 }

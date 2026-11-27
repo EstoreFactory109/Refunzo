@@ -7,6 +7,8 @@ export interface RawHttp {
   getBytes(url: string, headers?: Record<string, string>): Promise<Buffer>;
 }
 
+const IDLE_TIMEOUT_MS = 60_000;
+
 /** node:http(s) on purpose: `fetch` transparently inflates gzip, but the original code gunzips (and falls back) itself. */
 export const nodeHttp: RawHttp = {
   getBytes(url, headers = {}) {
@@ -28,6 +30,8 @@ export const nodeHttp: RawHttp = {
           });
           res.on('error', reject);
         });
+        // a connection Amazon silently drops would otherwise wait forever and hold one of the 5 worker slots for good
+        req.setTimeout(IDLE_TIMEOUT_MS, () => req.destroy(new HttpRequestError(`No data received for ${IDLE_TIMEOUT_MS / 1000} seconds: ${new URL(u).host}`)));
         req.on('error', reject);
       });
     return go(url, 10);

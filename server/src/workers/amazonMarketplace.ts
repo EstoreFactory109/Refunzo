@@ -2,7 +2,7 @@ import { gunzipSync } from 'node:zlib';
 
 /** AmazonMarketplaceHelper.CountryDomainMap (OrdinalIgnoreCase). */
 const COUNTRY_DOMAIN: Record<string, string> = {
-  ARE: '.ae', AUS: '.com.au', BEL: '.be', BRA: '.com.br', CAN: '.ca', DEU: '.de', EGY: '.eg', ESP: '.es', FRA: '.fr', GBR: '.co.uk', IND: '.in', ITA: '.it',
+  ARE: '.ae', AUS: '.com.au', BEL: '.be', BRA: '.com.br', CAN: '.ca', DEU: '.de', EGY: '.eg', ESP: '.es', FRA: '.fr', GBR: '.co.uk', IND: '.in', IE: '.ie', ITA: '.it',
   JPN: '.co.jp', MEX: '.com.mx', NLD: '.nl', POL: '.pl', SAU: '.sa', SGP: '.sg', SWE: '.se', TUR: '.com.tr', USA: '.com', ZAF: '.co.za',
 };
 

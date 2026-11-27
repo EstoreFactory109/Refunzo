@@ -109,9 +109,21 @@ export function createApp(deps: AppDeps, opts: AppOptions): Express {
     }
   }
 
-  const onError: ErrorRequestHandler = (err: { status?: number; statusCode?: number }, _req, res, next) => {
+  const onError: ErrorRequestHandler = (err: { status?: number; statusCode?: number }, req, res, next) => {
     if (res.headersSent) { next(err); return; }
     const status = err.status ?? err.statusCode ?? 500;
+    if (status >= 500) {
+      // the visitor only gets the generic page, so the real reason must be in the log (path only: a query string may carry tokens, and no body is logged).
+      // A database error arrives wrapped ("Failed query: ..."): its own code and message are in `cause`.
+      let text = err instanceof Error ? `${err.message}\n${err.stack ?? ''}` : String(err);
+      let cause = (err as { cause?: unknown }).cause;
+      for (let depth = 0; cause && depth < 3; depth++) {
+        const c = cause as { code?: string; errno?: number; sqlMessage?: string; message?: string; cause?: unknown };
+        text += `\nCaused by: ${[c.code, c.errno, c.sqlMessage ?? c.message].filter((x) => x !== undefined).join(' ')}`;
+        cause = c.cause;
+      }
+      console.error(`${new Date().toISOString()} ${req.method} ${req.path} answered ${status}: ${text}`);
+    }
     res.status(status >= 400 && status < 600 ? status : 500).type('html').end('<!DOCTYPE html><html><body><h1>Error.</h1><h2>An error occurred while processing your request.</h2></body></html>');
   };
   app.use(onError);

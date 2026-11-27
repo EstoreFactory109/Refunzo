@@ -256,29 +256,21 @@ describe.skipIf(!TEST_MYSQL_URL)('Backend importers (real MySQL)', () => {
       createdDate: new Date('2026-01-01T00:00:00Z'), lastUpdatedDate: new Date('2026-01-02T00:00:00Z'), mainImage: newMainImage({ link: link as string, height: 10, width: 20 }), ...over,
     });
 
-    it('upsertListingItems: new FnSKUs are inserted once with their image, existing ones updated without a new download (fix #10 #50)', async () => {
+    it('upsertListingItems: new FnSKUs are inserted once with the Amazon image link (nothing downloaded), existing ones are updated', async () => {
       const vm = newListingItemResponseViewModel({ sku: 'SKU1', summaries: [summary('F1', 'https://x.test/a/pic.JPG?v=1'), summary('F2', ''), summary('F3', 'https://x.test/noext'), summary('F1', 'https://x.test/a/pic.JPG?v=1')] });
       await k.repos.listingItems.upsertListingItems(vm, token(), 'S1');
       const rows = await raw('SELECT * FROM ListingItems ORDER BY FnSKU');
       expect(rows).toHaveLength(3); // F1 appeared twice in the payload
       expect(rows[0]).toMatchObject({ SKU: 'SKU1', ShipmentId: 'S1', Statuses: 'BUYABLE,DISCOVERABLE', ImageHeight: 10, ImageWidth: 20, ItemName: 'Item F1' });
-      expect(rows[0].Base64ImageUrl).toMatch(/^imageupload\/[0-9a-f]{32}\.jpg$/); // no query string, forward slash
-      expect(rows[1].Base64ImageUrl).toMatch(/^imageupload\/[0-9a-f]{32}$/);
-      expect(k.images.downloads).toEqual(['https://x.test/a/pic.JPG?v=1', 'https://x.test/noext']);
-      // second call: existing rows are updated, no downloads
-      k.images.downloads = [];
+      expect(rows[0].Base64ImageUrl).toBe('https://x.test/a/pic.JPG?v=1');
+      expect(rows[1].Base64ImageUrl).toBe(''); // no link, no picture
+      expect(rows[2].Base64ImageUrl).toBe('https://x.test/noext');
+      expect(k.images.downloads).toEqual([]);
+      // second call: existing rows are updated
       await k.repos.listingItems.upsertListingItems(newListingItemResponseViewModel({ sku: 'SKU1', summaries: [summary('F1', 'https://x.test/a/pic.jpg', { itemName: 'Renamed' })] }), token(), 'S1');
       expect(await raw('SELECT * FROM ListingItems')).toHaveLength(3);
       expect((await raw("SELECT ItemName n FROM ListingItems WHERE FnSKU = 'F1'"))[0].n).toBe('Renamed');
       expect(k.images.downloads).toEqual([]);
-    });
-
-    it('a failed image download aborts before anything is inserted', async () => {
-      k.images.failing.add('https://x.test/bad.png');
-      const vm = newListingItemResponseViewModel({ sku: 'S', summaries: [summary('F1', 'https://x.test/ok.png'), summary('F2', 'https://x.test/bad.png')] });
-      await expect(k.repos.listingItems.upsertListingItems(vm, token(), 'S1')).rejects.toThrow(/404/);
-      expect(await raw('SELECT * FROM ListingItems')).toHaveLength(0);
-      expect(k.images.saved.size).toBe(1); // the first image was already written
     });
 
     it('getGridDetailViewModel joins items, listings and adjustments', async () => {
