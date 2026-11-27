@@ -45,6 +45,11 @@ export class EmailService {
 
   // ---------------------------------------------------------------- Admin / internal
 
+  /** Operational alert (worker silent, disk full, queue backlog, failed jobs) to the ops recipients. */
+  async sendOpsAlert(subject: string, body: string): Promise<void> {
+    if (this.on('OpsAlert')) await this.send(this.ops.names, this.ops.emails, `[Refunzo alert] ${subject}`, body);
+  }
+
   async sampleTestEMail(body: string): Promise<void> {
     if (this.on('SampleTestEMail')) {
       const r = this.both(this.ops, this.support);

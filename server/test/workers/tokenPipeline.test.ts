@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { gzipSync } from 'node:zlib';
 import { processToken, type PipelineDeps } from '../../src/workers/tokenPipeline.js';
 import { bindModel, parseJson } from '../../src/http/json.js';
-import { newPersonTokens, type PersonTokens } from '../../src/db/schema/entities.js';
+import { newFeeProtector, newPersonTokens, type PersonTokens } from '../../src/db/schema/entities.js';
 import { newAmazonRegionViewModel } from '../../src/models/viewModels.js';
 import type { SpApiRequest } from '../../src/integrations/spapi.js';
 import { TEST_MYSQL_URL } from '../db/testDb.js';
@@ -12,7 +12,7 @@ const NL = '\r\n';
 const tsv = (...rows: string[][]) => rows.map((r) => r.join('\t')).join(NL);
 const P = U(1), TOK = U(10);
 
-interface Api { handler: (r: SpApiRequest) => unknown; calls: SpApiRequest[] }
+interface Api { handler: (r: SpApiRequest) => unknown; calls: SpApiRequest[]; status: (r: SpApiRequest) => number }
 
 describe.skipIf(!TEST_MYSQL_URL)('processToken (steps 0-11, real MySQL, fake SP-API / LWA / downloads)', () => {
   let k: Kit;
@@ -28,7 +28,7 @@ describe.skipIf(!TEST_MYSQL_URL)('processToken (steps 0-11, real MySQL, fake SP-
   };
 
   function harness(over: Partial<{ refreshFails: boolean; downloads: Record<string, Buffer> }> = {}) {
-    const api: Api = { handler: () => ({}), calls: [] };
+    const api: Api = { handler: () => ({}), calls: [], status: () => 200 };
     const sleeps: number[] = [];
     const logs: string[] = [];
     const lwaCalls: unknown[] = [];
@@ -36,11 +36,12 @@ describe.skipIf(!TEST_MYSQL_URL)('processToken (steps 0-11, real MySQL, fake SP-
     const deps: PipelineDeps = {
       repos: k.repos,
       spapi: {
-        async call<T>(r: SpApiRequest) {
+        async callWithStatus<T>(r: SpApiRequest) {
           api.calls.push(r);
-          const raw = api.handler(r);
-          if (raw === undefined || raw === null) return bindModel<T>(r.model, {});
-          return bindModel<T>(r.model, parseJson(JSON.stringify(raw)));
+          const status = api.status(r);
+          const raw = status >= 200 && status <= 299 ? api.handler(r) : null;
+          if (raw === undefined || raw === null) return { status, data: bindModel<T>(r.model, {}) as T };
+          return { status, data: bindModel<T>(r.model, parseJson(JSON.stringify(raw))) as T };
         },
       },
       lwa: { getAccessToken: async (c) => { lwaCalls.push(c); if (over.refreshFails) throw new Error('LWA down'); return { accessToken: 'NEW-AT', refreshToken: 'RT' }; } },
@@ -163,7 +164,8 @@ describe.skipIf(!TEST_MYSQL_URL)('processToken (steps 0-11, real MySQL, fake SP-
     expect((await raw('SELECT * FROM BackendUnderpaid')).map((r) => r.ReimbursementId)).toEqual(['r1', 'r2']);
     expect((await raw('SELECT * FROM BackendDisposedInventory'))[0]).toMatchObject({ ASIN: 'A1', DiscrepancyUnits: 4, ExpectedAmount: 64 });
     expect(h.sleeps.filter((s) => s === 100)).toHaveLength(2); // one pause per listing
-    expect(h.sleeps.filter((s) => s === 250)).toHaveLength(2); // one pause per ASIN
+    expect(h.sleeps.filter((s) => s === 2000)).toHaveLength(2); // one 2 s pause per ASIN (Amazon's orderMetrics pace)
+    expect(h.api.calls.every((c) => c.context === 'SP1')).toBe(true); // every call names its seller for the error log
     const reports = await raw('SELECT * FROM Reports');
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({ ReportName: 'FBA Reimbursements', TotalReimbursedAmount: 0 });
@@ -211,7 +213,7 @@ describe.skipIf(!TEST_MYSQL_URL)('processToken (steps 0-11, real MySQL, fake SP-
   it('an API exception does not stop later steps: each step is isolated', async () => {
     const t = await insertToken({ sellerName: 'Named' });
     const h = harness();
-    h.deps.spapi = { call: async () => { throw new Error('socket hang up'); } };
+    h.deps.spapi = { callWithStatus: async () => { throw new Error('socket hang up'); } };
     await processToken(t, region, h.deps);
     expect(h.logs.filter((l) => l.includes('Error in calling shipments API'))).toHaveLength(1);
     expect(h.logs.some((l) => l.includes('Error in calling fee protector APIs'))).toBe(true);
@@ -219,6 +221,44 @@ describe.skipIf(!TEST_MYSQL_URL)('processToken (steps 0-11, real MySQL, fake SP-
     expect(h.logs[h.logs.length - 1]).toContain('Exiting Thread');
     void at; void uid;
   });
+  it('sales numbers: a 403 stops the seller\'s ASIN loop and a refusal never overwrites the stored UnitsSold', async () => {
+    const t = await insertToken({ sellerName: 'Named' });
+    const fee = (asin: string) => newFeeProtector({ id: uid(), personId: P, personTokenId: TOK, region: 'USA', sku: 's-' + asin, fnSKU: 'f-' + asin, asin, feeProtectorType: 'Amazon', category: 'Other', longest: 10, median: 8, shortest: 2, dimensionUnits: 'inches', weight: 16, weightUnits: 'ounces', fees: 5, feesCurrency: 'USD', unitsSold: 7, moneyLost: 0 });
+    await k.repos.feeProtector.insertRange([fee('A1'), fee('A2'), fee('A3')], P);
+    const h = harness();
+    h.api.status = (r) => (r.resource === '/sales/v1/orderMetrics' ? 403 : 200);
+    await processToken(t, region, h.deps);
+    expect(h.api.calls.filter((c) => c.resource === '/sales/v1/orderMetrics')).toHaveLength(1);
+    expect(h.logs.some((l) => l.includes('Sales numbers answered 403: the remaining 2 ASINs of this seller are skipped'))).toBe(true);
+    expect((await raw('SELECT DISTINCT UnitsSold u FROM FeeProtector')).map((r) => r.u)).toEqual([7]);
+  });
+
+  it('sales numbers: a 429 that outlasted the retries is not stored as 0 sold, and the loop carries on', async () => {
+    const t = await insertToken({ sellerName: 'Named' });
+    const fee = (asin: string) => newFeeProtector({ id: uid(), personId: P, personTokenId: TOK, region: 'USA', sku: 's-' + asin, fnSKU: 'f-' + asin, asin, feeProtectorType: 'Amazon', category: 'Other', longest: 10, median: 8, shortest: 2, dimensionUnits: 'inches', weight: 16, weightUnits: 'ounces', fees: 5, feesCurrency: 'USD', unitsSold: 7, moneyLost: 0 });
+    await k.repos.feeProtector.insertRange([fee('A1'), fee('A2')], P);
+    const h = harness();
+    h.api.status = (r) => (r.resource === '/sales/v1/orderMetrics' && r.query?.some(([n, v]) => n === 'asin' && v === 'A1') ? 429 : 200);
+    h.api.handler = (r) => (r.resource === '/sales/v1/orderMetrics' ? { payload: [{ unitCount: 12 }] } : {});
+    await processToken(t, region, h.deps);
+    expect(h.api.calls.filter((c) => c.resource === '/sales/v1/orderMetrics')).toHaveLength(2);
+    expect(await raw('SELECT ASIN a, UnitsSold u FROM FeeProtector ORDER BY ASIN')).toEqual([{ a: 'A1', u: 7 }, { a: 'A2', u: 12 }]);
+  });
+
+  it('listings: three 403s in a row skip the rest of that seller\'s listings', async () => {
+    const t = await insertToken({ sellerName: 'Named' });
+    const h = harness();
+    h.api.status = (r) => (r.resource.startsWith('/listings/') ? 403 : 200);
+    h.api.handler = (r) => {
+      if (r.resource === '/fba/inbound/v0/shipments') return { payload: { ShipmentData: [{ ShipmentId: 'FBA1', ShipmentName: 'S', ShipmentStatus: 'CLOSED' }] } };
+      if (r.resource === '/fba/inbound/v0/shipments/FBA1/items') return { payload: { ItemData: ['a', 'b', 'c', 'd', 'e'].map((s) => ({ ShipmentId: 'FBA1', SellerSKU: s, FulfillmentNetworkSKU: 'F' + s, QuantityShipped: 1, QuantityReceived: 1 })) } };
+      return {};
+    };
+    await processToken(t, region, h.deps);
+    expect(h.api.calls.filter((c) => c.resource.startsWith('/listings/'))).toHaveLength(3);
+    expect(h.logs.some((l) => l.includes('Listings answered 403 three times in a row'))).toBe(true);
+  });
+
   it('the NextToken loop gives up after 3 failed calls in a row instead of retrying forever (fix #53)', async () => {
     const t = await insertToken({ sellerName: 'Named' });
     const h = harness();

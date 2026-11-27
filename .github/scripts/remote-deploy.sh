@@ -54,7 +54,9 @@ done
 
 if [ "$failed" -eq 0 ]; then
   echo "$IMAGE" > "$STATE"
-  docker image prune -f >/dev/null
+  # -a: also the earlier sha-* images (only dangling ones went before, so every deploy left one behind and the small disk filled up);
+  # a rollback pulls its image from the registry again, so nothing is lost
+  docker image prune -a -f >/dev/null
   docker compose ps
   echo "Deployed $IMAGE"
   if [ -n "$CHECK" ]; then

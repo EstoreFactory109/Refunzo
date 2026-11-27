@@ -31,7 +31,9 @@ import { getSellerUrl, tryDecompressGzip } from './amazonMarketplace.js';
 
 export interface PipelineDeps {
   repos: Repositories;
-  spapi: { call<T>(r: SpApiRequest): Promise<T> };
+  spapi: { callWithStatus<T>(r: SpApiRequest): Promise<{ status: number; data: T }> };
+  /** gap between two sales-number (orderMetrics) calls of one seller: Amazon allows about one every 2 s, faster only earns 429s and retry waits */
+  orderMetricsIntervalMs?: number;
   lwa: LwaClient;
   lwaCredentials: { clientId: string; clientSecret: string };
   http: RawHttp;
@@ -94,8 +96,10 @@ export async function processToken(token: PersonTokens, region: AmazonRegionView
   await regenerate();
   if (last.getTime() === minDateTime().getTime()) return;
 
-  const call = <T>(method: 'GET' | 'POST', resource: string, query: [string, string][], model: string, body?: object): Promise<T> =>
-    d.spapi.call<T>({ region, accessToken: token.lastAccessToken ?? '', method, resource, query, model, ...(body ? { body } : {}) });
+  const callWithStatus = <T>(method: 'GET' | 'POST', resource: string, query: [string, string][], model: string, body?: object) =>
+    d.spapi.callWithStatus<T>({ region, accessToken: token.lastAccessToken ?? '', method, resource, query, model, context: token.sellerPartnerId, ...(body ? { body } : {}) });
+  const call = async <T>(method: 'GET' | 'POST', resource: string, query: [string, string][], model: string, body?: object): Promise<T> =>
+    (await callWithStatus<T>(method, resource, query, model, body)).data;
   const twelveMonthsAgo = () => formatSpApiDate(addMonths(d.today(), -12));
   const todayText = () => formatSpApiDate(d.today());
 
@@ -184,6 +188,8 @@ export async function processToken(token: PersonTokens, region: AmazonRegionView
   log(`${stamp()} ${who()} Point 1`);
 
   // ------------------------------------------------------------------ step 3: items + listings of the new shipments
+  // a 403 on one SKU can be that SKU (an odd character); 3 in a row means the seller has not granted listings access, so the rest is skipped
+  let listingRefusals = 0;
   for (const ship of newShipments) {
     let itemViewModel: ShipmentItemsResponseViewModel = newShipmentItemsResponseViewModel();
     try {
@@ -200,11 +206,15 @@ export async function processToken(token: PersonTokens, region: AmazonRegionView
     if (itemViewModel.payload !== null) {
       const sellerSKUs = (itemViewModel.payload?.itemData?.map((i) => i.sellerSKU ?? '') ?? []);
       for (const sku of sellerSKUs) {
+        if (listingRefusals >= 3) break;
         let listing: ListingItemResponseViewModel = newListingItemResponseViewModel();
         try {
           await regenerate();
           // the SKU is one path segment: a "/" (or space) inside it must be encoded or Amazon reads a different path and answers 403
-          listing = await call<ListingItemResponseViewModel>('GET', `/listings/2021-08-01/items/${token.sellerPartnerId}/${encodeURIComponent(sku)}`, [['marketplaceIds', region.marketPlaceId]], 'ListingItemResponseViewModel');
+          const r = await callWithStatus<ListingItemResponseViewModel>('GET', `/listings/2021-08-01/items/${token.sellerPartnerId}/${encodeURIComponent(sku)}`, [['marketplaceIds', region.marketPlaceId]], 'ListingItemResponseViewModel');
+          listing = r.data;
+          listingRefusals = r.status === 403 ? listingRefusals + 1 : 0;
+          if (listingRefusals === 3) log(`${stamp()} ${who()} Listings answered 403 three times in a row: the remaining listings of this seller are skipped`);
         } catch (exc) {
           log(`${stamp()} ${who()} Error in processing listing item API for SKU ${sku}: ${errText(exc)}`);
         }
@@ -282,16 +292,23 @@ export async function processToken(token: PersonTokens, region: AmazonRegionView
   const asins = await d.repos.feeProtector.getAllASINs(token.personId);
   if (asins !== null && asins.length > 0) {
     for (const asin of asins) {
+      let forbidden = false;
       try {
         await regenerate();
-        const results = await call<UnitsSoldResponseViewModel>('GET', '/sales/v1/orderMetrics', [
+        const { status, data } = await callWithStatus<UnitsSoldResponseViewModel>('GET', '/sales/v1/orderMetrics', [
           ['marketplaceIds', region.marketPlaceId], ['interval', twelveMonthsAgo() + '--' + todayText()], ['granularity', 'Total'], ['asin', asin],
         ], 'UnitsSoldResponseViewModel');
-        await d.repos.feeProtector.storeUnitsSold(results, asin, token.personId);
+        // a refusal is not "0 sold": storing its empty answer used to reset UnitsSold to 0, so only a real answer is stored
+        if (status >= 200 && status <= 299) await d.repos.feeProtector.storeUnitsSold(data, asin, token.personId);
+        forbidden = status === 403;
       } catch (exc) {
         log(`${stamp()} ${who()} Error in Units Sold: ${errText(exc)}`);
       }
-      await d.sleep(250);
+      if (forbidden) { // the seller has not granted the Sales API: every other ASIN would be refused too
+        log(`${stamp()} ${who()} Sales numbers answered 403: the remaining ${asins.length - asins.indexOf(asin) - 1} ASINs of this seller are skipped`);
+        break;
+      }
+      await d.sleep(d.orderMetricsIntervalMs ?? 2000);
     }
   }
   log(`${stamp()} ${who()} Point 4`);

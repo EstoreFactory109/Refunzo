@@ -36,6 +36,8 @@ export interface SpApiRequest {
   body?: object;
   /** View model the JSON response is bound to (System.Text.Json web defaults, like RestSharp). */
   model: string;
+  /** Who the call is for (the seller partner id): printed in the error log line. */
+  context?: string;
 }
 
 /** Drop null properties like RestSharp's JSON serializer does. */
@@ -89,6 +91,11 @@ export class SpApiClient {
   }
 
   async call<T>(r: SpApiRequest): Promise<T> {
+    return (await this.callWithStatus<T>(r)).data;
+  }
+
+  /** As `call`, plus the final HTTP status, so a caller can tell a refusal (403 / 429) from a genuinely empty answer. */
+  async callWithStatus<T>(r: SpApiRequest): Promise<{ status: number; data: T }> {
     const query = r.query ?? [];
     const url = new URL(r.region.apiEndpoint);
     const host = url.hostname;
@@ -119,15 +126,18 @@ export class SpApiClient {
       res = await send();
     }
     const text = await res.text();
-    if (res.status < 200 || res.status > 299) {
-      (this.opts.log ?? ((m) => console.error(m)))(`SP-API ${r.method} ${r.resource} answered ${res.status}: ${text.slice(0, 300)}`);
-      return emptyModel(r.model) as T;
+    const status = res.status;
+    const empty = () => ({ status, data: emptyModel(r.model) as T });
+    if (status < 200 || status > 299) {
+      const who = r.context ? ` [${r.context}]` : '';
+      (this.opts.log ?? ((m) => console.error(m)))(`SP-API ${r.method} ${r.resource}${who} answered ${status}: ${text.slice(0, 300)}`);
+      return empty();
     }
-    if (text.trim() === '') return emptyModel(r.model) as T;
+    if (text.trim() === '') return empty();
     try {
-      return bindModel<T>(r.model, parseJson(text)) ?? (emptyModel(r.model) as T);
+      return { status, data: bindModel<T>(r.model, parseJson(text)) ?? (emptyModel(r.model) as T) };
     } catch {
-      return emptyModel(r.model) as T;
+      return empty();
     }
   }
 }

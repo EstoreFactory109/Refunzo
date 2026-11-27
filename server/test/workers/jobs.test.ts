@@ -148,7 +148,7 @@ describe.skipIf(!TEST_MYSQL_URL)('BullMQ wiring (real MySQL + local Redis)', () 
 
   const raw = async (sql: string, args: unknown[] = []) => ((await k.t.pool.query(sql, args)) as any)[0] as any[];
   const pipelineDeps = (logs: string[]): PipelineDeps => ({
-    repos: k.repos, spapi: { call: async () => ({}) as never }, lwa: { getAccessToken: async () => { throw new Error('LWA down'); } }, lwaCredentials: { clientId: 'c', clientSecret: 's' },
+    repos: k.repos, spapi: { callWithStatus: async () => ({ status: 200, data: {} }) as never }, lwa: { getAccessToken: async () => { throw new Error('LWA down'); } }, lwaCredentials: { clientId: 'c', clientSecret: 's' },
     http: { getBytes: async () => Buffer.alloc(0) }, newSellerNameMethod: true, now: () => k.clock.now, today: () => new Date(Date.UTC(2026, 2, 4)),
     nowMs: () => k.clock.now.getTime(), sleep: async () => undefined, log: (m) => logs.push(m),
   });

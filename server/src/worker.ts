@@ -7,6 +7,7 @@ import { SpApiClient, createStsRoleAssumer } from './integrations/spapi.js';
 import { nowNaive, todayNaive } from './common/dates.js';
 import { RedisJobState, createQueues, enqueueBootFanout, enqueueBootWeekly, registerSchedulers, startWorkers, tokenEnqueuer } from './queues/index.js';
 import type { JobDeps } from './workers/jobs.js';
+import { heartbeat } from './services/watchdog.js';
 import type { PipelineDeps } from './workers/tokenPipeline.js';
 
 const c = await buildContainer();
@@ -14,7 +15,8 @@ const { env } = c;
 void checkDatabase(c.pool).then((r) => (r.ok ? console.log : console.error)(formatDbCheck(env, r)));
 const connection = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
 const queues = createQueues(connection);
-const log = (m: string) => console.log(`${new Date().toISOString()} ${m}`);
+const beat = heartbeat(connection);
+const log = (m: string) => { console.log(`${new Date().toISOString()} ${m}`); beat(); };
 const lwa = new HttpLwaClient();
 const spapi = new SpApiClient({
   sigV4Enabled: env.SPAPI_SIGV4_ENABLED,
@@ -24,7 +26,7 @@ const spapi = new SpApiClient({
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 const pipeline: PipelineDeps = {
-  repos: c.repos, spapi, lwa, lwaCredentials: c.lwaCredentials, http: nodeHttp, newSellerNameMethod: env.NEW_SELLER_NAME_METHOD,
+  repos: c.repos, spapi, lwa, lwaCredentials: c.lwaCredentials, http: nodeHttp, newSellerNameMethod: env.NEW_SELLER_NAME_METHOD, orderMetricsIntervalMs: env.ORDER_METRICS_INTERVAL_MS,
   now: nowNaive, today: todayNaive, nowMs: Date.now, sleep, log,
 };
 const jobs: JobDeps = {

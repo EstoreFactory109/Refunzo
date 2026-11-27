@@ -2,6 +2,7 @@ import { IoRedisSessionStore } from './http/redisSessionStore.js';
 import { createApp } from './http/app.js';
 import { buildContainer } from './container.js';
 import { checkDatabase, formatDbCheck } from './db/connection.js';
+import { startWatchdog } from './services/watchdog.js';
 
 const c = await buildContainer();
 // logged only (the API still starts): the deploy script runs the same check and fails the deploy if MySQL is unreachable
@@ -19,6 +20,13 @@ const app = createApp(c.deps, {
     sessionStore: new IoRedisSessionStore(c.redis, c.env.SESSION_IDLE_MINUTES * 60, 'refunds:admin-sess:'),
   },
   imageDir: c.env.FILE_STORAGE_ROOT,
+});
+startWatchdog({
+  redis: c.redis,
+  sendAlert: (subject, body) => c.email.sendOpsAlert(subject, body),
+  eligibleSellers: async () => (await c.repos.personTokens.getAllTokensWithoutError()).length,
+  storageRoot: c.env.FILE_STORAGE_ROOT,
+  log: (m) => console.log(`${new Date().toISOString()} ${m}`),
 });
 const server = app.listen(c.env.PORT, () => console.log(`API listening on :${c.env.PORT}${c.env.API_BASE_PATH}`));
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {

@@ -29,6 +29,7 @@ export const EMAIL_TOGGLE_NAMES = [
   'SendPersonForgotPinEmail',
   'SendVerifyEmail',
   'SendEmailForTicket',
+  'OpsAlert',
 ] as const;
 export type EmailToggleName = (typeof EMAIL_TOGGLE_NAMES)[number];
 
@@ -84,6 +85,7 @@ const schema = z.object({
   SES_SECRET_ACCESS_KEY: z.string().default(''),
 
   NEW_SELLER_NAME_METHOD: bool.default(true),
+  ORDER_METRICS_INTERVAL_MS: z.coerce.number().int().min(0).default(2000),
   CLIENT_DIST_DIR: z.string().default(''),
   /** Signs the admin session cookie; empty = SESSION_SECRET. */
   ADMIN_SESSION_SECRET: z.string().default(''),
