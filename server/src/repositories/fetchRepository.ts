@@ -167,7 +167,10 @@ export class FetchRepository {
     await this.affected(sql`UPDATE FetchTasks SET Status = 'pending' WHERE Status = 'queued' AND Id IN (${sql.join(ids.map((x) => sql`${x}`), sql`, `)})`);
   }
   async queuedIds(): Promise<string[]> {
-    return (await this.rows(sql`SELECT Id FROM FetchTasks WHERE Status = 'queued'`)).map((r) => String(r.Id));
+    return (await this.queuedTasks()).map((t) => t.id);
+  }
+  async queuedTasks(): Promise<{ id: string; stage: string }[]> {
+    return (await this.rows(sql`SELECT Id, Stage FROM FetchTasks WHERE Status = 'queued'`)).map((r) => ({ id: String(r.Id), stage: String(r.Stage) }));
   }
   /** Seconds a finished task of each stage took, averaged over the recent runs (the T of the batch formula). */
   async stageSeconds(sinceRunDate: string): Promise<Record<string, { avg: number; p90: number; n: number }>> {

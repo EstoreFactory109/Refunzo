@@ -7,7 +7,7 @@ import { loadEnv } from '../../src/config/env.js';
 import { InvalidOperationError } from '../../src/db/errors.js';
 import { newPersonCreditCards, newPersonTokens, newPersons } from '../../src/db/schema/entities.js';
 import { newAmazonRegionViewModel } from '../../src/models/viewModels.js';
-import { createQueues, registerSchedulers, startWorkers, QUEUE_SCHEDULER, STAGE_QUEUES, RedisJobState } from '../../src/queues/index.js';
+import { createQueues, dispatch, maintenance, registerSchedulers, startWorkers, QUEUE_SCHEDULER, STAGE_QUEUES, RedisJobState } from '../../src/queues/index.js';
 import type { EngineDeps } from '../../src/workers/fetchEngine.js';
 import { TokenCache } from '../../src/workers/tokenCache.js';
 import { Pacer } from '../../src/workers/pacer.js';
@@ -158,6 +158,37 @@ describe.skipIf(!TEST_MYSQL_URL)('BullMQ wiring (real MySQL + local Redis)', () 
       expect(by['dispatch']).toMatchObject({ every: 60_000 });
       expect(QUEUE_SCHEDULER).toBe('refunds-scheduler');
       expect(Object.values(STAGE_QUEUES)).toEqual(['refunds-api', 'refunds-report-request', 'refunds-report-collect']);
+    } finally { await q.close(); }
+  });
+
+  it('shipments tasks go to the front of the api queue, ahead of waiting shipmentItems (they unblock the report requests)', async () => {
+    const pre = prefix + '-order';
+    const q = createQueues({ host: 'localhost', port: 6379 }, pre);
+    const run = '2026-03-04';
+    const id = async (seller: string, stage: string, chunk = '') => (await raw('SELECT Id FROM FetchTasks WHERE PersonTokenId = ? AND Stage = ? AND Chunk = ?', [seller, stage, chunk]))[0].Id as string;
+    try {
+      // seller A: shipments finished, three shipmentItems waiting in the queue
+      await k.repos.fetch.addTasks([{ runDate: run, personTokenId: 'a', personId: 'p', stage: 'shipments' }, ...['1', '2', '3'].map((c) => ({ runDate: run, personTokenId: 'a', personId: 'p', stage: 'shipmentItems', chunk: c }))]);
+      await raw(`UPDATE FetchTasks SET Status = 'done' WHERE Stage = 'shipments'`);
+      expect(await dispatch(q, engineDeps([]))).toBe(3);
+      // seller B: a shipments task queued before this rule existed, at the back of the line
+      await k.repos.fetch.addTasks([{ runDate: run, personTokenId: 'b', personId: 'p', stage: 'shipments' }]);
+      const legacy = await id('b', 'shipments');
+      await raw(`UPDATE FetchTasks SET Status = 'queued' WHERE Id = ?`, [legacy]);
+      await q.stages.api.add('shipments', { taskId: legacy }, { jobId: legacy });
+      // seller C: a shipments task dispatched now
+      await k.repos.fetch.addTasks([{ runDate: run, personTokenId: 'c', personId: 'p', stage: 'shipments' }]);
+      expect(await dispatch(q, engineDeps([]))).toBe(1);
+      // maintenance moves B forward too
+      await maintenance(q, engineDeps([]));
+
+      const order: string[] = [];
+      const { Worker } = await import('bullmq');
+      const w = new Worker(STAGE_QUEUES.api, async (job) => { order.push(job.data.taskId); }, { connection: { host: 'localhost', port: 6379 }, prefix: pre, concurrency: 1 });
+      for (let i = 0; i < 100 && order.length < 5; i++) await new Promise((r) => setTimeout(r, 50));
+      await w.close();
+      expect(order.slice(0, 2).sort()).toEqual([legacy, await id('c', 'shipments')].sort());
+      expect(order.slice(2)).toEqual([await id('a', 'shipmentItems', '1'), await id('a', 'shipmentItems', '2'), await id('a', 'shipmentItems', '3')]);
     } finally { await q.close(); }
   });
 

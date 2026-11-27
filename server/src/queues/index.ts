@@ -8,7 +8,7 @@
  * The status of every task lives in MySQL (FetchTasks): a job only carries the task id, so a lost or repeated job is harmless.
  * Queue and job names use '-' because BullMQ forbids ':' in them.
  */
-import { Queue, Worker, type ConnectionOptions } from 'bullmq';
+import { Queue, Worker, type ConnectionOptions, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { GROUPS, executeTask, finishRuns, planDay, readyTasks, type DayPlan, type EngineDeps } from '../workers/fetchEngine.js';
 import type { JobDeps, JobState } from '../workers/jobs.js';
@@ -71,13 +71,20 @@ export async function enqueueBootJobs(q: Queues, today: Date): Promise<void> {
   if (today.getUTCDay() === 1) await q.scheduler.add('weekly-status', {}, { jobId: `boot-weekly-${day}` }); // the weekly thread ran at once on a Monday start
 }
 
+/**
+ * Stages that go to the FRONT of their queue: a seller's report requests wait for its shipments task, and each finished
+ * shipments task adds dozens of shipmentItems behind it; first-in-first-out would hold the report requests back for hours.
+ */
+export const URGENT_STAGES = ['shipments', 'sellerName'];
+
 /** Ready tasks -> their stage queue. The job id is the task id, so a task is never queued twice at the same time. */
 export async function dispatch(q: Queues, engine: EngineDeps): Promise<number> {
   const ready = await readyTasks(engine);
   if (ready.length === 0) return 0;
   await engine.repos.fetch.markQueued(ready.map((t) => t.id));
   for (const g of GROUPS) {
-    const jobs = ready.filter((t) => groupOf(t.stage) === g).map((t) => ({ name: t.stage.replace(':', '-'), data: { taskId: t.id }, opts: { jobId: t.id } }));
+    const jobs = ready.filter((t) => groupOf(t.stage) === g)
+      .map((t) => ({ name: t.stage.replace(':', '-'), data: { taskId: t.id }, opts: { jobId: t.id, ...(URGENT_STAGES.includes(t.stage) ? { lifo: true } : {}) } }));
     if (jobs.length) await q.stages[g].addBulk(jobs);
   }
   return ready.length;
@@ -87,14 +94,19 @@ export async function dispatch(q: Queues, engine: EngineDeps): Promise<number> {
 export async function maintenance(q: Queues, engine: EngineDeps): Promise<{ recovered: number; requeued: number; finished: string[] }> {
   const recovered = await engine.repos.fetch.recoverStale(new Date(engine.now().getTime() - STALE_MS), MAX_ATTEMPTS);
   const lost: string[] = [];
-  for (const id of await engine.repos.fetch.queuedIds()) {
-    let known = false;
-    for (const g of GROUPS) if (await q.stages[g].getJob(id)) { known = true; break; }
-    if (!known) lost.push(id);
+  let promoted = 0;
+  for (const { id, stage } of await engine.repos.fetch.queuedTasks()) {
+    let job: Job | undefined;
+    for (const g of GROUPS) if ((job = await q.stages[g].getJob(id))) break;
+    if (!job) { lost.push(id); continue; }
+    // urgent tasks queued behind others (before the lifo rule existed, or by a re-queue) move to the front
+    if (URGENT_STAGES.includes(stage) && (await job.getState()) === 'waiting') {
+      try { await job.changePriority({ lifo: true }); promoted++; } catch { /* started meanwhile */ }
+    }
   }
   await engine.repos.fetch.requeueQueued(lost);
   const finished = await finishRuns(engine);
-  if (recovered || lost.length) engine.log(`Fetch maintenance: ${recovered} stuck tasks recovered, ${lost.length} lost queued tasks re-queued`);
+  if (recovered || lost.length || promoted) engine.log(`Fetch maintenance: ${recovered} stuck tasks recovered, ${lost.length} lost queued tasks re-queued, ${promoted} urgent tasks moved to the front`);
   return { recovered, requeued: lost.length, finished };
 }
 
