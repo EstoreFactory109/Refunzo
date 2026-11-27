@@ -5,10 +5,12 @@ import { HttpLwaClient } from './integrations/lwa.js';
 import { nodeHttp } from './integrations/rawHttp.js';
 import { SpApiClient, createStsRoleAssumer } from './integrations/spapi.js';
 import { nowNaive, todayNaive } from './common/dates.js';
-import { RedisJobState, createQueues, enqueueBootFanout, enqueueBootWeekly, registerSchedulers, startWorkers, tokenEnqueuer } from './queues/index.js';
+import { RedisJobState, createQueues, enqueueBootJobs, registerSchedulers, startWorkers } from './queues/index.js';
 import type { JobDeps } from './workers/jobs.js';
 import { heartbeat } from './services/watchdog.js';
-import type { PipelineDeps } from './workers/tokenPipeline.js';
+import type { EngineDeps } from './workers/fetchEngine.js';
+import { Pacer } from './workers/pacer.js';
+import { TokenCache } from './workers/tokenCache.js';
 
 const c = await buildContainer();
 const { env } = c;
@@ -25,20 +27,43 @@ const spapi = new SpApiClient({
 });
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-const pipeline: PipelineDeps = {
-  repos: c.repos, spapi, lwa, lwaCredentials: c.lwaCredentials, http: nodeHttp, newSellerNameMethod: env.NEW_SELLER_NAME_METHOD, orderMetricsIntervalMs: env.ORDER_METRICS_INTERVAL_MS,
-  now: nowNaive, today: todayNaive, nowMs: Date.now, sleep, log,
+const engine: EngineDeps = {
+  repos: c.repos,
+  spapi,
+  tokens: new TokenCache({ redis: connection, lwa, lwaCredentials: c.lwaCredentials, repos: c.repos }),
+  // Amazon's per-seller limits: sales numbers about one call every 2 s, listings about 5 a second
+  pacer: new Pacer(connection, {
+    orderMetrics: { perSecond: 1000 / Math.max(env.ORDER_METRICS_INTERVAL_MS, 1), burst: 10 },
+    listings: { perSecond: 5, burst: 10 },
+  }),
+  redis: connection,
+  http: nodeHttp,
+  newSellerNameMethod: env.NEW_SELLER_NAME_METHOD,
+  now: nowNaive,
+  today: todayNaive,
+  sleep,
+  log,
+  firstCollectDelayMs: env.FETCH_FIRST_COLLECT_MINUTES * 60_000,
+  collectRetryMs: env.FETCH_COLLECT_RETRY_MINUTES * 60_000,
+  reportGiveUpMs: 24 * 3_600_000,
+  unitsSoldChunk: 200,
+  regions: () => c.repos.amazonRegions.getAllRegions(),
+  plan: {
+    windowHours: { api: env.FETCH_WINDOW_API_HOURS, reportRequest: env.FETCH_WINDOW_REPORT_REQUEST_HOURS, reportCollect: env.FETCH_WINDOW_REPORT_COLLECT_HOURS },
+    maxConcurrency: { api: env.FETCH_MAX_API, reportRequest: env.FETCH_MAX_REPORT_REQUEST, reportCollect: env.FETCH_MAX_REPORT_COLLECT },
+    fallbackSeconds: { api: env.FETCH_T_API_SECONDS, reportRequest: env.FETCH_T_REPORT_REQUEST_SECONDS, reportCollect: env.FETCH_T_REPORT_COLLECT_SECONDS },
+    workerCount: env.FETCH_WORKER_COUNT,
+    safety: 0.8,
+    probeEveryDays: 7,
+  },
+  sendOpsAlert: (subject, body) => c.email.sendOpsAlert(subject, body),
 };
-const jobs: JobDeps = {
-  repos: c.repos, email: c.email, lwa, lwaCredentials: c.lwaCredentials, state: new RedisJobState(connection),
-  enqueueToken: tokenEnqueuer(queues, todayNaive), today: todayNaive, sleep, log,
-};
+const jobs: JobDeps = { repos: c.repos, email: c.email, lwa, lwaCredentials: c.lwaCredentials, state: new RedisJobState(connection), today: todayNaive, sleep, log };
 
-const workers = startWorkers({ connection, redis: connection, pipeline, jobs });
+const workers = startWorkers({ connection, queues, jobs, engine, concurrency: { api: env.FETCH_MAX_API, reportRequest: env.FETCH_MAX_REPORT_REQUEST, reportCollect: env.FETCH_MAX_REPORT_COLLECT } });
 await registerSchedulers(queues, env.APP_TZ);
-await enqueueBootFanout(queues, todayNaive());
-await enqueueBootWeekly(queues, todayNaive());
-log('Workers started (token concurrency 5, one start every 15 s)');
+await enqueueBootJobs(queues, todayNaive());
+log('Workers started (stage-by-stage fetch)');
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => { void (async () => { await workers.close(); await queues.close(); await connection.quit(); await c.close(); process.exit(0); })(); });

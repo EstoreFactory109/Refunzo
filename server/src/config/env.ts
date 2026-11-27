@@ -86,6 +86,20 @@ const schema = z.object({
 
   NEW_SELLER_NAME_METHOD: bool.default(true),
   ORDER_METRICS_INTERVAL_MS: z.coerce.number().int().min(0).default(2000),
+  // stage-by-stage fetch: the batch formula perWorker = ceil(N / (W x K) x T) per stage group
+  FETCH_WORKER_COUNT: z.coerce.number().int().positive().default(1),
+  FETCH_WINDOW_API_HOURS: z.coerce.number().positive().default(14),
+  FETCH_WINDOW_REPORT_REQUEST_HOURS: z.coerce.number().positive().default(1),
+  FETCH_WINDOW_REPORT_COLLECT_HOURS: z.coerce.number().positive().default(9),
+  FETCH_MAX_API: z.coerce.number().int().positive().default(15),
+  FETCH_MAX_REPORT_REQUEST: z.coerce.number().int().positive().default(15),
+  FETCH_MAX_REPORT_COLLECT: z.coerce.number().int().positive().default(5),
+  /** T until 7 days of runs have been measured: seconds of work per seller in each group */
+  FETCH_T_API_SECONDS: z.coerce.number().positive().default(600),
+  FETCH_T_REPORT_REQUEST_SECONDS: z.coerce.number().positive().default(10),
+  FETCH_T_REPORT_COLLECT_SECONDS: z.coerce.number().positive().default(30),
+  FETCH_FIRST_COLLECT_MINUTES: z.coerce.number().int().positive().default(210),
+  FETCH_COLLECT_RETRY_MINUTES: z.coerce.number().int().positive().default(120),
   CLIENT_DIST_DIR: z.string().default(''),
   /** Signs the admin session cookie; empty = SESSION_SECRET. */
   ADMIN_SESSION_SECRET: z.string().default(''),

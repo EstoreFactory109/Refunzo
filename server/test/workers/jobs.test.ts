@@ -1,14 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Redis } from 'ioredis';
-import { dailyFanout, newClientPoll, weeklyStatus, regionFor, type JobDeps, type JobState } from '../../src/workers/jobs.js';
+import { newClientPoll, weeklyStatus, regionFor, type JobDeps, type JobState } from '../../src/workers/jobs.js';
 import { EmailService } from '../../src/services/emailService.js';
 import { EmailCommon, type OutgoingEmail } from '../../src/integrations/ses.js';
 import { loadEnv } from '../../src/config/env.js';
 import { InvalidOperationError } from '../../src/db/errors.js';
 import { newPersonCreditCards, newPersonTokens, newPersons } from '../../src/db/schema/entities.js';
 import { newAmazonRegionViewModel } from '../../src/models/viewModels.js';
-import { createQueues, registerSchedulers, runTokenJob, startWorkers, QUEUE_SCHEDULER, tokenEnqueuer, RedisJobState } from '../../src/queues/index.js';
-import type { PipelineDeps } from '../../src/workers/tokenPipeline.js';
+import { createQueues, registerSchedulers, startWorkers, QUEUE_SCHEDULER, STAGE_QUEUES, RedisJobState } from '../../src/queues/index.js';
+import type { EngineDeps } from '../../src/workers/fetchEngine.js';
+import { TokenCache } from '../../src/workers/tokenCache.js';
+import { Pacer } from '../../src/workers/pacer.js';
 import { TEST_MYSQL_URL } from '../db/testDb.js';
 import { createKit, U, at, uid, type Kit } from '../repositories/kit.js';
 
@@ -23,6 +25,8 @@ class MemState implements JobState {
   sets = new Map<string, Set<string>>();
   async has(k: string, m: string) { return this.sets.get(k)?.has(m) ?? false; }
   async add(k: string, m: string) { (this.sets.get(k) ?? this.sets.set(k, new Set()).get(k)!).add(m); }
+  async members(k: string) { return [...(this.sets.get(k) ?? [])]; }
+  async remove(k: string, m: string) { this.sets.get(k)?.delete(m); }
 }
 
 describe.skipIf(!TEST_MYSQL_URL)('scheduler jobs (real MySQL)', () => {
@@ -34,7 +38,6 @@ describe.skipIf(!TEST_MYSQL_URL)('scheduler jobs (real MySQL)', () => {
   const raw = async (sql: string, args: unknown[] = []) => ((await k.t.pool.query(sql, args)) as any)[0] as any[];
   function make() {
     const sent: OutgoingEmail[] = [];
-    const queued: { id: string; kind: string }[] = [];
     const logs: string[] = [];
     const lwaCalls: unknown[] = [];
     const common = new EmailCommon({ send: async (m) => { sent.push(m); } }, env);
@@ -42,10 +45,9 @@ describe.skipIf(!TEST_MYSQL_URL)('scheduler jobs (real MySQL)', () => {
       repos: k.repos, email: new EmailService({ repos: k.repos, env, common }), state: new MemState(),
       lwa: { getAccessToken: async (c) => { lwaCalls.push(c); if ((c.refreshToken ?? '') === 'BAD') throw new Error('invalid_grant'); return { accessToken: 'AT', refreshToken: 'RT2' }; } },
       lwaCredentials: { clientId: 'c', clientSecret: 's' },
-      enqueueToken: async (t, kind) => { queued.push({ id: t.id, kind }); return { done: Promise.resolve() }; },
       today: () => new Date(Date.UTC(2026, 2, 4)), sleep: async () => undefined, log: (m) => logs.push(m),
     };
-    return { deps, sent, queued, logs, lwaCalls };
+    return { deps, sent, logs, lwaCalls };
   }
   const person = async (n: number, over = {}) => { const p = newPersons({ id: U(100 + n), name: `Person ${n}`, email: `p${n}@example.com`, password: Buffer.from('x'), isClient: 1, ...over }); await k.repos.persons.insert(p, U(0)); return p; };
   const token = async (n: number, personId: string, over = {}) => {
@@ -61,36 +63,20 @@ describe.skipIf(!TEST_MYSQL_URL)('scheduler jobs (real MySQL)', () => {
     expect(regionFor(regions, newPersonTokens({ region: 'XXX' })).marketPlaceId).toBe('');
   });
 
-  it('daily fan-out queues every active, error-free client token that is at least 2 days old', async () => {
-    const p = await person(1), nonClient = await person(2, { isClient: 0 });
-    const old = await token(1, p.id), young = await token(2, p.id), errored = await token(3, p.id, { isInError: true }), other = await token(4, nonClient.id);
-    for (const t of [old, errored, other]) await age(t.id, 5);
-    await age(young.id, 0);
-    const h = make();
-    expect(await dailyFanout(h.deps)).toBe(1);
-    expect(h.queued).toEqual([{ id: old.id, kind: 'daily' }]);
-  });
-
-  it('new-client poll runs each new token once per day and mails the person once', async () => {
+  it('new-client poll gives each new token its own run of stage tasks once per day, and mails the person once that work is finished', async () => {
     const p = await person(1);
     const t1 = await token(1, p.id), t2 = await token(2, p.id);
     await age(t1.id, 0); await age(t2.id, 0); // GetNewClientTokens compares with the DATABASE clock
     const h = make();
-    expect(await newClientPoll(h.deps)).toEqual({ started: 2, emailed: 1 }); // two tokens of one person: one mail
-    expect(h.queued.map((q) => q.kind)).toEqual(['newclient', 'newclient']);
-    expect(h.sent.map((m) => m.subject)).toEqual(['Refunzo - Your data has arrived!']);
-    expect(await newClientPoll(h.deps)).toEqual({ started: 0, emailed: 0 }); // already processed today
-    await age(t1.id, 5); // out of the "new" window
-    void t2;
-  });
+    expect(await newClientPoll(h.deps)).toEqual({ started: 2, emailed: 0 }); // work queued, nothing finished yet
+    expect((await raw(`SELECT DISTINCT PersonTokenId t FROM FetchTasks WHERE RunDate = '2026-03-04' ORDER BY t`)).map((r) => r.t)).toEqual([t1.id.toLowerCase(), t2.id.toLowerCase()]);
+    expect(await newClientPoll(h.deps)).toEqual({ started: 0, emailed: 0 }); // already started today; still running
 
-  it('new-client poll: a failing token run does not block the mail', async () => {
-    const p = await person(1);
-    const t = await token(1, p.id);
-    await age(t.id, 0);
-    const h = make();
-    h.deps.enqueueToken = async () => ({ done: Promise.reject(new Error('pipeline failed')) });
-    expect(await newClientPoll(h.deps)).toEqual({ started: 1, emailed: 1 });
+    await k.t.pool.query(`UPDATE FetchTasks SET Status = 'done' WHERE PersonTokenId = ?`, [t1.id.toLowerCase()]);
+    expect(await newClientPoll(h.deps)).toEqual({ started: 0, emailed: 1 }); // first token finished: one mail for the person
+    await k.t.pool.query(`UPDATE FetchTasks SET Status = 'failed'`);
+    expect(await newClientPoll(h.deps)).toEqual({ started: 0, emailed: 0 }); // second token finished too: the person already got the mail
+    expect(h.sent.map((m) => m.subject)).toEqual(['Refunzo - Your data has arrived!']);
   });
 
   it('weekly status now runs every block: the error-token query no longer throws (fix #42 #55)', async () => {
@@ -140,52 +126,42 @@ describe.skipIf(!TEST_MYSQL_URL)('BullMQ wiring (real MySQL + local Redis)', () 
   afterAll(async () => {
     const keys = await redis?.keys(`${prefix}:*`);
     if (keys?.length) await redis.del(...keys);
-    for (const key of await redis.keys('refunds:lock:token:*')) await redis.del(key);
+    for (const key of [...await redis.keys('refunds:token:*'), ...await redis.keys('refunds:lock:lwa:*')]) await redis.del(key);
     await redis?.quit();
     await k?.t.drop();
   });
   beforeEach(() => k.reset());
 
   const raw = async (sql: string, args: unknown[] = []) => ((await k.t.pool.query(sql, args)) as any)[0] as any[];
-  const pipelineDeps = (logs: string[]): PipelineDeps => ({
-    repos: k.repos, spapi: { callWithStatus: async () => ({ status: 200, data: {} }) as never }, lwa: { getAccessToken: async () => { throw new Error('LWA down'); } }, lwaCredentials: { clientId: 'c', clientSecret: 's' },
-    http: { getBytes: async () => Buffer.alloc(0) }, newSellerNameMethod: true, now: () => k.clock.now, today: () => new Date(Date.UTC(2026, 2, 4)),
-    nowMs: () => k.clock.now.getTime(), sleep: async () => undefined, log: (m) => logs.push(m),
+  const engineDeps = (logs: string[]): EngineDeps => ({
+    repos: k.repos, spapi: { callWithStatus: async () => ({ status: 200, data: {} }) as never },
+    tokens: new TokenCache({ redis, lwa: { getAccessToken: async () => { throw new Error('LWA down'); } }, lwaCredentials: { clientId: 'c', clientSecret: 's' }, repos: k.repos }),
+    pacer: new Pacer(redis, {}), redis, http: { getBytes: async () => Buffer.alloc(0) }, newSellerNameMethod: true,
+    now: () => k.clock.now, today: () => new Date(Date.UTC(2026, 2, 4)), sleep: async () => undefined, log: (m) => logs.push(m),
+    firstCollectDelayMs: 1000, collectRetryMs: 1000, reportGiveUpMs: 86_400_000, unitsSoldChunk: 200,
+    regions: async () => [newAmazonRegionViewModel({ region: 'USA' })],
+    plan: { windowHours: { api: 14, reportRequest: 1, reportCollect: 9 }, maxConcurrency: { api: 4, reportRequest: 4, reportCollect: 2 },
+      fallbackSeconds: { api: 600, reportRequest: 2, reportCollect: 30 }, workerCount: 1, safety: 0.8, probeEveryDays: 7 },
   });
 
-  it('registers the three schedulers with the original cadence', async () => {
+  it('registers the schedulers (and drops the old daily fan-out)', async () => {
     const q = createQueues({ host: 'localhost', port: 6379 }, prefix);
     try {
+      await q.scheduler.upsertJobScheduler('daily-fanout', { pattern: '0 0 * * *' }, { name: 'daily-fanout' });
       await registerSchedulers(q, 'UTC');
       await registerSchedulers(q, 'UTC'); // idempotent
-      const list = await q.scheduler.getJobSchedulers();
-      const by = Object.fromEntries(list.map((s) => [s.key, s]));
-      expect(Object.keys(by).sort()).toEqual(['daily-fanout', 'new-client-poll', 'weekly-status']);
-      expect(by['daily-fanout']).toMatchObject({ pattern: '0 0 * * *', tz: 'UTC' });
+      const by = Object.fromEntries((await q.scheduler.getJobSchedulers()).map((s) => [s.key, s]));
+      expect(Object.keys(by).sort()).toEqual(['daily-plan', 'dispatch', 'maintenance', 'new-client-poll', 'weekly-status']);
+      expect(by['daily-plan']).toMatchObject({ pattern: '0 0 * * *', tz: 'UTC' });
       expect(by['weekly-status']).toMatchObject({ pattern: '0 0 * * 1' });
       expect(by['new-client-poll']).toMatchObject({ every: 1_800_000 });
+      expect(by['dispatch']).toMatchObject({ every: 60_000 });
       expect(QUEUE_SCHEDULER).toBe('refunds-scheduler');
+      expect(Object.values(STAGE_QUEUES)).toEqual(['refunds-api', 'refunds-report-request', 'refunds-report-collect']);
     } finally { await q.close(); }
   });
 
-  it('a token job runs the pipeline under a Redis lock, a locked token is skipped, an unknown token is ignored', async () => {
-    const person = newPersons({ id: U(300), name: 'P', email: 'x@y.z', password: Buffer.from('x'), isClient: 1 });
-    await k.repos.persons.insert(person, U(0));
-    const t = newPersonTokens({ id: U(301), personId: person.id, region: 'USA', refreshToken: 'RT', sellerPartnerId: 'SPX', sellerName: 'Named', createdBy: person.id });
-    await k.repos.personTokens.insert(t, person.id);
-    const logs: string[] = [];
-    const deps = pipelineDeps(logs);
-    const regions = async () => [newAmazonRegionViewModel({ region: 'USA' })];
-    expect(await runTokenJob({ id: 'j1', data: { tokenId: t.id } }, redis, deps, regions)).toBe('done'); // LWA fails -> token marked in error
-    expect((await raw('SELECT IsInError e FROM PersonTokens'))[0].e).toBe(1);
-    expect(await redis.get(`refunds:lock:token:${t.id.toLowerCase()}`)).toBeNull(); // released
-    await redis.set(`refunds:lock:token:${t.id.toLowerCase()}`, 'other', 'PX', 60_000);
-    expect(await runTokenJob({ id: 'j2', data: { tokenId: t.id } }, redis, deps, regions)).toBe('skipped');
-    expect(await redis.get(`refunds:lock:token:${t.id.toLowerCase()}`)).toBe('other'); // not released by the skipped job
-    expect(await runTokenJob({ id: 'j3', data: { tokenId: U(999) } }, redis, deps, regions)).toBe('missing');
-  });
-
-  it('end to end: a queued token job and a scheduler job are consumed by the workers', async () => {
+  it('end to end through BullMQ: daily-plan creates the tasks, dispatch queues them, the stage workers run them', async () => {
     const person = newPersons({ id: U(310), name: 'P', email: 'x@y.z', password: Buffer.from('x'), isClient: 1 });
     await k.repos.persons.insert(person, U(0));
     const t = newPersonTokens({ id: U(311), personId: person.id, region: 'USA', refreshToken: 'RT', sellerPartnerId: 'SPY', sellerName: 'Named', createdBy: person.id });
@@ -196,22 +172,23 @@ describe.skipIf(!TEST_MYSQL_URL)('BullMQ wiring (real MySQL + local Redis)', () 
     const jobsDeps: JobDeps = {
       repos: k.repos, email: new EmailService({ repos: k.repos, env, common: new EmailCommon({ send: async () => undefined }, env) }), state: new RedisJobState(redis),
       lwa: { getAccessToken: async () => ({ accessToken: 'a', refreshToken: 'r' }) }, lwaCredentials: { clientId: 'c', clientSecret: 's' },
-      enqueueToken: tokenEnqueuer(q, () => new Date(Date.UTC(2026, 2, 4))), today: () => new Date(Date.UTC(2026, 2, 4)), sleep: async () => undefined, log: (m) => logs.push(m),
+      today: () => new Date(Date.UTC(2026, 2, 4)), sleep: async () => undefined, log: (m) => logs.push(m),
     };
-    const w = startWorkers({ connection: { host: 'localhost', port: 6379 }, prefix: prefix + '-e2e', redis, pipeline: pipelineDeps(logs), jobs: jobsDeps });
+    const w = startWorkers({ connection: { host: 'localhost', port: 6379 }, prefix: prefix + '-e2e', queues: q, jobs: jobsDeps, engine: engineDeps(logs), concurrency: { api: 2, reportRequest: 2, reportCollect: 1 } });
     try {
       const { QueueEvents } = await import('bullmq');
-      const schedEvents = new QueueEvents('refunds-scheduler', { connection: { host: 'localhost', port: 6379 }, prefix: prefix + '-e2e' });
-      await schedEvents.waitUntilReady();
-      await q.tokenEvents.waitUntilReady();
+      const events = new QueueEvents('refunds-scheduler', { connection: { host: 'localhost', port: 6379 }, prefix: prefix + '-e2e' });
+      await events.waitUntilReady();
       try {
-        const job = await q.scheduler.add('daily-fanout', {}, { jobId: 'test-fanout' });
-        await job.waitUntilFinished(schedEvents, 20_000);
-      } finally { await schedEvents.close(); }
-      const tokenJob = await q.token.getJob(`token-${t.id.toLowerCase()}-2026-03-04`);
-      expect(tokenJob).toBeTruthy();
-      await tokenJob!.waitUntilFinished(q.tokenEvents, 20_000);
-      expect((await raw('SELECT IsInError e FROM PersonTokens'))[0].e).toBe(1); // the pipeline ran: its LWA fake fails, which marks the token
+        await (await q.scheduler.add('daily-plan', {}, { jobId: 'test-plan' })).waitUntilFinished(events, 20_000);
+        expect(w.stages.api.concurrency).toBe(1); // 1 seller: the formula asks for one slot per group
+        await (await q.scheduler.add('dispatch', {}, { jobId: 'test-dispatch' })).waitUntilFinished(events, 20_000);
+      } finally { await events.close(); }
+      // the first task (shipments) renews the token, the fake LWA refuses: token in error, the seller's remaining work skipped
+      for (let i = 0; i < 100 && (await k.repos.fetch.openCount('2026-03-04')) > 0; i++) await new Promise((r) => setTimeout(r, 100));
+      expect(await k.repos.fetch.openCount('2026-03-04')).toBe(0);
+      expect((await raw('SELECT IsInError e FROM PersonTokens'))[0].e).toBe(1);
+      expect((await raw(`SELECT DISTINCT Status s FROM FetchTasks`)).map((r) => r.s)).toEqual(['skipped']);
     } finally {
       await w.close();
       await q.close();

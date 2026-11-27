@@ -6,6 +6,7 @@ import { BackendShipmentItemsRepository } from './backendShipmentItemsRepository
 import { BackendShipmentsRepository } from './backendShipmentsRepository.js';
 import { BackendUnderpaidRepository } from './backendUnderpaidRepository.js';
 import { FeeProtectorRepository } from './feeProtectorRepository.js';
+import { FetchRepository } from './fetchRepository.js';
 import { ReportsRepository } from './reportsRepository.js';
 import { ListingItemsRepository } from './listingItemsRepository.js';
 import { AllShipmentsRepository } from './allShipmentsRepository.js';
@@ -52,6 +53,7 @@ export class Repositories {
   readonly feeProtector: FeeProtectorRepository;
   readonly listingItems: ListingItemsRepository;
   readonly reports: ReportsRepository;
+  readonly fetch: FetchRepository;
 
   constructor(deps: RepoDeps) {
     this.amazonRegions = new AmazonRegionsRepository(deps);
@@ -77,5 +79,6 @@ export class Repositories {
     this.feeProtector = new FeeProtectorRepository(deps, this);
     this.listingItems = new ListingItemsRepository(deps);
     this.reports = new ReportsRepository(deps, this);
+    this.fetch = new FetchRepository(deps);
   }
 }

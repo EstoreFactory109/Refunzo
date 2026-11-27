@@ -3,7 +3,7 @@ import type { Redis } from 'ioredis';
 
 /** Set by the worker (at most once a minute) whenever it logs: a frozen worker stops logging. */
 export const HEARTBEAT_KEY = 'refunds:heartbeat:worker';
-const TOKEN_QUEUE = 'refunds:refunds-token';
+const STAGE_QUEUES = ['refunds:refunds-api', 'refunds:refunds-report-request', 'refunds:refunds-report-collect'];
 const SILENT_MS = 60 * 60_000;
 const MIN_FREE_BYTES = 1024 ** 3;
 const REPEAT_SECONDS = 6 * 3600;
@@ -11,29 +11,29 @@ const REPEAT_SECONDS = 6 * 3600;
 export interface WatchdogDeps {
   redis: Redis;
   sendAlert: (subject: string, body: string) => Promise<void>;
-  /** eligible sellers of a daily run: a waiting line longer than this is more than a day behind */
-  eligibleSellers: () => Promise<number>;
+  /** earlier days' fetch runs that still have open tasks: the fetch is not keeping up */
+  previousRunsOpen: () => Promise<{ runDate: string; open: number }[]>;
   /** a folder on the server disk (the image / report store) */
   storageRoot: string;
   now?: () => number;
   log?: (m: string) => void;
 }
 
-/** Runs in the API process: a frozen worker cannot report on itself. Each alert kind is sent at most once per 6 hours. */
+/** Runs in the API process: a frozen worker cannot report on itself. Each alert kind is sent at most once per 6 hours. Failed tasks are in the daily fetch email. */
 export async function checkOnce(d: WatchdogDeps): Promise<string[]> {
   const now = (d.now ?? Date.now)();
   const found: [kind: string, subject: string, body: string][] = [];
 
-  const [wait, active, failedDay] = await Promise.all([
-    d.redis.llen(`${TOKEN_QUEUE}:wait`),
-    d.redis.llen(`${TOKEN_QUEUE}:active`),
-    d.redis.zcount(`${TOKEN_QUEUE}:failed`, now - 86_400_000, '+inf'),
-  ]);
+  let wait = 0, active = 0;
+  for (const q of STAGE_QUEUES) {
+    wait += await d.redis.llen(`${q}:wait`);
+    active += await d.redis.llen(`${q}:active`);
+  }
 
   const beat = Number(await d.redis.get(HEARTBEAT_KEY)) || 0;
   if (wait + active > 0 && now - beat > SILENT_MS) {
     const since = beat ? `${Math.round((now - beat) / 60_000)} minutes` : 'ever (no heartbeat recorded)';
-    found.push(['silent', 'worker is silent', `The worker has not logged anything for ${since}, while ${active} sellers are running and ${wait} are waiting. Check: docker compose ps; docker compose logs --since 30m worker`]);
+    found.push(['silent', 'worker is silent', `The worker has not logged anything for ${since}, while ${active} tasks are running and ${wait} are waiting. Check: docker compose ps; docker compose logs --since 30m worker`]);
   }
 
   try {
@@ -44,10 +44,11 @@ export async function checkOnce(d: WatchdogDeps): Promise<string[]> {
     d.log?.(`watchdog: cannot read disk space of ${d.storageRoot}: ${(e as Error).message}`);
   }
 
-  const eligible = await d.eligibleSellers();
-  if (eligible > 0 && wait > eligible) found.push(['backlog', 'fetch queue more than a day behind', `${wait} seller runs are waiting, more than the ${eligible} sellers of one daily run: the worker is not keeping up.`]);
-
-  if (failedDay > 0) found.push(['failed', `${failedDay} seller runs failed in the last 24 hours`, `Check the worker log for "failed:" lines: docker compose logs --since 24h worker | grep "failed:"`]);
+  const behind = (await d.previousRunsOpen()).filter((r) => r.open > 0);
+  if (behind.length) {
+    found.push(['backlog', 'daily fetch is behind', `Earlier daily runs still have open work: ${behind.map((r) => `${r.runDate} (${r.open} tasks)`).join(', ')}. `
+      + `The workers are not keeping up: the plan's "need X workers" figure in FetchRuns.PlanJson says how many would. Check: SELECT RunDate, Stage, Status, COUNT(*) FROM FetchTasks WHERE Status IN ('pending','queued','running') GROUP BY 1,2,3`]);
+  }
 
   const sent: string[] = [];
   for (const [kind, subject, body] of found) {

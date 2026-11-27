@@ -1,26 +1,31 @@
 /**
- * BullMQ wiring for the former Windows service.
- *   queue refunds-token     one job per seller run (processToken): concurrency 5, at most one job STARTED every 15 s (the original started a token every
- *                           15 s in batches of 5), attempts 1 (the original never retried)
- *   queue refunds-scheduler three repeatable jobs: daily-fanout (midnight), new-client-poll (every 30 min), weekly-status (Monday midnight)
+ * BullMQ wiring of the stage-by-stage fetch (src/workers/fetchEngine.ts) and the scheduler jobs of the former Windows service.
+ *   refunds-scheduler       repeatable jobs: daily-plan (midnight), dispatch (every minute), maintenance (every 15 min),
+ *                           new-client-poll (every 30 min), weekly-status (Monday midnight)
+ *   refunds-api             stage tasks: seller name, shipments, shipment items, units sold, cleanup, backend fees
+ *   refunds-report-request  stage tasks: ask Amazon for a report
+ *   refunds-report-collect  stage tasks: look at a report, download and store it when built
+ * The status of every task lives in MySQL (FetchTasks): a job only carries the task id, so a lost or repeated job is harmless.
  * Queue and job names use '-' because BullMQ forbids ':' in them.
  */
-import { Queue, QueueEvents, Worker, type ConnectionOptions, type Job } from 'bullmq';
+import { Queue, Worker, type ConnectionOptions } from 'bullmq';
 import type { Redis } from 'ioredis';
-import type { PersonTokens } from '../db/schema/entities.js';
-import type { JobDeps, JobState, QueuedToken } from '../workers/jobs.js';
-import { dailyFanout, newClientPoll, regionFor, weeklyStatus } from '../workers/jobs.js';
-import { processToken, type PipelineDeps } from '../workers/tokenPipeline.js';
+import { GROUPS, executeTask, finishRuns, planDay, readyTasks, type DayPlan, type EngineDeps } from '../workers/fetchEngine.js';
+import type { JobDeps, JobState } from '../workers/jobs.js';
+import { newClientPoll, weeklyStatus } from '../workers/jobs.js';
+import { MAX_ATTEMPTS, groupOf, runDateOf, type StageGroup } from '../workers/stages.js';
 
-export const QUEUE_TOKEN = 'refunds-token';
 export const QUEUE_SCHEDULER = 'refunds-scheduler';
-export const TOKEN_START_INTERVAL_MS = 15_000;
-export const TOKEN_CONCURRENCY = 5;
+export const STAGE_QUEUES: Record<StageGroup, string> = { api: 'refunds-api', reportRequest: 'refunds-report-request', reportCollect: 'refunds-report-collect' };
 export const NEW_CLIENT_POLL_MS = 30 * 60_000;
+export const DISPATCH_EVERY_MS = 60_000;
+export const MAINTENANCE_EVERY_MS = 15 * 60_000;
 export const DAILY_CRON = '0 0 * * *';
 export const WEEKLY_CRON = '0 0 * * 1';
+/** a task "running" this long belongs to a worker that died: it is retried */
+const STALE_MS = 3 * 3_600_000;
 
-export interface TokenJobData { tokenId: string }
+export interface TaskJobData { taskId: string }
 
 export class RedisJobState implements JobState {
   constructor(private readonly redis: Redis, private readonly prefix = 'refunds:state:') {}
@@ -29,95 +34,103 @@ export class RedisJobState implements JobState {
     await this.redis.sadd(this.prefix + key, member);
     if (ttlSeconds) await this.redis.expire(this.prefix + key, ttlSeconds, 'NX');
   }
+  async members(key: string): Promise<string[]> { return this.redis.smembers(this.prefix + key); }
+  async remove(key: string, member: string): Promise<void> { await this.redis.srem(this.prefix + key, member); }
 }
 
 export interface Queues {
-  token: Queue<TokenJobData>;
   scheduler: Queue;
-  tokenEvents: QueueEvents;
+  stages: Record<StageGroup, Queue<TaskJobData>>;
   close(): Promise<void>;
 }
 
 export function createQueues(connection: ConnectionOptions, prefix = 'refunds'): Queues {
-  const token = new Queue<TokenJobData>(QUEUE_TOKEN, { connection, prefix, defaultJobOptions: { attempts: 1, removeOnComplete: { age: 86400, count: 1000 }, removeOnFail: { age: 7 * 86400 } } });
   const scheduler = new Queue(QUEUE_SCHEDULER, { connection, prefix, defaultJobOptions: { attempts: 1, removeOnComplete: { count: 100 }, removeOnFail: { count: 100 } } });
-  const tokenEvents = new QueueEvents(QUEUE_TOKEN, { connection, prefix });
-  return { token, scheduler, tokenEvents, close: async () => { await tokenEvents.close(); await token.close(); await scheduler.close(); } };
+  // removed on completion: the same task id may be queued again later (a report that was not built yet)
+  const stage = (name: string) => new Queue<TaskJobData>(name, { connection, prefix, defaultJobOptions: { attempts: 1, removeOnComplete: true, removeOnFail: true } });
+  const stages = { api: stage(STAGE_QUEUES.api), reportRequest: stage(STAGE_QUEUES.reportRequest), reportCollect: stage(STAGE_QUEUES.reportCollect) };
+  return { scheduler, stages, close: async () => { for (const q of [scheduler, ...Object.values(stages)]) await q.close(); } };
 }
 
 /** upsertJobScheduler keeps exactly one repeatable definition per id across restarts. */
 export async function registerSchedulers(q: Queues, tz: string): Promise<void> {
-  await q.scheduler.upsertJobScheduler('daily-fanout', { pattern: DAILY_CRON, tz }, { name: 'daily-fanout' });
+  await q.scheduler.removeJobScheduler('daily-fanout'); // the per-seller pipeline it fed is gone
+  await q.scheduler.upsertJobScheduler('daily-plan', { pattern: DAILY_CRON, tz }, { name: 'daily-plan' });
+  await q.scheduler.upsertJobScheduler('dispatch', { every: DISPATCH_EVERY_MS }, { name: 'dispatch' });
+  await q.scheduler.upsertJobScheduler('maintenance', { every: MAINTENANCE_EVERY_MS }, { name: 'maintenance' });
   // the original slept 30 minutes BEFORE its first search, so the first run is 30 minutes after start-up
   await q.scheduler.upsertJobScheduler('new-client-poll', { every: NEW_CLIENT_POLL_MS, startDate: new Date(Date.now() + NEW_CLIENT_POLL_MS) }, { name: 'new-client-poll' });
   await q.scheduler.upsertJobScheduler('weekly-status', { pattern: WEEKLY_CRON, tz }, { name: 'weekly-status' });
 }
 
-/** The service also ran its daily pass the moment it started. */
-export async function enqueueBootFanout(q: Queues, today: Date): Promise<void> {
-  await q.scheduler.add('daily-fanout', {}, { jobId: `boot-${today.toISOString().slice(0, 10)}` });
+/** Plan the day at start-up too (planDay does nothing when today is already planned), and tidy up after an unclean stop. */
+export async function enqueueBootJobs(q: Queues, today: Date): Promise<void> {
+  const day = runDateOf(today);
+  await q.scheduler.add('maintenance', {}, { jobId: `boot-maintenance-${Date.now()}` });
+  await q.scheduler.add('daily-plan', {}, { jobId: `boot-plan-${day}` });
+  if (today.getUTCDay() === 1) await q.scheduler.add('weekly-status', {}, { jobId: `boot-weekly-${day}` }); // the weekly thread ran at once on a Monday start
 }
 
-/** The weekly thread ran at once when the service started on a Monday. */
-export async function enqueueBootWeekly(q: Queues, today: Date): Promise<boolean> {
-  if (today.getUTCDay() !== 1) return false;
-  await q.scheduler.add('weekly-status', {}, { jobId: `boot-weekly-${today.toISOString().slice(0, 10)}` });
-  return true;
-}
-
-export function tokenEnqueuer(q: Queues, today: () => Date): JobDeps['enqueueToken'] {
-  return async (token: PersonTokens, kind): Promise<QueuedToken> => {
-    const jobId = `${kind === 'daily' ? 'token' : 'newclient'}-${token.id.toLowerCase()}-${today().toISOString().slice(0, 10)}`;
-    const job = await q.token.add('process-token', { tokenId: token.id }, { jobId });
-    return { done: job.waitUntilFinished(q.tokenEvents).then(() => undefined) };
-  };
-}
-
-const LOCK_TTL_MS = 6 * 3_600_000;
-const RELEASE = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end`;
-
-/**
- * One seller run. A Redis lock per token keeps the daily and the new-client runs of the same token from overlapping (the original could run both
- * at once, PARITY-QUIRK 30); a run that finds the lock taken is skipped.
- */
-export async function runTokenJob(job: Pick<Job<TokenJobData>, 'data' | 'id'>, redis: Redis, deps: Omit<PipelineDeps, never>, loadRegions: () => ReturnType<JobDeps['repos']['amazonRegions']['getAllRegions']>): Promise<'done' | 'skipped' | 'missing'> {
-  const token = await deps.repos.personTokens.getTokenById(job.data.tokenId);
-  if (!token) return 'missing';
-  const key = `refunds:lock:token:${token.id.toLowerCase()}`;
-  const owner = `${job.id}`;
-  if ((await redis.set(key, owner, 'PX', LOCK_TTL_MS, 'NX')) !== 'OK') {
-    deps.log(`Token ${token.sellerPartnerId} is already being processed, skipping ${job.id}`);
-    return 'skipped';
+/** Ready tasks -> their stage queue. The job id is the task id, so a task is never queued twice at the same time. */
+export async function dispatch(q: Queues, engine: EngineDeps): Promise<number> {
+  const ready = await readyTasks(engine);
+  if (ready.length === 0) return 0;
+  await engine.repos.fetch.markQueued(ready.map((t) => t.id));
+  for (const g of GROUPS) {
+    const jobs = ready.filter((t) => groupOf(t.stage) === g).map((t) => ({ name: t.stage.replace(':', '-'), data: { taskId: t.id }, opts: { jobId: t.id } }));
+    if (jobs.length) await q.stages[g].addBulk(jobs);
   }
-  try {
-    await processToken(token, regionFor(await loadRegions(), token), deps);
-    return 'done';
-  } finally {
-    await redis.eval(RELEASE, 1, key, owner);
+  return ready.length;
+}
+
+/** Tasks of dead workers back to pending, queued tasks Redis lost back to pending, finished runs closed (summary + email). */
+export async function maintenance(q: Queues, engine: EngineDeps): Promise<{ recovered: number; requeued: number; finished: string[] }> {
+  const recovered = await engine.repos.fetch.recoverStale(new Date(engine.now().getTime() - STALE_MS), MAX_ATTEMPTS);
+  const lost: string[] = [];
+  for (const id of await engine.repos.fetch.queuedIds()) {
+    let known = false;
+    for (const g of GROUPS) if (await q.stages[g].getJob(id)) { known = true; break; }
+    if (!known) lost.push(id);
   }
+  await engine.repos.fetch.requeueQueued(lost);
+  const finished = await finishRuns(engine);
+  if (recovered || lost.length) engine.log(`Fetch maintenance: ${recovered} stuck tasks recovered, ${lost.length} lost queued tasks re-queued`);
+  return { recovered, requeued: lost.length, finished };
 }
 
 export interface WorkerOptions {
   connection: ConnectionOptions;
   prefix?: string;
-  redis: Redis;
-  pipeline: PipelineDeps;
+  queues: Queues;
   jobs: JobDeps;
+  engine: EngineDeps;
+  /** concurrency until the day's plan says otherwise */
+  concurrency: Record<StageGroup, number>;
 }
 
-export function startWorkers(o: WorkerOptions): { close(): Promise<void>; token: Worker<TokenJobData>; scheduler: Worker } {
+export function startWorkers(o: WorkerOptions): { close(): Promise<void>; stages: Record<StageGroup, Worker<TaskJobData>>; scheduler: Worker; applyPlan(plan: DayPlan): void } {
   const prefix = o.prefix ?? 'refunds';
-  const token = new Worker<TokenJobData>(QUEUE_TOKEN, (job) => runTokenJob(job, o.redis, o.pipeline, () => o.pipeline.repos.amazonRegions.getAllRegions()), {
-    connection: o.connection, prefix, concurrency: TOKEN_CONCURRENCY, limiter: { max: 1, duration: TOKEN_START_INTERVAL_MS }, lockDuration: 10 * 60_000,
+  const stageWorker = (g: StageGroup) => new Worker<TaskJobData>(STAGE_QUEUES[g], (job) => executeTask(job.data.taskId, o.engine), {
+    connection: o.connection, prefix, concurrency: o.concurrency[g], lockDuration: 10 * 60_000,
   });
+  const stages = { api: stageWorker('api'), reportRequest: stageWorker('reportRequest'), reportCollect: stageWorker('reportCollect') };
+  const applyPlan = (plan: DayPlan) => {
+    for (const g of GROUPS) if (plan.groups[g]) stages[g].concurrency = plan.groups[g].perWorker;
+    o.engine.log(`Fetch concurrency: ${GROUPS.map((g) => `${g} ${stages[g].concurrency}`).join(', ')}`);
+  };
   const scheduler = new Worker(QUEUE_SCHEDULER, async (job) => {
     switch (job.name) {
-      case 'daily-fanout': return dailyFanout(o.jobs);
+      case 'daily-plan': { const plan = await planDay(o.engine); if (plan) applyPlan(plan); return plan?.sellers ?? 0; }
+      case 'dispatch': return dispatch(o.queues, o.engine);
+      case 'maintenance': return maintenance(o.queues, o.engine);
       case 'new-client-poll': return newClientPoll(o.jobs);
       case 'weekly-status': return weeklyStatus(o.jobs);
       default: throw new Error(`Unknown scheduler job ${job.name}`);
     }
   }, { connection: o.connection, prefix, concurrency: 3, lockDuration: 10 * 60_000 });
-  for (const w of [token, scheduler]) w.on('failed', (job, err) => o.jobs.log(`Job ${job?.name} ${job?.id} failed: ${err.message}`));
-  return { token, scheduler, close: async () => { await token.close(); await scheduler.close(); } };
+  for (const w of [...Object.values(stages), scheduler]) w.on('failed', (job, err) => o.engine.log(`Job ${job?.name} ${job?.id} failed: ${err.message}`));
+
+  // a restart mid-day keeps the day's concurrency
+  void o.engine.repos.fetch.getRun(runDateOf(o.engine.today())).then((run) => { if (run?.plan) applyPlan(run.plan as DayPlan); }).catch(() => undefined);
+  return { stages, scheduler, applyPlan, close: async () => { for (const w of [...Object.values(stages), scheduler]) await w.close(); } };
 }

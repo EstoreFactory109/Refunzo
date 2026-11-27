@@ -21,6 +21,7 @@ export async function createTestDb(): Promise<TestDb> {
     await admin.query(`CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_ci`);
     await admin.query(`USE \`${name}\``);
     await admin.query(readFileSync('sql/schema.mysql.sql', 'utf8'));
+    await admin.query(readFileSync('sql/migrations/004_fetch_status.sql', 'utf8')); // hand-written tables (no C# model behind them)
   } finally {
     await admin.end();
   }

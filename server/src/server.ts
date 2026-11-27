@@ -3,6 +3,7 @@ import { createApp } from './http/app.js';
 import { buildContainer } from './container.js';
 import { checkDatabase, formatDbCheck } from './db/connection.js';
 import { startWatchdog } from './services/watchdog.js';
+import { todayNaive } from './common/dates.js';
 
 const c = await buildContainer();
 // logged only (the API still starts): the deploy script runs the same check and fails the deploy if MySQL is unreachable
@@ -24,7 +25,11 @@ const app = createApp(c.deps, {
 startWatchdog({
   redis: c.redis,
   sendAlert: (subject, body) => c.email.sendOpsAlert(subject, body),
-  eligibleSellers: async () => (await c.repos.personTokens.getAllTokensWithoutError()).length,
+  previousRunsOpen: async () => {
+    const today = todayNaive().toISOString().slice(0, 10);
+    const runs = (await c.repos.fetch.unfinishedRuns()).filter((r) => r < today);
+    return Promise.all(runs.map(async (runDate) => ({ runDate, open: await c.repos.fetch.openCount(runDate) })));
+  },
   storageRoot: c.env.FILE_STORAGE_ROOT,
   log: (m) => console.log(`${new Date().toISOString()} ${m}`),
 });

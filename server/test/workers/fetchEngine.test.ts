@@ -1,0 +1,337 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { gzipSync } from 'node:zlib';
+import { Redis } from 'ioredis';
+import { bindModel, parseJson } from '../../src/http/json.js';
+import { newPersonTokens, newPersons } from '../../src/db/schema/entities.js';
+import { newAmazonRegionViewModel } from '../../src/models/viewModels.js';
+import type { SpApiRequest } from '../../src/integrations/spapi.js';
+import { TokenCache } from '../../src/workers/tokenCache.js';
+import { Pacer } from '../../src/workers/pacer.js';
+import { computeGroupPlan, executeTask, finishRuns, planDay, readyTasks, type EngineDeps } from '../../src/workers/fetchEngine.js';
+import { TEST_MYSQL_URL } from '../db/testDb.js';
+import { createKit, U, type Kit } from '../repositories/kit.js';
+
+const NL = '\r\n';
+const tsv = (...rows: string[][]) => rows.map((r) => r.join('\t')).join(NL);
+const P = U(101), TOK = U(201);
+type Handler = (r: SpApiRequest) => { status?: number; body?: unknown } | undefined;
+
+describe('computeGroupPlan (the batch formula)', () => {
+  it('1000 sellers, 14 h, 1 h each, 5 workers: about 71 in flight, 15 per worker', () => {
+    expect(computeGroupPlan(1000, 14, 3600, 5, 20, 1, 'fallback')).toMatchObject({ inFlight: 71.4, perWorker: 15, needWorkers: null });
+  });
+  it('above the cap: the cap is used and the plan says how many workers the day needs', () => {
+    expect(computeGroupPlan(1000, 14, 3600, 5, 10, 1, 'fallback')).toMatchObject({ perWorker: 10, needWorkers: 8 });
+  });
+  it('the safety share shrinks the window, and a tiny load still gets one slot', () => {
+    expect(computeGroupPlan(754, 14, 1644, 1, 50, 0.8, 'measured').perWorker).toBe(31); // 754 / 11.2 h x 0.4567 h = 30.7
+    expect(computeGroupPlan(3, 1, 2, 1, 15, 0.8, 'fallback').perWorker).toBe(1);
+  });
+});
+
+describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, fake Amazon)', () => {
+  let k: Kit;
+  const redis = new Redis('redis://localhost:6379/13');
+  beforeAll(async () => { k = await createKit(); });
+  afterAll(async () => { await k?.t.drop(); await redis.flushdb(); redis.disconnect(); });
+  beforeEach(async () => { await k.reset(); await redis.flushdb(); });
+  const raw = async (q: string, args: unknown[] = []) => ((await k.t.pool.query(q, args)) as any)[0] as any[];
+
+  const region = newAmazonRegionViewModel({ region: 'USA', apiEndpoint: 'https://sp.example', marketPlaceId: 'ATVPDKIKX0DER', requestSignedBy: 'NA' });
+  async function seller(n = 1, over = {}) {
+    const p = newPersons({ id: U(100 + n), name: `Person ${n}`, email: `p${n}@example.com`, password: Buffer.from('x'), isClient: 1 });
+    await k.repos.persons.insert(p, U(0));
+    const t = newPersonTokens({ id: U(200 + n), personId: p.id, region: 'USA', refreshToken: 'RT', lastAccessToken: 'OLD', sellerPartnerId: `SP${n}`, sellerName: `Seller ${n}`, createdBy: p.id, ...over });
+    await k.repos.personTokens.insert(t, p.id);
+    await raw('UPDATE PersonTokens SET CreatedOn = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 5 DAY) WHERE Id = ?', [t.id]);
+    return t;
+  }
+
+  function engine(handler: Handler, over: { downloads?: Record<string, Buffer>; lwaFails?: boolean } = {}) {
+    const calls: SpApiRequest[] = [];
+    const logs: string[] = [];
+    const alerts: { subject: string; body: string }[] = [];
+    let lwaCalls = 0;
+    const d: EngineDeps = {
+      repos: k.repos,
+      spapi: {
+        async callWithStatus<T>(r: SpApiRequest) {
+          calls.push(r);
+          const out = handler(r) ?? {};
+          const status = out.status ?? 200;
+          const body = status >= 200 && status <= 299 ? out.body ?? {} : {};
+          return { status, data: bindModel<T>(r.model, parseJson(JSON.stringify(body))) as T };
+        },
+      },
+      tokens: new TokenCache({ redis, lwa: { getAccessToken: async () => { lwaCalls++; if (over.lwaFails) throw new Error('Unsuccessful LWA token exchange'); return { accessToken: 'AT', refreshToken: 'RT' }; } }, lwaCredentials: { clientId: 'c', clientSecret: 's' }, repos: k.repos }),
+      pacer: new Pacer(redis, { orderMetrics: { perSecond: 1000, burst: 1000 }, listings: { perSecond: 1000, burst: 1000 } }),
+      redis,
+      http: { getBytes: async (url) => { const b = over.downloads?.[url]; if (!b) throw new Error(`404 ${url}`); return b; } },
+      newSellerNameMethod: true,
+      now: () => k.clock.now,
+      today: () => new Date(Date.UTC(k.clock.now.getUTCFullYear(), k.clock.now.getUTCMonth(), k.clock.now.getUTCDate())),
+      sleep: async () => undefined,
+      log: (m) => logs.push(m),
+      firstCollectDelayMs: 3.5 * 3_600_000,
+      collectRetryMs: 2 * 3_600_000,
+      reportGiveUpMs: 24 * 3_600_000,
+      unitsSoldChunk: 1,
+      regions: async () => [region],
+      plan: { windowHours: { api: 14, reportRequest: 1, reportCollect: 9 }, maxConcurrency: { api: 15, reportRequest: 15, reportCollect: 5 },
+        fallbackSeconds: { api: 600, reportRequest: 2, reportCollect: 30 }, workerCount: 1, safety: 0.8, probeEveryDays: 7 },
+      sendOpsAlert: async (subject, body) => { alerts.push({ subject, body }); },
+    };
+    /** Plays the dispatcher + workers until nothing is open: when only future tasks remain, the clock jumps an hour. */
+    async function drain(maxRounds = 80) {
+      for (let round = 0; round < maxRounds; round++) {
+        const ready = await readyTasks(d);
+        if (ready.length === 0) {
+          const runs = await k.repos.fetch.unfinishedRuns();
+          let open = 0;
+          for (const r of runs) open += await k.repos.fetch.openCount(r);
+          if (open === 0) return;
+          k.clock.now = new Date(k.clock.now.getTime() + 3_600_000);
+          continue;
+        }
+        await k.repos.fetch.markQueued(ready.map((t) => t.id));
+        for (const t of ready) await executeTask(t.id, d);
+      }
+      throw new Error('did not finish');
+    }
+    return { d, calls, logs, alerts, drain, lwa: () => lwaCalls };
+  }
+
+  const fixtures = () => {
+    const doc = (text: string, gz = true) => (gz ? gzipSync(Buffer.from(text, 'utf8')) : Buffer.from(text, 'utf8'));
+    const feesTsv = tsv(
+      ['sku', 'fnsku', 'asin', 'longest-side', 'median-side', 'shortest-side', 'unit-of-dimension', 'item-package-weight', 'unit-of-weight', 'estimated-fee-total', 'currency', 'sales-price'],
+      ['sku-1', 'FN1', 'A1', '10', '8', '2', 'inches', '1', 'pounds', '4', 'USD', '20'], ['sku-2', 'FN2', 'A2', '5', '5', '5', 'inches', '2', 'pounds', '3', 'USD', '10']);
+    const ledgerTsv = tsv(['MSKU', 'FNSKU', 'ASIN', 'Found', 'Lost'], ['sku-1', 'FN1', 'A1', '1', '-6']);
+    const fbaTsv = tsv(['approval-date', 'reimbursement-id', 'reason', 'sku', 'fnsku', 'asin', 'amount-per-unit', 'quantity-reimbursed-total', 'currency-unit'],
+      ['2026-01-05T10:00:00+00:00', 'r1', 'Lost_Warehouse', 'sku-1', 'FN1', 'A1', '2', '1', 'USD'], ['2026-01-06T10:00:00+00:00', 'r2', 'Lost', 'sku-2', 'FN2', 'A2', '1', '1', 'USD']);
+    const q = (s: string) => `"${s}"`;
+    const detailTsv = tsv(['Date and Time', 'Reference ID', 'FNSKU', 'ASIN', 'Quantity', 'Unreconciled Quantity', 'Reason', 'Disposition', 'Country'].map(q),
+      ['2026-01-02T03:04:05+00:00', 'ref1', 'FN1', 'A1', '-4', '0', 'D', 'SELLABLE', 'US'].map(q));
+    const monthlyTsv = tsv(['case-id', 'amount-total', 'quantity-reimbursed-total'], ['NOCASE', '5', '1']);
+    return { 'https://s3/fees': doc(feesTsv), 'https://s3/ledger': doc(ledgerTsv), 'https://s3/fba': doc(fbaTsv), 'https://s3/detail': doc(detailTsv, false), 'https://s3/monthly': doc(monthlyTsv) };
+  };
+
+  /** A complete, healthy seller: 1 shipment with 2 SKUs, every report built on the second look. */
+  function healthyAmazon(over: { reportStatus?: (id: string, checks: number) => string } = {}): Handler {
+    const types: Record<string, string> = { GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA: 'RF', GET_LEDGER_SUMMARY_VIEW_DATA: 'RL', GET_LEDGER_DETAIL_VIEW_DATA: 'RD' };
+    let fbaCount = 0;
+    const checks: Record<string, number> = {};
+    return (r) => {
+      if (r.resource === '/fba/inbound/v0/shipments') return { body: { payload: { ShipmentData: [{ ShipmentId: 'FBA1', ShipmentName: 'First', ShipmentStatus: 'CLOSED', DestinationFulfillmentCenterId: 'DC1' }] } } };
+      if (r.resource === '/fba/inbound/v0/shipments/FBA1/items') return { body: { payload: { ItemData: [
+        { ShipmentId: 'FBA1', SellerSKU: 'sku-1', FulfillmentNetworkSKU: 'FN1', QuantityShipped: 10, QuantityReceived: 6, QuantityInCase: 0 },
+        { ShipmentId: 'FBA1', SellerSKU: 'sku-2', FulfillmentNetworkSKU: 'FN2', QuantityShipped: 3, QuantityReceived: 3, QuantityInCase: 0 }] } } };
+      if (r.resource.startsWith('/listings/2021-08-01/items/')) {
+        const sku = decodeURIComponent(r.resource.split('/').pop()!);
+        return { body: { sku, summaries: [{ marketplaceId: 'M', asin: sku === 'sku-1' ? 'A1' : 'A2', productType: 'PT', conditionType: 'new_new', status: ['BUYABLE'], fnSku: sku === 'sku-1' ? 'FN1' : 'FN2', itemName: 'Item ' + sku, createdDate: '2026-01-01T00:00:00Z', lastUpdatedDate: '2026-01-02T00:00:00Z' }] } };
+      }
+      if (r.method === 'POST') {
+        const type = (r.body as { reportType: string }).reportType;
+        return { body: { reportId: type === 'GET_FBA_REIMBURSEMENTS_DATA' ? (fbaCount++ === 0 ? 'RB' : 'RM') : types[type] } };
+      }
+      const rep = /\/reports\/2021-06-30\/reports\/(\w+)$/.exec(r.resource);
+      if (rep) {
+        const id = rep[1]!;
+        checks[id] = (checks[id] ?? 0) + 1;
+        const status = over.reportStatus?.(id, checks[id]!) ?? (checks[id]! >= 2 ? 'DONE' : 'IN_PROGRESS');
+        return { body: { reportId: id, processingStatus: status, reportDocumentId: status === 'DONE' ? 'D' + id.slice(1) : null } };
+      }
+      const dm = /\/reports\/2021-06-30\/documents\/(\w+)$/.exec(r.resource);
+      if (dm) {
+        const url = { DF: 'https://s3/fees', DL: 'https://s3/ledger', DB: 'https://s3/fba', DD: 'https://s3/detail', DM: 'https://s3/monthly' }[dm[1]!]!;
+        return { body: { reportDocumentId: dm[1], url, compressionAlgorithm: dm[1] === 'DD' ? undefined : 'GZIP' } };
+      }
+      if (r.resource === '/sales/v1/orderMetrics') return { body: { payload: [{ unitCount: 12 }] } };
+      return { body: {} };
+    };
+  }
+
+  it('a whole day for one seller: every stage runs in dependency order, all data lands, the run closes with a summary email', async () => {
+    await seller();
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    const plan = (await planDay(e.d))!;
+    expect(plan).toMatchObject({ runDate: '2026-03-04', sellers: 1, noAccess: 0 });
+    expect(await planDay(e.d)).toBeNull(); // planning twice the same day does nothing
+    await e.drain();
+
+    const tasks = await raw(`SELECT Stage, Chunk, Status FROM FetchTasks ORDER BY Stage, Chunk`);
+    expect(tasks.every((t) => t.Status === 'done')).toBe(true);
+    expect(tasks.map((t) => t.Stage + (t.Chunk ? `[${t.Chunk}]` : ''))).toEqual([
+      'backendFees', 'collectReport:FBA_REIMB', 'collectReport:FEES', 'collectReport:LEDGER_DETAIL', 'collectReport:LEDGER_SUMMARY', 'collectReport:MONTHLY_REIMB', 'lostCleanup',
+      'requestReport:FBA_REIMB', 'requestReport:FEES', 'requestReport:LEDGER_DETAIL', 'requestReport:LEDGER_SUMMARY', 'requestReport:MONTHLY_REIMB',
+      'shipmentItems[FBA1]', 'shipments', 'unitsSold[0]', 'unitsSold[1]',
+    ]);
+    expect(await raw('SELECT * FROM ShipmentItems')).toHaveLength(2);
+    expect((await raw('SELECT ItemName n FROM ListingItems ORDER BY ItemName')).map((r) => r.n)).toEqual(['Item sku-1', 'Item sku-2']);
+    expect((await raw("SELECT Fees f, UnitsSold u FROM FeeProtector WHERE ASIN = 'A1'"))[0]).toEqual({ f: 4, u: 12 });
+    expect((await raw("SELECT * FROM BackendShipments WHERE ShipmentId = 'FBA1'"))[0]).toMatchObject({ DiscrepancyQuantity: 4, ExpectedAmount: 64 });
+    expect((await raw("SELECT * FROM BackendLostInventory WHERE ASIN = 'A1'"))[0]).toMatchObject({ DiscrepancyUnits: 4, ExpectedAmount: 64 });
+    expect((await raw('SELECT ReimbursementId r FROM BackendUnderpaid ORDER BY r')).map((r) => r.r)).toEqual(['r1', 'r2']);
+    expect(await raw('SELECT * FROM Reports')).toHaveLength(1);
+    expect(e.lwa()).toBe(1); // one renewal shared by every task
+
+    // a report was looked at after 3.5 h, found still building, and collected 2 h later: no worker sat waiting
+    expect((await raw(`SELECT ProcessingStatus s, StoredAt IS NOT NULL st FROM ReportRequests WHERE ReportType = 'FEES'`))[0]).toEqual({ s: 'DONE', st: 1 });
+    expect(await finishRuns(e.d)).toEqual(['2026-03-04']);
+    expect(e.alerts[0]!.subject).toContain('daily fetch 2026-03-04');
+    expect((await k.repos.fetch.getRun('2026-03-04'))!.finishedAt).not.toBeNull();
+  });
+
+  it('a seller refused on shipments AND reports is marked no-access, its run is skipped, it is left out of later plans and probed after 7 days', async () => {
+    await seller();
+    const e = engine((r) => (r.resource === '/fba/inbound/v0/shipments' || r.method === 'POST' ? { status: 403 } : undefined));
+    await planDay(e.d);
+    await e.drain();
+    expect((await k.repos.fetch.noAccessSellers()).map((s) => s.personTokenId)).toEqual([TOK.toLowerCase()]);
+    expect(e.calls.filter((c) => c.method === 'POST')).toHaveLength(1); // only the first report was tried
+    const statuses = await raw(`SELECT Status, COUNT(*) n FROM FetchTasks GROUP BY Status ORDER BY Status`);
+    expect(statuses).toEqual([{ Status: 'done', n: 1 }, { Status: 'skipped', n: 7 }]);
+
+    k.clock.now = new Date('2026-03-05T10:00:00Z');
+    expect((await planDay(e.d))!).toMatchObject({ sellers: 0, noAccess: 1, probes: 0 });
+    k.clock.now = new Date('2026-03-13T10:00:00Z');
+    expect((await planDay(e.d))!).toMatchObject({ sellers: 0, probes: 1 });
+    const probe = await raw(`SELECT Stage, Chunk FROM FetchTasks WHERE RunDate = '2026-03-13'`);
+    expect(probe).toEqual([{ Stage: 'shipments', Chunk: 'probe' }]);
+  });
+
+  it('a probe that gets through gives the seller back its daily fetch', async () => {
+    await seller();
+    await k.repos.fetch.markNoAccess(TOK, 'old');
+    await raw(`UPDATE SellerAccess SET LastCheckedAt = '2026-02-01 00:00:00'`);
+    const e = engine(() => undefined);
+    await planDay(e.d);
+    await e.drain();
+    expect(await k.repos.fetch.noAccessSellers()).toEqual([]);
+  });
+
+  it('a token Amazon will not renew stops the seller: one renewal attempt, token in error, everything skipped', async () => {
+    await seller();
+    const e = engine(() => undefined, { lwaFails: true });
+    await planDay(e.d);
+    await e.drain();
+    expect(e.lwa()).toBe(1);
+    expect(e.calls).toHaveLength(0);
+    expect((await raw('SELECT IsInError e FROM PersonTokens'))[0].e).toBe(1);
+    expect((await raw(`SELECT DISTINCT Status s FROM FetchTasks`)).map((r) => r.s)).toEqual(['skipped']);
+  });
+
+  it('a FATAL report is requested again, and after 3 tries goes on the review list instead of retrying forever', async () => {
+    await seller();
+    const e = engine(healthyAmazon({ reportStatus: (id) => (id === 'RD' ? 'FATAL' : 'DONE') }), { downloads: fixtures() });
+    await planDay(e.d);
+    await e.drain();
+    const posts = e.calls.filter((c) => c.method === 'POST' && (c.body as { reportType: string }).reportType === 'GET_LEDGER_DETAIL_VIEW_DATA');
+    expect(posts).toHaveLength(3);
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'collectReport:LEDGER_DETAIL'`))[0].s).toBe('failed');
+    const review = await k.repos.fetch.reportsNeedingReview('2026-03-04');
+    expect(review.map((r) => r.reportType)).toEqual(['LEDGER_DETAIL']);
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'backendFees'`))[0].s).toBe('done'); // one broken report never blocks the rest
+  });
+
+  it('a 403 on sales numbers ends every units-sold chunk of that seller, and the stored numbers are left alone', async () => {
+    await seller();
+    const base = healthyAmazon();
+    const e = engine((r) => (r.resource === '/sales/v1/orderMetrics' ? { status: 403 } : base(r)), { downloads: fixtures() });
+    await planDay(e.d);
+    await e.drain();
+    expect(e.calls.filter((c) => c.resource === '/sales/v1/orderMetrics')).toHaveLength(1); // 2 chunks, 1 call
+    expect((await raw(`SELECT DISTINCT UnitsSold u FROM FeeProtector`)).map((r) => r.u)).toEqual([null]); // as imported, never overwritten with 0 by a refusal
+  });
+
+  it('the exact Amazon calls of an empty seller: shipments query, the five report bodies, last month for the monthly report', async () => {
+    await seller();
+    const e = engine(() => undefined);
+    await planDay(e.d);
+    await e.drain();
+    expect(e.calls[0]!.query).toEqual([
+      ['ShipmentStatusList', 'CLOSED'], ['LastUpdatedBefore', '2026-03-04T00:00:00+00:00'], ['LastUpdatedAfter', '2025-03-04T00:00:00+00:00'], ['QueryType', 'DATE_RANGE'], ['MarketplaceId', 'ATVPDKIKX0DER'],
+    ]);
+    const posts = e.calls.filter((c) => c.method === 'POST').map((c) => c.body as { reportType: string; dataStartTime: string; dataEndTime: string });
+    // no report id comes back, so each type is tried 3 times before the next type starts (one report of a seller in flight at a time)
+    expect(posts).toHaveLength(15);
+    expect(posts.filter((_, i) => i % 3 === 0).map((b) => b.reportType)).toEqual(['GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA', 'GET_LEDGER_SUMMARY_VIEW_DATA', 'GET_FBA_REIMBURSEMENTS_DATA', 'GET_LEDGER_DETAIL_VIEW_DATA', 'GET_FBA_REIMBURSEMENTS_DATA']);
+    expect([posts[12]!.dataStartTime, posts[12]!.dataEndTime]).toEqual(['2026-02-01T00:00:00+00:00', '2026-02-28T00:00:00+00:00']);
+    expect(e.calls.every((c) => c.accessToken === 'AT' && c.context === 'SP1')).toBe(true);
+    // no report id came back: each request is retried, then given up without blocking the cleanup / backend-fee stages
+    expect((await raw(`SELECT Stage, Status FROM FetchTasks WHERE Stage IN ('lostCleanup', 'backendFees', 'requestReport:FEES')`)).map((r) => `${r.Stage}:${r.Status}`).sort())
+      .toEqual(['backendFees:done', 'lostCleanup:done', 'requestReport:FEES:failed']);
+  });
+
+  it('seller name: the new method reads <h1 id="seller-name"> after retrying a JSON fallback page; the old one reads a gzip search page', async () => {
+    await seller(1, { sellerName: '' });
+    const e = engine(() => undefined);
+    let hits = 0;
+    e.d.http = { getBytes: async () => { hits++; return Buffer.from(hits === 1 ? '{"isEmpty":true}' : '<html><h1 class="x" id="seller-name"> Acme Co </h1></html>'); } };
+    await planDay(e.d);
+    await e.drain();
+    expect(hits).toBe(2);
+    expect((await raw('SELECT SellerName n FROM PersonTokens'))[0].n).toBe('Acme Co');
+
+    await raw(`UPDATE PersonTokens SET SellerName = ''`);
+    k.clock.now = new Date('2026-03-05T10:00:00Z');
+    e.d.newSellerNameMethod = false;
+    e.d.http = { getBytes: async () => gzipSync(Buffer.from('<a href="/s?me=SP1">Old Name</a>')) };
+    await planDay(e.d);
+    await e.drain();
+    expect((await raw('SELECT SellerName n FROM PersonTokens'))[0].n).toBe('Old Name');
+  });
+
+  it('the shipments NextToken loop gives up after 3 failed calls in a row (fix #53)', async () => {
+    await seller();
+    let pageCalls = 0;
+    const e = engine((r) => {
+      if (r.resource !== '/fba/inbound/v0/shipments') return undefined;
+      if (r.query?.some(([n]) => n === 'NextToken')) { pageCalls++; throw new Error('socket hang up'); }
+      return { body: { payload: { ShipmentData: [{ ShipmentId: 'FBA1', ShipmentName: 'x', ShipmentStatus: 'CLOSED' }], NextToken: 'T2' } } };
+    });
+    await planDay(e.d);
+    await e.drain();
+    expect(pageCalls).toBe(3);
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'shipments'`))[0].s).toBe('done');
+  });
+
+  it('listings: three 403s in a row skip the rest of that shipment\'s listings', async () => {
+    await seller();
+    const e = engine((r) => {
+      if (r.resource.startsWith('/listings/')) return { status: 403 };
+      if (r.resource === '/fba/inbound/v0/shipments') return { body: { payload: { ShipmentData: [{ ShipmentId: 'FBA1', ShipmentName: 'S', ShipmentStatus: 'CLOSED' }] } } };
+      if (r.resource === '/fba/inbound/v0/shipments/FBA1/items') return { body: { payload: { ItemData: ['a', 'b', 'c', 'd', 'e'].map((s) => ({ ShipmentId: 'FBA1', SellerSKU: s, FulfillmentNetworkSKU: 'F' + s, QuantityShipped: 1, QuantityReceived: 1 })) } } };
+      return undefined;
+    });
+    await planDay(e.d);
+    await e.drain();
+    expect(e.calls.filter((c) => c.resource.startsWith('/listings/'))).toHaveLength(3);
+  });
+
+  it('a 429 that outlasted the retries is not stored as 0 sold; the other ASINs still are', async () => {
+    await seller();
+    const base = healthyAmazon();
+    const e = engine((r) => (r.resource === '/sales/v1/orderMetrics' && r.query?.some(([n, v]) => n === 'asin' && v === 'A1') ? { status: 429 } : base(r)), { downloads: fixtures() });
+    await planDay(e.d);
+    await e.drain();
+    expect(await raw('SELECT ASIN a, UnitsSold u FROM FeeProtector ORDER BY ASIN')).toEqual([{ a: 'A1', u: null }, { a: 'A2', u: 12 }]);
+  });
+
+  it('a stage that keeps throwing is retried, then failed, and never blocks the rest of the seller', async () => {
+    await seller();
+    const e = engine((r) => { if (r.resource === '/fba/inbound/v0/shipments') throw new Error('socket hang up'); return undefined; });
+    await planDay(e.d);
+    await e.drain();
+    expect((await raw(`SELECT Status s, Attempts a FROM FetchTasks WHERE Stage = 'shipments'`))[0]).toEqual({ s: 'failed', a: 3 });
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'backendFees'`))[0].s).toBe('done');
+  });
+
+  it('a seller still busy from an earlier run is not planned again', async () => {
+    await seller();
+    const e = engine(() => undefined);
+    await planDay(e.d);
+    k.clock.now = new Date('2026-03-05T00:00:05Z');
+    expect((await planDay(e.d))!).toMatchObject({ sellers: 0, skippedOpenWork: 1 });
+  });
+});

@@ -82,6 +82,7 @@ export async function createKit(): Promise<Kit> {
       new CommonRepository<T>(t.db, (tables as unknown as Record<string, AnyMySqlTable>)[table]!, tableMeta[table], { now: () => clock.now }),
     async reset() {
       for (const name of Object.keys(tableMeta)) await t.pool.query(`DELETE FROM \`${(tableMeta as Record<string, { table: string }>)[name]!.table}\``);
+      for (const table of ['FetchRuns', 'FetchTasks', 'ReportRequests', 'SellerAccess']) await t.pool.query(`DELETE FROM \`${table}\``);
       clock.now = at('2026-03-04T10:00:31.000Z');
       stripe.reset();
       images.reset();
