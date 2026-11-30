@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { guidEq, newGuid } from '../common/guid.js';
 import { listAt, splitString } from '../common/dotnetString.js';
 import { tryParseDouble } from '../common/dotnetParse.js';
@@ -25,6 +25,12 @@ export class BackendShipmentItemsRepository extends CommonRepository<BackendShip
   }
 
   /** All active items of a person (`a.PersonId == personId && a.IsActive == true`). */
+  /** The person's active items for these ASINs (the ledger import loads them per batch of ASINs, never all at once). */
+  getActiveForPersonAsins(personId: string, asins: string[]): Promise<BackendShipmentItems[]> {
+    return this.get((a) => guidEq(a.personId, personId) && a.isActive === true,
+      and(eq(backendShipmentItems.personId, personId.toLowerCase()), eq(backendShipmentItems.isActive, true), inArray(backendShipmentItems.asin, asins)));
+  }
+
   getActiveForPerson(personId: string): Promise<BackendShipmentItems[]> {
     return this.get((a) => guidEq(a.personId, personId) && a.isActive === true, and(eq(backendShipmentItems.personId, personId.toLowerCase()), eq(backendShipmentItems.isActive, true)));
   }

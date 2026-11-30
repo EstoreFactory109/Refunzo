@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { guidEq, newGuid } from '../common/guid.js';
 import { dotnetTrim, isNullOrWhiteSpace, listAt, splitString } from '../common/dotnetString.js';
 import { reportCountryToCurrency } from '../common/countryCurrency.js';
@@ -13,6 +13,9 @@ import {
 import type { RepoDeps } from './support.js';
 import { nMul, splitLines, stripQuoted, tokenCurrency } from './importSupport.js';
 import type { Repositories } from './index.js';
+
+/** ASINs per batch of the ledger import: bounds memory (only these ASINs' rows are loaded) and keeps queries few. */
+export const ASIN_BATCH = 500;
 
 /** BackendDamagedInventoryDatabase: the ledger-detail importer, which also feeds the Disposed and Missing tables. */
 export class BackendDamagedInventoryRepository extends CommonRepository<BackendDamagedInventory> {
@@ -41,26 +44,9 @@ export class BackendDamagedInventoryRepository extends CommonRepository<BackendD
     const countryIndex = headers.indexOf('"Country"');
     const tokCurrency = tokenCurrency(token.region);
 
-    const updateEntities: BackendDamagedInventory[] = [];
-    const insertEntities: BackendDamagedInventory[] = [];
-    const updateDisposed: BackendDisposedInventory[] = [];
-    const insertDisposed: BackendDisposedInventory[] = [];
-    const updateMissing: BackendMissingInventory[] = [];
-    const insertMissing: BackendMissingInventory[] = [];
-    const shipItems = await this.repos.backendShipmentItems.getActiveForPerson(token.personId);
-    // Lookups in memory, loaded once per call (a big seller's ledger has hundreds of thousands of lines: one query and one scan of every
-    // shipment item per line took hours). Same answers as the per-line lookups: the FIRST match, and the DB state at the start of the call.
-    // a row with an empty (null) key field never matched a report line (null !== string), so it is left out of the map
-    const firstBy = <T>(rows: T[], key: (r: T) => string | null) => { const m = new Map<string, T>(); for (const r of rows) { const k = key(r); if (k !== null && !m.has(k)) m.set(k, r); } return m; };
-    const key3 = (x: string | null | undefined, y: string | null | undefined, z: string | null | undefined) =>
-      (typeof x === 'string' && typeof y === 'string' && typeof z === 'string' ? `${x}\u0000${y}\u0000${z}` : null);
-    const shipByKey = firstBy(shipItems, (a) => key3(a.asin, a.fnSKU, a.currency));
-    const rowKey = key3;
-    const disposedByKey = firstBy(await this.repos.backendDisposedInventory.activeByPerson(token.personId), (a) => rowKey(a.fnSKU, a.asin, a.referenceId));
-    const missingByKey = firstBy(await this.repos.backendMissingInventory.activeByPerson(token.personId), (a) => rowKey(a.fnSKU, a.asin, a.referenceId));
-    const damagedByKey = firstBy(await this.get((a) => a.isActive === true && guidEq(a.personId, token.personId), eq(backendDamagedInventory.personId, token.personId.toLowerCase())),
-      (a) => rowKey(a.fnSKU, a.asin, a.referenceId)); // fix #5
-
+    // Pass 1: read every line. Only the lines that will be stored are kept (small), and an unknown Country throws here, before any write.
+    type Line = { kind: 'disposed' | 'missing' | 'damaged'; asin: string; fnSku: string; reference: string; date: Date; reason: string; disposition: string; qty: number; currency: string };
+    const byAsin = new Map<string, Line[]>(); // in file order per ASIN; a row only ever matches lines of its own ASIN
     for (let count = 1; count < tabLines.length; count++) {
       const tabData = splitString(tabLines[count]!, '\t');
       const rawDate = listAt(tabData, dateIndex);
@@ -78,93 +64,78 @@ export class BackendDamagedInventoryRepository extends CommonRepository<BackendD
       const country = stripQuoted(listAt(tabData, countryIndex));
 
       const dispUp = dotnetTrim(disposition.toUpperCase());
+      let kind: Line['kind'] | null = null;
       if (reason === 'D' && (dispUp === 'SELLABLE' || dispUp === 'WAREHOUSE_DAMAGED' || dispUp === 'EXPIRED')) {
         if (quantity < 0) quantity = quantity * -1;
-        const finalQuantity = quantity;
-        const currency = reportCountryToCurrency(country);
-        if (currency === tokCurrency) {
-          const existing = disposedByKey.get(rowKey(fnSku, asin, reference)!);
-          const ship = shipByKey.get(key3(asin, fnSku, currency)!); // fix #9: FnSKU too
-          if (existing) {
-            if (!updateDisposed.some((e) => guidEq(e.id, existing.id))) { // fix #8: the disposed list (was the damaged one)
-              existing.dateAndTime = date;
-              existing.discrepancyUnits = finalQuantity;
-              existing.reasonCode = reason;
-              existing.referenceId = reference;
-              existing.disposition = disposition;
-              if (ship) existing.expectedAmount = nMul(existing.discrepancyUnits, ship.salesPrice - ship.estimatedFeesTotal);
-              existing.currency = currency;
-              updateDisposed.push(existing);
-            }
-          } else {
-            const model = newBackendDisposedInventory({
-              id: newGuid(), personId: token.personId, region: token.region, personTokenId: token.id, highlightColor: 0, asin, fnSKU: fnSku,
-              dateAndTime: date, referenceId: reference, reasonCode: reason, disposition, discrepancyUnits: finalQuantity, currency,
-            });
-            if (ship) model.expectedAmount = nMul(model.discrepancyUnits, ship.salesPrice - ship.estimatedFeesTotal);
-            insertDisposed.push(model);
-          }
-        }
+        kind = 'disposed';
       } else if (reason === 'M' && unrecQuant > 0) {
-        const finalQuantity = unrecQuant;
-        const currency = reportCountryToCurrency(country);
-        if (currency === tokCurrency) {
-          const existing = missingByKey.get(rowKey(fnSku, asin, reference)!);
-          const ship = shipByKey.get(key3(asin, fnSku, currency)!); // fix #9: FnSKU too
-          if (existing) {
-            if (!updateMissing.some((e) => guidEq(e.id, existing.id))) { // fix #8: the missing list (was the damaged one)
-              existing.dateAndTime = date;
-              existing.discrepancyUnits = finalQuantity;
-              existing.reasonCode = reason;
-              existing.referenceId = reference;
-              existing.disposition = disposition;
-              if (ship) existing.expectedAmount = nMul(existing.discrepancyUnits, ship.salesPrice - ship.estimatedFeesTotal);
-              existing.currency = currency;
-              updateMissing.push(existing);
-            }
-          } else {
-            const model = newBackendMissingInventory({
-              id: newGuid(), personId: token.personId, region: token.region, personTokenId: token.id, highlightColor: 0, asin, fnSKU: fnSku,
-              dateAndTime: date, referenceId: reference, reasonCode: reason, disposition, discrepancyUnits: finalQuantity, currency,
-            });
-            if (ship) model.expectedAmount = nMul(model.discrepancyUnits, ship.salesPrice - ship.estimatedFeesTotal);
-            insertMissing.push(model);
-          }
-        }
+        kind = 'missing';
+        quantity = unrecQuant;
       } else if (['6', '7', 'E', 'H', 'K', 'U'].includes(reason) && unrecQuant > 0) {
-        const finalQuantity = unrecQuant;
-        const currency = reportCountryToCurrency(country);
-        if (currency === tokCurrency) {
-          const existing = damagedByKey.get(rowKey(fnSku, asin, reference)!);
-          const ship = shipByKey.get(key3(asin, fnSku, currency)!); // fix #9: FnSKU too
-          if (existing) {
-            if (!updateEntities.some((e) => guidEq(e.id, existing.id))) {
-              existing.dateAndTime = date;
-              existing.discrepancyUnits = finalQuantity;
-              existing.reasonCode = reason;
-              existing.referenceId = reference;
-              existing.disposition = disposition;
-              if (ship) existing.expectedAmount = nMul(existing.discrepancyUnits, ship.salesPrice - ship.estimatedFeesTotal);
-              existing.currency = currency;
-              updateEntities.push(existing);
-            }
-          } else {
-            const model = newBackendDamagedInventory({
-              id: newGuid(), personId: token.personId, region: token.region, personTokenId: token.id, highlightColor: 0, asin, fnSKU: fnSku,
-              dateAndTime: date, referenceId: reference, reasonCode: reason, disposition, discrepancyUnits: finalQuantity, currency,
-            });
-            if (ship) model.expectedAmount = nMul(model.discrepancyUnits, ship.salesPrice - ship.estimatedFeesTotal);
-            insertEntities.push(model);
-          }
-        }
+        kind = 'damaged';
+        quantity = unrecQuant;
       }
+      if (kind === null) continue;
+      const currency = reportCountryToCurrency(country);
+      if (currency !== tokCurrency) continue;
+      const list = byAsin.get(asin) ?? byAsin.set(asin, []).get(asin)!;
+      list.push({ kind, asin, fnSku, reference, date, reason, disposition, qty: quantity, currency });
     }
 
-    await this.insertRange(insertEntities, token.personId);
-    await this.updateRange(updateEntities, token.personId);
-    await this.repos.backendDisposedInventory.insertEntities(insertDisposed, token.personId);
-    await this.repos.backendDisposedInventory.updateEntities(updateDisposed, token.personId);
-    await this.repos.backendMissingInventory.insertEntities(insertMissing, token.personId);
-    await this.repos.backendMissingInventory.updateEntities(updateMissing, token.personId);
+    // Pass 2: ASINs in batches. Each batch loads only its own existing rows and shipment items (one query per table), stores, and lets them go,
+    // so memory stays bounded however many rows a seller has (one query per line, and a scan of every shipment item per line, took hours).
+    // Same answers as the per-line lookups: the FIRST match per key, from the DB state at the start of the call (rows written by this call
+    // are not looked up again: a file with the same new key twice still inserts twice, as before).
+    const firstBy = <T>(rows: T[], key: (r: T) => string | null) => { const m = new Map<string, T>(); for (const r of rows) { const k = key(r); if (k !== null && !m.has(k)) m.set(k, r); } return m; };
+    // a row with an empty (null) key field never matched a report line (null !== string), so it is left out of the map
+    const key3 = (x: string | null | undefined, y: string | null | undefined, z: string | null | undefined) =>
+      (typeof x === 'string' && typeof y === 'string' && typeof z === 'string' ? `${x}\u0000${y}\u0000${z}` : null);
+    const asins = [...byAsin.keys()];
+    for (let b = 0; b < asins.length; b += ASIN_BATCH) {
+      const batch = asins.slice(b, b + ASIN_BATCH);
+      const shipByKey = firstBy(await this.repos.backendShipmentItems.getActiveForPersonAsins(token.personId, batch), (a) => key3(a.asin, a.fnSKU, a.currency));
+      const existingBy = {
+        disposed: firstBy(await this.repos.backendDisposedInventory.activeByPersonAsins(token.personId, batch), (a) => key3(a.fnSKU, a.asin, a.referenceId)),
+        missing: firstBy(await this.repos.backendMissingInventory.activeByPersonAsins(token.personId, batch), (a) => key3(a.fnSKU, a.asin, a.referenceId)),
+        damaged: firstBy(await this.get((a) => a.isActive === true && guidEq(a.personId, token.personId), // fix #5
+          and(eq(backendDamagedInventory.personId, token.personId.toLowerCase()), inArray(backendDamagedInventory.asin, batch))), (a) => key3(a.fnSKU, a.asin, a.referenceId)),
+      };
+      const inserts = { disposed: [] as BackendDisposedInventory[], missing: [] as BackendMissingInventory[], damaged: [] as BackendDamagedInventory[] };
+      const updates = { disposed: [] as BackendDisposedInventory[], missing: [] as BackendMissingInventory[], damaged: [] as BackendDamagedInventory[] };
+      const updated = new Set<string>(); // fix #8: a line hitting a row an earlier line already updated is skipped (first line wins)
+      const make = { disposed: newBackendDisposedInventory, missing: newBackendMissingInventory, damaged: newBackendDamagedInventory };
+
+      for (const asin of batch) for (const l of byAsin.get(asin)!) {
+        const existing = existingBy[l.kind].get(key3(l.fnSku, l.asin, l.reference)!);
+        const ship = shipByKey.get(key3(l.asin, l.fnSku, l.currency)!); // fix #9: FnSKU too
+        if (existing) {
+          const id = `${l.kind}:${existing.id.toLowerCase()}`;
+          if (updated.has(id)) continue;
+          updated.add(id);
+          existing.dateAndTime = l.date;
+          existing.discrepancyUnits = l.qty;
+          existing.reasonCode = l.reason;
+          existing.referenceId = l.reference;
+          existing.disposition = l.disposition;
+          if (ship) existing.expectedAmount = nMul(existing.discrepancyUnits, ship.salesPrice - ship.estimatedFeesTotal);
+          existing.currency = l.currency;
+          (updates[l.kind] as typeof existing[]).push(existing);
+        } else {
+          const model = make[l.kind]({
+            id: newGuid(), personId: token.personId, region: token.region, personTokenId: token.id, highlightColor: 0, asin: l.asin, fnSKU: l.fnSku,
+            dateAndTime: l.date, referenceId: l.reference, reasonCode: l.reason, disposition: l.disposition, discrepancyUnits: l.qty, currency: l.currency,
+          });
+          if (ship) model.expectedAmount = nMul(model.discrepancyUnits, ship.salesPrice - ship.estimatedFeesTotal);
+          (inserts[l.kind] as typeof model[]).push(model);
+        }
+      }
+
+      await this.insertRange(inserts.damaged, token.personId);
+      await this.updateRange(updates.damaged, token.personId);
+      await this.repos.backendDisposedInventory.insertEntities(inserts.disposed, token.personId);
+      await this.repos.backendDisposedInventory.updateEntities(updates.disposed, token.personId);
+      await this.repos.backendMissingInventory.insertEntities(inserts.missing, token.personId);
+      await this.repos.backendMissingInventory.updateEntities(updates.missing, token.personId);
+    }
   }
 }

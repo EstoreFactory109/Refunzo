@@ -301,6 +301,20 @@ describe.skipIf(!TEST_MYSQL_URL)('Backend importers (real MySQL)', () => {
       vi.restoreAllMocks();
     });
 
+    it('a seller with many products is handled in batches of 500 ASINs: memory and queries stay bounded, nothing is lost', async () => {
+      const lines = Array.from({ length: 1200 }, (_, i) => row({ a: `B${i}`, fn: `g${i}`, ref: `ref${i}`, r: 'M', u: '1' }));
+      const loads = vi.spyOn(k.repos.backendMissingInventory, 'activeByPersonAsins');
+      const items = vi.spyOn(k.repos.backendShipmentItems, 'getActiveForPersonAsins');
+      await k.repos.backendDamagedInventory.storeTabularData(tsv(hdr, ...lines), token());
+      expect(loads.mock.calls.map((c) => c[1].length)).toEqual([500, 500, 200]);
+      expect(items).toHaveBeenCalledTimes(3);
+      expect((await raw('SELECT COUNT(*) n FROM BackendMissingInventory'))[0].n).toBe(1200);
+      // a second import updates every row instead of adding new ones
+      await k.repos.backendDamagedInventory.storeTabularData(tsv(hdr, ...lines.map((l) => l.map((c) => (c === '"1"' ? '"2"' : c))) ), token());
+      expect(await raw('SELECT COUNT(*) n, MIN(DiscrepancyUnits) lo FROM BackendMissingInventory')).toEqual([{ n: 1200, lo: 2 }]);
+      vi.restoreAllMocks();
+    });
+
     it('a report with LF line endings is read line by line (fix #49)', async () => {
       await seedItem();
       await k.repos.backendDamagedInventory.storeTabularData([hdr, row({})].map((r) => r.join('\t')).join('\n'), token());
