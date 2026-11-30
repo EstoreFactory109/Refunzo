@@ -139,7 +139,7 @@ describe.skipIf(!TEST_MYSQL_URL)('BullMQ wiring (real MySQL + local Redis)', () 
     pacer: new Pacer(redis, {}), redis, http: { getBytes: async () => Buffer.alloc(0) }, newSellerNameMethod: true,
     now: () => k.clock.now, today: () => new Date(Date.UTC(2026, 2, 4)), sleep: async () => undefined, log: (m) => logs.push(m),
     firstCollectDelayMs: 1000, collectRetryMs: 1000, reportGiveUpMs: 86_400_000, unitsSoldChunk: 200,
-    regions: async () => [newAmazonRegionViewModel({ region: 'USA' })],
+    regions: async () => [newAmazonRegionViewModel({ region: 'USA', apiEndpoint: 'https://sp.example' })],
     plan: { windowHours: { api: 14, reportRequest: 1, reportCollect: 9 }, maxConcurrency: { api: 4, reportRequest: 4, reportCollect: 2 },
       fallbackSeconds: { api: 600, reportRequest: 2, reportCollect: 30 }, workerCount: 1, safety: 0.8, probeEveryDays: 7 },
   });

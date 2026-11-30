@@ -122,17 +122,32 @@ export async function readyTasks(d: EngineDeps, perStage = 1000): Promise<FetchT
     });
 }
 
-export async function executeTask(taskId: string, d: EngineDeps): Promise<string> {
+/**
+ * `redelivered`: BullMQ handed this job out again because the worker running it died (a deploy or a crash: its lock ran out).
+ * The task is then still marked running; it is taken over at once instead of waiting for the 3-hour stale-task sweep.
+ */
+export async function executeTask(taskId: string, d: EngineDeps, opts: { redelivered?: boolean } = {}): Promise<string> {
   const f = d.repos.fetch;
-  if (!(await f.claim(taskId))) return 'not claimable';
+  if (!(await f.claim(taskId))) {
+    if (!opts.redelivered || !(await f.takeOver(taskId))) return 'not claimable';
+    d.log(`Fetch task ${taskId}: taken over from a worker that stopped`);
+  }
   const task = (await f.getTask(taskId))!;
   const token = await d.repos.personTokens.getTokenById(task.personTokenId);
   if (!token || !token.isActive) { await f.finish(task.id, 'skipped', 'seller removed'); return 'skipped'; }
   if (token.isInError) { await f.finish(task.id, 'skipped', 'token in error'); return 'skipped'; }
+  const region = regionFor(await d.regions(), token);
+  if (!region.apiEndpoint) { // a blank or unknown region has no Amazon address to call: say so once (daily email) and stop the seller
+    const reason = `no Amazon region for this seller (Region "${token.region ?? ''}"): fix PersonTokens.Region`;
+    await f.finish(task.id, 'failed', reason);
+    await f.skipOpenTasksOfSeller(token.id, reason);
+    d.log(`Fetch ${task.stage} ${token.sellerPartnerId}: ${reason}`);
+    return 'stopSeller';
+  }
   const who = `${task.stage}${task.chunk ? `[${task.chunk}]` : ''} ${token.sellerName ?? ''} - ${token.sellerPartnerId}`;
   const started = Date.now();
   try {
-    const out = await runStage({ task, token, region: regionFor(await d.regions(), token) }, d);
+    const out = await runStage({ task, token, region }, d);
     if ('spawn' in out && out.spawn?.length) await f.addTasks(out.spawn); // children first: a finished parent always has its children recorded
     switch (out.kind) {
       case 'done': await f.finish(task.id, 'done', out.note); break;

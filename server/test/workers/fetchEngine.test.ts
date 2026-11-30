@@ -8,6 +8,7 @@ import type { SpApiRequest } from '../../src/integrations/spapi.js';
 import { TokenCache } from '../../src/workers/tokenCache.js';
 import { Pacer } from '../../src/workers/pacer.js';
 import { computeGroupPlan, currentSlots, executeTask, finishRuns, planDay, readyTasks, type EngineDeps } from '../../src/workers/fetchEngine.js';
+import { reportPieces } from '../../src/workers/stages.js';
 import { TEST_MYSQL_URL } from '../db/testDb.js';
 import { createKit, U, type Kit } from '../repositories/kit.js';
 
@@ -402,6 +403,73 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     const results = await Promise.all([finishRuns(e.d), finishRuns(e.d), finishRuns(e.d)]);
     expect(results.flat()).toEqual(['2026-03-04']);
     expect(e.alerts).toHaveLength(1);
+  });
+
+  it('a task left running by a worker that died is taken over when BullMQ hands its job out again, not 3 hours later', async () => {
+    await seller();
+    const e = engine(healthyAmazon());
+    await planDay(e.d);
+    const id = (await raw(`SELECT Id FROM FetchTasks WHERE Stage = 'shipments'`))[0].Id as string;
+    await raw(`UPDATE FetchTasks SET Status = 'running', Attempts = 1 WHERE Id = ?`, [id]); // the worker running it was killed by a deploy
+    expect(await executeTask(id, e.d)).toBe('not claimable'); // a normal delivery never runs a task twice
+    expect(await executeTask(id, e.d, { redelivered: true })).toBe('done');
+    expect((await raw(`SELECT Status s, Attempts a FROM FetchTasks WHERE Id = ?`, [id]))[0]).toEqual({ s: 'done', a: 2 });
+    expect(await executeTask(id, e.d, { redelivered: true })).toBe('not claimable'); // finished: never run again
+  });
+
+  it('a seller with a blank region fails once with a clear reason, the rest is skipped, Amazon is never called', async () => {
+    await seller(1, { region: '' });
+    const e = engine(() => undefined);
+    await planDay(e.d);
+    await e.drain();
+    expect(e.calls).toHaveLength(0);
+    const failed = await raw(`SELECT Stage, Error FROM FetchTasks WHERE Status = 'failed'`);
+    expect(failed).toHaveLength(1);
+    expect(failed[0].Error).toContain('no Amazon region for this seller');
+    expect((await raw(`SELECT COUNT(*) n FROM FetchTasks WHERE Status NOT IN ('failed', 'skipped')`))[0].n).toBe(0);
+  });
+
+  it('a 429 on creating a report waits 45 minutes and is tried 6 times; a 400 is "not available" at once, and the next report still goes', async () => {
+    await seller();
+    const base = healthyAmazon();
+    const e = engine((r) => {
+      if (r.method === 'POST' && (r.body as { reportType: string }).reportType === 'GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA') return { status: 429 };
+      if (r.method === 'POST' && (r.body as { reportType: string }).reportType === 'GET_LEDGER_SUMMARY_VIEW_DATA') return { status: 400 };
+      return base(r);
+    }, { downloads: fixtures() });
+    await planDay(e.d);
+    const start = k.clock.now.getTime();
+    await e.drain(200);
+    const posts = (t: string) => e.calls.filter((c) => c.method === 'POST' && (c.body as { reportType: string }).reportType === t);
+    expect(posts('GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA')).toHaveLength(6);
+    expect(posts('GET_LEDGER_SUMMARY_VIEW_DATA')).toHaveLength(1);
+    expect(posts('GET_LEDGER_DETAIL_VIEW_DATA')).toHaveLength(1); // the chain went on
+    const t = await raw(`SELECT Stage, Status, Error FROM FetchTasks WHERE Stage IN ('requestReport:FEES', 'requestReport:LEDGER_SUMMARY') ORDER BY Stage`);
+    expect(t.map((r) => `${r.Stage}:${r.Status}`)).toEqual(['requestReport:FEES:failed', 'requestReport:LEDGER_SUMMARY:done']);
+    expect(t[0].Error).toContain('429 6 times');
+    expect(t[1].Error).toContain('not available for this seller');
+    expect(k.clock.now.getTime() - start).toBeGreaterThanOrEqual(5 * 45 * 60_000); // spaced out, not 10 / 20 minutes
+  });
+
+  it('a damaged-inventory report too big for one string is stored in pieces, with the same result', async () => {
+    await seller();
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.reportPieceBytes = 10; // every data line becomes its own piece
+    await planDay(e.d);
+    await e.drain();
+    expect((await raw(`SELECT Status s, Error e FROM FetchTasks WHERE Stage = 'collectReport:LEDGER_DETAIL'`))[0]).toEqual({ s: 'done', e: null });
+    expect(await raw(`SELECT ASIN a, DiscrepancyUnits u, ReferenceId r FROM BackendDisposedInventory`)).toEqual([{ a: 'A1', u: 4, r: 'ref1' }]);
+  });
+
+  it('reportPieces: every piece starts with the header, lines are never cut, nothing is lost', () => {
+    const text = 'h1\th2\r\n' + Array.from({ length: 50 }, (_, i) => `row${i}\tvalue${i}`).join('\r\n') + '\r\n';
+    const pieces = [...reportPieces(Buffer.from(text), 40)];
+    expect(pieces.length).toBeGreaterThan(5);
+    expect(pieces.every((p) => p.startsWith('h1\th2\r\n'))).toBe(true);
+    expect(pieces.map((p) => p.slice('h1\th2\r\n'.length)).join('')).toBe(text.slice('h1\th2\r\n'.length));
+    expect(pieces.every((p) => p.endsWith('\r\n'))).toBe(true);
+    expect([...reportPieces(Buffer.from('only a header'), 40)]).toEqual(['only a header']);
+    expect([...reportPieces(Buffer.from('h\n' + 'x'.repeat(100) + '\ny\n'), 40)]).toEqual(['h\n' + 'x'.repeat(100) + '\n', 'h\ny\n']); // a line longer than a piece stays whole
   });
 
   it('a seller still busy from an earlier run is not planned again', async () => {

@@ -137,6 +137,10 @@ export class FetchRepository {
   async claim(id: string): Promise<boolean> {
     return (await this.affected(sql`UPDATE FetchTasks SET Status = 'running', StartedAt = ${this.now()}, FinishedAt = NULL, Attempts = Attempts + 1 WHERE Id = ${id} AND Status = 'queued'`)) === 1;
   }
+  /** A task left running by a worker that died: claimed again (counts as a try). */
+  async takeOver(id: string): Promise<boolean> {
+    return (await this.affected(sql`UPDATE FetchTasks SET StartedAt = ${this.now()}, FinishedAt = NULL, Attempts = Attempts + 1 WHERE Id = ${id} AND Status = 'running'`)) === 1;
+  }
   async finish(id: string, status: 'done' | 'failed' | 'skipped', error?: string): Promise<void> {
     await this.affected(sql`UPDATE FetchTasks SET Status = ${status}, FinishedAt = ${this.now()}, Error = ${error ? error.slice(0, 4000) : null} WHERE Id = ${id}`);
   }

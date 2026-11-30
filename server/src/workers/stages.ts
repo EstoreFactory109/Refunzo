@@ -66,6 +66,30 @@ export interface StageDeps {
   /** a report not built after this long is given up */
   reportGiveUpMs: number;
   unitsSoldChunk: number;
+  /** a downloaded report larger than this is stored in pieces of about this size (Node cannot hold more than ~512 MB of text in one string) */
+  reportPieceBytes?: number;
+}
+
+/** Amazon's 429 on creating a report: the seller's report allowance is used up (the old .NET app shares it); try again later, a few times. */
+export const REPORT_QUOTA_RETRY_MS = 45 * 60_000;
+export const REPORT_QUOTA_MAX_TRIES = 6;
+const PIECE_BYTES = 64 * 1024 * 1024;
+
+/** The report split at line ends into pieces of about `max` bytes, each starting with the header line. */
+export function* reportPieces(buf: Buffer, max: number): Generator<string> {
+  const headerEnd = buf.indexOf(0x0a);
+  if (headerEnd < 0) { yield buf.toString('utf8'); return; }
+  const header = buf.subarray(0, headerEnd + 1).toString('utf8');
+  for (let pos = headerEnd + 1; pos < buf.length;) {
+    let cut = Math.min(pos + max, buf.length);
+    if (cut < buf.length) {
+      const nl = buf.lastIndexOf(0x0a, cut - 1);
+      if (nl >= pos) cut = nl + 1;
+      else { const next = buf.indexOf(0x0a, cut); cut = next < 0 ? buf.length : next + 1; } // one line longer than a piece
+    }
+    yield header + buf.subarray(pos, cut).toString('utf8');
+    pos = cut;
+  }
 }
 
 export interface StageContext { task: FetchTask; token: PersonTokens; region: AmazonRegionViewModel }
@@ -265,6 +289,14 @@ async function requestReport(ctx: StageContext, d: StageDeps, type: ReportType):
   const created = await createReport(ctx, d, type);
   if (created.status === 403 && type === 'FEES') return (await refused(ctx, d, 'shipments')) ?? { kind: 'done', note: '403 report refused' };
   if (created.status === 403) return { kind: 'done', note: '403 report refused' };
+  if (created.status === 429) { // the seller's report allowance is used up: not a broken request, so wait longer and do not burn the normal tries
+    if (ctx.task.attempts < REPORT_QUOTA_MAX_TRIES) return { kind: 'later', at: later(d, REPORT_QUOTA_RETRY_MS), countAttempt: true, note: `create ${AMAZON_REPORT[type]} answered 429: trying again later` };
+    await d.repos.fetch.reportRequested(req.id, null, `create answered 429 ${ctx.task.attempts} times`);
+    return { kind: 'failed', error: `create ${AMAZON_REPORT[type]} answered 429 ${ctx.task.attempts} times` };
+  }
+  if (created.status === 400) { // Amazon will not build this report for this seller (e.g. not offered in its marketplace): asking again changes nothing
+    return { kind: 'done', note: `Amazon answered 400: ${AMAZON_REPORT[type]} not available for this seller` };
+  }
   if (blank(created.data.reportId)) {
     await d.repos.fetch.reportRequested(req.id, null, `create answered ${created.status}`);
     return { kind: 'failed', error: `create ${AMAZON_REPORT[type]} answered ${created.status}` }; // the executor retries a failure up to MAX_ATTEMPTS
@@ -322,8 +354,13 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
   const doc = (await api<ReportDocumentResponseViewModel>(ctx, d, 'GET', `${DOCUMENTS}/${got.reportDocumentId}`, [], 'ReportDocumentResponseViewModel')).data;
   if (blank(doc.url)) return { kind: 'failed', error: 'report document has no download address' };
   const bytes = await d.http.getBytes(doc.url as string);
-  const text = !blank(doc.compressionAlgorithm) && doc.compressionAlgorithm === 'GZIP' ? gunzipSync(bytes).toString('utf8') : bytes.toString('utf8');
-  const problems = await store(ctx, d, type, text);
+  const raw = !blank(doc.compressionAlgorithm) && doc.compressionAlgorithm === 'GZIP' ? gunzipSync(bytes) : bytes;
+  const pieceBytes = d.reportPieceBytes ?? PIECE_BYTES;
+  const problems: string[] = [];
+  // the damaged-inventory store updates row by row (an existing row is found and updated), so a huge ledger can be stored in pieces;
+  // a few big sellers' ledgers are over 512 MB of text, more than Node can hold in one string
+  if (type === 'LEDGER_DETAIL' && raw.length > pieceBytes) for (const piece of reportPieces(raw, pieceBytes)) problems.push(...(await store(ctx, d, type, piece)));
+  else problems.push(...(await store(ctx, d, type, raw.toString('utf8'))));
   await d.repos.fetch.reportStored(req.id, problems.length ? problems.join('; ').slice(0, 2000) : null);
 
   const spawn: NewTask[] = [];

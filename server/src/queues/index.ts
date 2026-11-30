@@ -122,7 +122,7 @@ export interface WorkerOptions {
 
 export function startWorkers(o: WorkerOptions): { close(): Promise<void>; stages: Record<StageGroup, Worker<TaskJobData>>; scheduler: Worker; applyPlan(plan: DayPlan): void } {
   const prefix = o.prefix ?? 'refunds';
-  const stageWorker = (g: StageGroup) => new Worker<TaskJobData>(STAGE_QUEUES[g], (job) => executeTask(job.data.taskId, o.engine), {
+  const stageWorker = (g: StageGroup) => new Worker<TaskJobData>(STAGE_QUEUES[g], (job) => executeTask(job.data.taskId, o.engine, { redelivered: job.stalledCounter > 0 }), {
     connection: o.connection, prefix, concurrency: o.concurrency[g], lockDuration: 10 * 60_000,
   });
   const stages = { api: stageWorker('api'), reportRequest: stageWorker('reportRequest'), reportCollect: stageWorker('reportCollect') };
