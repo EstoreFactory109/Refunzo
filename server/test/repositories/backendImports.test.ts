@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InvalidOperationError } from '../../src/db/errors.js';
 import { KeyNotFoundError } from '../../src/common/countryCurrency.js';
 import { ArgumentOutOfRangeError } from '../../src/common/dotnetErrors.js';
@@ -191,6 +191,114 @@ describe.skipIf(!TEST_MYSQL_URL)('Backend importers (real MySQL)', () => {
       const padded = row({}).map((c, i) => (i === 2 ? ` ${c} ` : c)); // FNSKU cell with spaces around it
       await k.repos.backendDamagedInventory.storeTabularData(tsv(hdr, padded), token());
       expect((await raw('SELECT FnSKU FROM BackendDisposedInventory'))[0].FnSKU).toBe('f1');
+    });
+
+    it('a mixed ledger gives the same rows as the original row-by-row lookups (golden result recorded before the in-memory lookups)', async () => {
+      // shipment items: 12 ASINs; A3 twice (the FIRST one must price the rows), A5 also in CAD
+      for (let i = 0; i < 12; i++) await k.repos.backendShipmentItems.insert(item({ asin: `A${i}`, fnSKU: `f${i}`, salesPrice: 20 + i, estimatedFeesTotal: 5, currency: 'USD' }), P);
+      await k.repos.backendShipmentItems.insert(item({ asin: 'A3', fnSKU: 'f3', salesPrice: 999, estimatedFeesTotal: 1, currency: 'USD' }), P);
+      await k.repos.backendShipmentItems.insert(item({ asin: 'A5', fnSKU: 'f5', salesPrice: 50, estimatedFeesTotal: 5, currency: 'CAD' }), P);
+      const reasons = ['D', 'M', 'E', '7', 'K', 'Q'];
+      const lines = (n: number, shift: number) => Array.from({ length: n }, (_, i) => {
+        const a = (i * 7 + shift) % 14; // A12 / A13 have no shipment item: stored without an expected amount
+        return row({ a: `A${a}`, fn: `f${a}`, ref: `r${(i + shift) % 9}`, r: reasons[(i + shift) % reasons.length], q: String(-((i % 5) + 1)), u: String(i % 4), disp: i % 3 ? 'SELLABLE' : 'WAREHOUSE_DAMAGED', c: i % 11 === 0 ? 'CA' : 'US' });
+      });
+      await k.repos.backendDamagedInventory.storeTabularData(tsv(hdr, ...lines(40, 0)), token());
+      await k.repos.backendDamagedInventory.storeTabularData(tsv(hdr, ...lines(60, 3), ...lines(10, 3)), token()); // overlaps the first file and repeats itself
+      const summary = async (table: string) => (await raw(`SELECT ASIN, FnSKU, ReferenceId, ReasonCode, Disposition, DiscrepancyUnits, ExpectedAmount, Currency FROM ${table} ORDER BY ASIN, FnSKU, ReferenceId, ReasonCode, DiscrepancyUnits, ExpectedAmount`))
+        .map((r) => `${r.ASIN} ${r.FnSKU} ${r.ReferenceId} ${r.ReasonCode} ${r.Disposition} ${r.DiscrepancyUnits} ${r.ExpectedAmount} ${r.Currency}`);
+      expect({ disposed: await summary('BackendDisposedInventory'), missing: await summary('BackendMissingInventory'), damaged: await summary('BackendDamagedInventory') }).toMatchInlineSnapshot(`
+        {
+          "damaged": [
+            "A0 f0 r1 K SELLABLE 2 30 USD",
+            "A0 f0 r2 E SELLABLE 2 30 USD",
+            "A0 f0 r2 E SELLABLE 2 30 USD",
+            "A0 f0 r5 E SELLABLE 2 30 USD",
+            "A0 f0 r7 K SELLABLE 2 30 USD",
+            "A0 f0 r8 E SELLABLE 2 30 USD",
+            "A10 f10 r1 K SELLABLE 1 25 USD",
+            "A10 f10 r1 K SELLABLE 3 75 USD",
+            "A10 f10 r1 K SELLABLE 3 75 USD",
+            "A10 f10 r1 K SELLABLE 3 75 USD",
+            "A10 f10 r2 E SELLABLE 1 25 USD",
+            "A10 f10 r2 E SELLABLE 1 25 USD",
+            "A10 f10 r2 E SELLABLE 3 75 USD",
+            "A10 f10 r4 K SELLABLE 1 25 USD",
+            "A10 f10 r4 K SELLABLE 1 25 USD",
+            "A10 f10 r4 K SELLABLE 1 25 USD",
+            "A10 f10 r4 K SELLABLE 3 75 USD",
+            "A10 f10 r5 E SELLABLE 1 25 USD",
+            "A10 f10 r5 E SELLABLE 3 75 USD",
+            "A10 f10 r7 K SELLABLE 1 25 USD",
+            "A10 f10 r7 K SELLABLE 1 25 USD",
+            "A10 f10 r7 K SELLABLE 3 75 USD",
+            "A10 f10 r8 E SELLABLE 1 25 USD",
+            "A10 f10 r8 E SELLABLE 1 25 USD",
+            "A10 f10 r8 E SELLABLE 1 25 USD",
+            "A10 f10 r8 E SELLABLE 3 75 USD",
+            "A10 f10 r8 E SELLABLE 3 75 USD",
+            "A3 f3 r0 7 WAREHOUSE_DAMAGED 2 36 USD",
+            "A3 f3 r0 7 WAREHOUSE_DAMAGED 2 36 USD",
+            "A3 f3 r0 7 WAREHOUSE_DAMAGED 2 36 USD",
+            "A3 f3 r3 7 WAREHOUSE_DAMAGED 2 36 USD",
+            "A3 f3 r3 7 WAREHOUSE_DAMAGED 2 36 USD",
+            "A3 f3 r6 7 WAREHOUSE_DAMAGED 2 36 USD",
+            "A7 f7 r0 7 WAREHOUSE_DAMAGED 1 22 USD",
+            "A7 f7 r0 7 WAREHOUSE_DAMAGED 3 66 USD",
+            "A7 f7 r3 7 WAREHOUSE_DAMAGED 1 22 USD",
+            "A7 f7 r3 7 WAREHOUSE_DAMAGED 3 66 USD",
+            "A7 f7 r3 7 WAREHOUSE_DAMAGED 3 66 USD",
+            "A7 f7 r6 7 WAREHOUSE_DAMAGED 3 66 USD",
+          ],
+          "disposed": [
+            "A0 f0 r0 D WAREHOUSE_DAMAGED 2 30 USD",
+            "A0 f0 r0 D WAREHOUSE_DAMAGED 4 60 USD",
+            "A0 f0 r3 D WAREHOUSE_DAMAGED 1 15 USD",
+            "A0 f0 r3 D WAREHOUSE_DAMAGED 3 45 USD",
+            "A0 f0 r6 D WAREHOUSE_DAMAGED 2 30 USD",
+            "A0 f0 r6 D WAREHOUSE_DAMAGED 5 75 USD",
+            "A10 f10 r0 D WAREHOUSE_DAMAGED 1 25 USD",
+            "A10 f10 r0 D WAREHOUSE_DAMAGED 2 50 USD",
+            "A10 f10 r3 D WAREHOUSE_DAMAGED 1 25 USD",
+            "A10 f10 r3 D WAREHOUSE_DAMAGED 3 75 USD",
+            "A10 f10 r3 D WAREHOUSE_DAMAGED 5 125 USD",
+            "A10 f10 r3 D WAREHOUSE_DAMAGED 5 125 USD",
+            "A10 f10 r6 D WAREHOUSE_DAMAGED 2 50 USD",
+            "A10 f10 r6 D WAREHOUSE_DAMAGED 3 75 USD",
+            "A10 f10 r6 D WAREHOUSE_DAMAGED 4 100 USD",
+            "A10 f10 r6 D WAREHOUSE_DAMAGED 4 100 USD",
+            "A10 f10 r6 D WAREHOUSE_DAMAGED 5 125 USD",
+          ],
+          "missing": [
+            "A3 f3 r1 M SELLABLE 2 36 USD",
+            "A3 f3 r4 M SELLABLE 2 36 USD",
+            "A3 f3 r4 M SELLABLE 2 36 USD",
+            "A3 f3 r7 M SELLABLE 2 36 USD",
+            "A7 f7 r1 M SELLABLE 1 22 USD",
+            "A7 f7 r1 M SELLABLE 1 22 USD",
+            "A7 f7 r1 M SELLABLE 3 66 USD",
+            "A7 f7 r4 M SELLABLE 1 22 USD",
+            "A7 f7 r4 M SELLABLE 3 66 USD",
+            "A7 f7 r7 M SELLABLE 1 22 USD",
+            "A7 f7 r7 M SELLABLE 3 66 USD",
+          ],
+        }
+      `);
+    });
+
+    it('a long ledger is looked up in memory: a fixed number of queries, never one per line', async () => {
+      await seedItem();
+      const lines = Array.from({ length: 1000 }, (_, i) => row({ a: `A${i % 50}`, fn: `f${i % 50}`, ref: `ref${i}`, r: ['D', 'M', 'E'][i % 3], u: '2' }));
+      const findDisposed = vi.spyOn(k.repos.backendDisposedInventory, 'findByKey');
+      const findMissing = vi.spyOn(k.repos.backendMissingInventory, 'findByKey');
+      const damagedGet = vi.spyOn(k.repos.backendDamagedInventory as unknown as { get: () => unknown }, 'get');
+      await k.repos.backendDamagedInventory.storeTabularData(tsv(hdr, ...lines), token());
+      expect(findDisposed).not.toHaveBeenCalled();
+      expect(findMissing).not.toHaveBeenCalled();
+      expect(damagedGet).toHaveBeenCalledTimes(1);
+      expect((await raw('SELECT COUNT(*) n FROM BackendDisposedInventory'))[0].n + (await raw('SELECT COUNT(*) n FROM BackendMissingInventory'))[0].n
+        + (await raw('SELECT COUNT(*) n FROM BackendDamagedInventory'))[0].n).toBe(1000);
+      vi.restoreAllMocks();
     });
 
     it('a report with LF line endings is read line by line (fix #49)', async () => {

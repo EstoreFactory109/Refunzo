@@ -8,7 +8,10 @@ import type { SpApiRequest } from '../../src/integrations/spapi.js';
 import { TokenCache } from '../../src/workers/tokenCache.js';
 import { Pacer } from '../../src/workers/pacer.js';
 import { computeGroupPlan, currentSlots, executeTask, finishRuns, planDay, readyTasks, type EngineDeps } from '../../src/workers/fetchEngine.js';
-import { reportPieces } from '../../src/workers/stages.js';
+import { streamReportPieces } from '../../src/workers/stages.js';
+import { gzipSync as gz } from 'node:zlib';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { TEST_MYSQL_URL } from '../db/testDb.js';
 import { createKit, U, type Kit } from '../repositories/kit.js';
 
@@ -461,15 +464,42 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect(await raw(`SELECT ASIN a, DiscrepancyUnits u, ReferenceId r FROM BackendDisposedInventory`)).toEqual([{ a: 'A1', u: 4, r: 'ref1' }]);
   });
 
-  it('reportPieces: every piece starts with the header, lines are never cut, nothing is lost', () => {
-    const text = 'h1\th2\r\n' + Array.from({ length: 50 }, (_, i) => `row${i}\tvalue${i}`).join('\r\n') + '\r\n';
-    const pieces = [...reportPieces(Buffer.from(text), 40)];
-    expect(pieces.length).toBeGreaterThan(5);
-    expect(pieces.every((p) => p.startsWith('h1\th2\r\n'))).toBe(true);
-    expect(pieces.map((p) => p.slice('h1\th2\r\n'.length)).join('')).toBe(text.slice('h1\th2\r\n'.length));
-    expect(pieces.every((p) => p.endsWith('\r\n'))).toBe(true);
-    expect([...reportPieces(Buffer.from('only a header'), 40)]).toEqual(['only a header']);
-    expect([...reportPieces(Buffer.from('h\n' + 'x'.repeat(100) + '\ny\n'), 40)]).toEqual(['h\n' + 'x'.repeat(100) + '\n', 'h\ny\n']); // a line longer than a piece stays whole
+  it('streamReportPieces: every piece starts with the header, lines are never cut, nothing is lost, gzip or plain', async () => {
+    const all = async (b: Buffer, zip: boolean, max: number) => { const out: string[] = []; for await (const p of streamReportPieces(b, zip, max)) out.push(p); return out; };
+    const body = Array.from({ length: 50 }, (_, i) => `row${i}\tvalue${i}`);
+    const text = 'h1\th2\r\n' + body.join('\r\n') + '\r\n';
+    for (const zip of [false, true]) {
+      const pieces = await all(zip ? gz(Buffer.from(text)) : Buffer.from(text), zip, 40);
+      expect(pieces.length).toBeGreaterThan(5);
+      expect(pieces.every((p) => p.startsWith('h1\th2\n'))).toBe(true);
+      expect(pieces.flatMap((p) => p.split('\n').slice(1))).toEqual(body);
+    }
+    expect(await all(Buffer.from(text), false, 64 * 1024 * 1024)).toEqual([`h1\th2\n${body.join('\n')}`]); // a small report: one piece
+    expect(await all(Buffer.from('only a header'), false, 40)).toEqual(['only a header']);
+    expect(await all(Buffer.from(''), false, 40)).toEqual(['']);
+    expect(await all(Buffer.from('h\n' + 'x'.repeat(100) + '\ny\n'), false, 40)).toEqual(['h\n' + 'x'.repeat(100), 'h\ny']); // a line longer than a piece stays whole
+    await expect(all(Buffer.from('not gzip at all'), true, 40)).rejects.toThrow();
+  });
+
+  it('streamReportPieces keeps memory low: a large gzip ledger never sits unpacked in memory', async () => {
+    v8.setFlagsFromString('--expose_gc');
+    const gc = vm.runInNewContext('gc') as () => void;
+    const make = () => { // the 60 MB text only lives inside here, so it is not part of the baseline
+      const line = '"2026-01-02T03:04:05+00:00"\t"ref"\t"FN1"\t"A1"\t"-4"\t"0"\t"Q"\t"SELLABLE"\t"US"\n';
+      return gz(Buffer.from('header\n' + line.repeat(Math.ceil((60 * 1024 * 1024) / line.length)))); // about 60 MB unpacked
+    };
+    const zipped = make();
+    const used = () => { gc(); gc(); const m = process.memoryUsage(); return m.heapUsed + m.arrayBuffers; };
+    used();
+    await new Promise((r) => setTimeout(r, 50));
+    const before = used();
+    let peak = 0, chars = 0, n = 0;
+    for await (const p of streamReportPieces(zipped, true, 1024 * 1024)) {
+      chars += p.length;
+      if (++n % 5 === 0) peak = Math.max(peak, used() - before);
+    }
+    expect(chars).toBeGreaterThan(55 * 1024 * 1024);
+    expect(peak).toBeLessThan(15 * 1024 * 1024); // about one 1 MB piece held, never the 60 MB unpacked report
   });
 
   // ---------------------------------------------------------------- sales numbers from the All Orders report

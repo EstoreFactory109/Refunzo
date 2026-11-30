@@ -14,6 +14,10 @@ export class BackendDisposedInventoryRepository extends CommonRepository<Backend
   updateEntities(entities: BackendDisposedInventory[], personId: string) { return this.updateRange(entities, personId); }
   insertEntities(entities: BackendDisposedInventory[], personId: string) { return this.insertRange(entities, personId); }
   /** `a.PersonId == personId && a.FnSKU == fnSku && a.ASIN == asin && a.ReferenceId == reference` (first match). */
+  /** Every active row of the person (one query; the ledger import looks rows up in memory instead of one findByKey per line). */
+  activeByPerson(personId: string): Promise<BackendDisposedInventory[]> {
+    return this.get((a) => a.isActive === true && guidEq(a.personId, personId), eq(backendDisposedInventory.personId, personId.toLowerCase()));
+  }
   findByKey(personId: string, fnSku: string, asin: string, reference: string): Promise<BackendDisposedInventory | undefined> {
     return this.get((a) => a.isActive === true && guidEq(a.personId, personId) && a.fnSKU === fnSku && a.asin === asin && a.referenceId === reference, // fix #5
       and(eq(backendDisposedInventory.personId, personId.toLowerCase()), eq(backendDisposedInventory.asin, asin))).then((r) => r[0]);
@@ -26,6 +30,9 @@ export class BackendMissingInventoryRepository extends CommonRepository<BackendM
   getEntities(where: (e: BackendMissingInventory) => boolean, prefilter?: SQL) { return this.get(where, prefilter); }
   updateEntities(entities: BackendMissingInventory[], personId: string) { return this.updateRange(entities, personId); }
   insertEntities(entities: BackendMissingInventory[], personId: string) { return this.insertRange(entities, personId); }
+  activeByPerson(personId: string): Promise<BackendMissingInventory[]> {
+    return this.get((a) => a.isActive === true && guidEq(a.personId, personId), eq(backendMissingInventory.personId, personId.toLowerCase()));
+  }
   findByKey(personId: string, fnSku: string, asin: string, reference: string): Promise<BackendMissingInventory | undefined> {
     return this.get((a) => a.isActive === true && guidEq(a.personId, personId) && a.fnSKU === fnSku && a.asin === asin && a.referenceId === reference, // fix #5
       and(eq(backendMissingInventory.personId, personId.toLowerCase()), eq(backendMissingInventory.asin, asin))).then((r) => r[0]);

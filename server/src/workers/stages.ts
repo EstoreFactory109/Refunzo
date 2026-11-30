@@ -10,7 +10,9 @@
  *   unitsSold          step 6 for one group of ASINs
  *   lostCleanup        step 8          backendFees   step 10
  */
-import { gunzipSync } from 'node:zlib';
+import { Readable } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
+import { createGunzip, gunzipSync } from 'node:zlib';
 import type { Redis } from 'ioredis';
 import { addMonths, formatSpApiDate } from '../common/dates.js';
 import { dotnetTrim, isNullOrWhiteSpace } from '../common/dotnetString.js';
@@ -97,21 +99,38 @@ export const REPORT_QUOTA_RETRY_MS = 45 * 60_000;
 export const REPORT_QUOTA_MAX_TRIES = 6;
 const PIECE_BYTES = 64 * 1024 * 1024;
 
-/** The report split at line ends into pieces of about `max` bytes, each starting with the header line. */
-export function* reportPieces(buf: Buffer, max: number): Generator<string> {
-  const headerEnd = buf.indexOf(0x0a);
-  if (headerEnd < 0) { yield buf.toString('utf8'); return; }
-  const header = buf.subarray(0, headerEnd + 1).toString('utf8');
-  for (let pos = headerEnd + 1; pos < buf.length;) {
-    let cut = Math.min(pos + max, buf.length);
-    if (cut < buf.length) {
-      const nl = buf.lastIndexOf(0x0a, cut - 1);
-      if (nl >= pos) cut = nl + 1;
-      else { const next = buf.indexOf(0x0a, cut); cut = next < 0 ? buf.length : next + 1; } // one line longer than a piece
+/**
+ * The report unpacked as a stream and cut at line ends into pieces of about `max` characters, each starting with the header line.
+ * Only the compressed download and one piece are in memory (unpacking a big seller's whole ledger needed 600 MB+).
+ * Lines are joined with "\n" (a "\r\n" end loses its "\r"; the importers read both). An empty report gives one empty piece.
+ */
+export async function* streamReportPieces(bytes: Buffer, gzip: boolean, max: number): AsyncGenerator<string> {
+  const source = Readable.from([bytes]);
+  const input = gzip ? source.pipe(createGunzip()) : source;
+  const decoder = new StringDecoder('utf8');
+  let header: string | null = null;
+  let lines: string[] = [];
+  let size = 0;
+  let pieces = 0;
+  let rest = '';
+  const take = (raw: string) => {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    if (header === null) { header = line; return false; }
+    lines.push(line);
+    size += line.length + 1;
+    return size >= max;
+  };
+  for await (const chunk of input as AsyncIterable<Buffer>) { // a broken gzip rejects here
+    const parts = (rest + decoder.write(chunk)).split('\n');
+    rest = parts.pop()!;
+    for (const part of parts) {
+      if (take(part)) { yield `${header}\n${lines.join('\n')}`; pieces++; lines = []; size = 0; }
     }
-    yield header + buf.subarray(pos, cut).toString('utf8');
-    pos = cut;
   }
+  rest += decoder.end();
+  if (rest !== '') take(rest);
+  if (header === null) { yield ''; return; }
+  if (lines.length || pieces === 0) yield lines.length ? `${header}\n${lines.join('\n')}` : header;
 }
 
 export interface StageContext { task: FetchTask; token: PersonTokens; region: AmazonRegionViewModel }
@@ -387,13 +406,22 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
   const doc = (await api<ReportDocumentResponseViewModel>(ctx, d, 'GET', `${DOCUMENTS}/${got.reportDocumentId}`, [], 'ReportDocumentResponseViewModel')).data;
   if (blank(doc.url)) return { kind: 'failed', error: 'report document has no download address' };
   const bytes = await d.http.getBytes(doc.url as string);
-  const raw = !blank(doc.compressionAlgorithm) && doc.compressionAlgorithm === 'GZIP' ? gunzipSync(bytes) : bytes;
-  const pieceBytes = d.reportPieceBytes ?? PIECE_BYTES;
+  const gzip = !blank(doc.compressionAlgorithm) && doc.compressionAlgorithm === 'GZIP';
   const problems: string[] = [];
-  // the damaged-inventory store updates row by row (an existing row is found and updated), so a huge ledger can be stored in pieces;
-  // a few big sellers' ledgers are over 512 MB of text, more than Node can hold in one string
-  if (type === 'LEDGER_DETAIL' && raw.length > pieceBytes) for (const piece of reportPieces(raw, pieceBytes)) problems.push(...(await store(ctx, d, type, piece)));
-  else problems.push(...(await store(ctx, d, type, raw.toString('utf8'))));
+  if (type === 'LEDGER_DETAIL') {
+    // the damaged-inventory store finds and updates existing rows, so a ledger can be stored piece by piece; a few big sellers' ledgers are
+    // over 512 MB of text (more than one string can hold), so they are unpacked as a stream and only one piece is in memory at a time
+    const started = Date.now();
+    let pieces = 0, chars = 0;
+    for await (const piece of streamReportPieces(bytes, gzip, d.reportPieceBytes ?? PIECE_BYTES)) {
+      pieces++;
+      chars += piece.length;
+      problems.push(...(await store(ctx, d, type, piece)));
+    }
+    if (pieces > 1) d.log(`LEDGER_DETAIL ${ctx.token.sellerPartnerId}: ${pieces} pieces, ${Math.round(chars / 1_048_576)} MB, ${Math.round((Date.now() - started) / 1000)} s`);
+  } else {
+    problems.push(...(await store(ctx, d, type, (gzip ? gunzipSync(bytes) : bytes).toString('utf8'))));
+  }
   await d.repos.fetch.reportStored(req.id, problems.length ? problems.join('; ').slice(0, 2000) : null);
 
   const spawn: NewTask[] = [];
