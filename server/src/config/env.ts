@@ -100,6 +100,10 @@ const schema = z.object({
   FETCH_T_REPORT_COLLECT_SECONDS: z.coerce.number().positive().default(30),
   FETCH_FIRST_COLLECT_MINUTES: z.coerce.number().int().positive().default(210),
   FETCH_COLLECT_RETRY_MINUTES: z.coerce.number().int().positive().default(120),
+  /** sales numbers: perAsin = one orderMetrics call per product; shadow = the All Orders report runs and is only compared; orders = it writes */
+  FETCH_SALES_SOURCE: z.enum(['perAsin', 'shadow', 'orders']).default('perAsin'),
+  /** PersonTokenIds (comma separated) the orders report is used for; empty = every seller */
+  FETCH_SALES_PILOT: z.string().default(''),
   CLIENT_DIST_DIR: z.string().default(''),
   /** Signs the admin session cookie; empty = SESSION_SECRET. */
   ADMIN_SESSION_SECRET: z.string().default(''),

@@ -25,6 +25,7 @@ import {
 import type { FetchTask, NewTask, TaskStatus } from '../repositories/fetchRepository.js';
 import type { Repositories } from '../repositories/index.js';
 import { getSellerUrl, tryDecompressGzip } from './amazonMarketplace.js';
+import { addDaysText, chunkRange, daysBetween, daysPerReport, parseOrders, planRanges, rangeChunk, salesChannelOf } from './ordersReport.js';
 import type { Pacer } from './pacer.js';
 import type { TokenCache } from './tokenCache.js';
 
@@ -66,9 +67,30 @@ export interface StageDeps {
   /** a report not built after this long is given up */
   reportGiveUpMs: number;
   unitsSoldChunk: number;
+  /** sales numbers from the All Orders report (absent = the per-product orderMetrics step only) */
+  sales?: SalesConfig;
   /** a downloaded report larger than this is stored in pieces of about this size (Node cannot hold more than ~512 MB of text in one string) */
   reportPieceBytes?: number;
 }
+
+export type SalesSource = 'perAsin' | 'shadow' | 'orders';
+export interface SalesConfig {
+  /** perAsin: one orderMetrics call per product (the old way); shadow: the orders report runs and is compared, the old way still writes; orders: the orders report writes */
+  source: SalesSource;
+  /** PersonTokenIds (lower case) the orders report is used for; empty = every seller */
+  pilot: Set<string>;
+  /** first look at an orders report (Amazon builds most in a minute) and the next looks */
+  firstCollectMs: number;
+  retryMs: number;
+  /** at most this many orders reports per seller per run (the 12-month catch-up spreads over runs) */
+  maxReports: number;
+  /** the last days fetched again every run: orders change status after they are placed */
+  resyncDays: number;
+}
+const ORDERS_REPORT = 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL';
+/** createReport allows a burst of about 15, then about 1 a minute (shared with the other report types) */
+const ORDERS_BURST = 10;
+const ORDERS_SPACING_MS = 65_000;
 
 /** Amazon's 429 on creating a report: the seller's report allowance is used up (the old .NET app shares it); try again later, a few times. */
 export const REPORT_QUOTA_RETRY_MS = 45 * 60_000;
@@ -113,6 +135,8 @@ export function initialTasks(token: PersonTokens, runDate: string): NewTask[] {
     ...(blank(token.sellerName) ? [{ ...base, stage: 'sellerName' }] : []),
     { ...base, stage: 'shipments' },
     ...REPORT_TYPES.map((t) => ({ ...base, stage: `requestReport:${t}` })),
+    { ...base, stage: 'salesSync' },
+    { ...base, stage: 'salesTotals' },
     { ...base, stage: 'lostCleanup' },
     { ...base, stage: 'backendFees' },
   ];
@@ -132,18 +156,23 @@ const allFinished = (tasks: FetchTask[], stages: string[]) =>
 export function dependenciesMet(task: FetchTask, sellerTasks: FetchTask[]): boolean {
   const s = task.stage;
   if (s === 'shipmentItems') return allFinished(sellerTasks, ['shipments']);
-  if (s.startsWith('requestReport:')) {
+  if (s.startsWith('requestReport:') && s !== 'requestReport:ORDERS') {
     // one report of a seller in flight at a time: each type waits for the previous type's request
     // and the first one waits for shipments (seconds), so the "403 on shipments AND reports" no-access check always sees both answers
     const i = REPORT_TYPES.indexOf(s.slice('requestReport:'.length) as ReportType);
     return i <= 0 ? allFinished(sellerTasks, ['shipments']) : allFinished(sellerTasks, [`requestReport:${REPORT_TYPES[i - 1]}`]);
   }
   // the fee import also values the shipments (processBackendShipmentsOnImport reads AllShipments + ShipmentItems)
-  if (s === 'collectReport:FEES') return allFinished(sellerTasks, ['shipments', 'shipmentItems']);
+  // ...and whether the per-product sales step is needed (the orders report refused?) is known once the orders requests answered
+  if (s === 'collectReport:FEES') return allFinished(sellerTasks, ['shipments', 'shipmentItems', 'salesSync', 'requestReport:ORDERS']);
+  if (s === 'salesSync') return allFinished(sellerTasks, ['shipments']);
+  if (s === 'requestReport:ORDERS' || s === 'collectReport:ORDERS') return true;
+  // the totals go into FeeProtector rows, which the FEES import creates; shadow compares with what the per-product step stored, so after it
+  if (s === 'salesTotals') return allFinished(sellerTasks, ['salesSync', 'requestReport:ORDERS', 'collectReport:ORDERS', 'requestReport:FEES', 'collectReport:FEES', 'unitsSold']);
   // lost / underpaid / damaged imports value units with BackendShipmentItems.ReimbursementPerUnit, which the FEES import writes (the old pipeline ran fees first)
   if (s === 'collectReport:LEDGER_SUMMARY' || s === 'collectReport:FBA_REIMB' || s === 'collectReport:LEDGER_DETAIL') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES']);
   if (s === 'lostCleanup') return allFinished(sellerTasks, ['requestReport:LEDGER_SUMMARY', 'collectReport:LEDGER_SUMMARY', 'requestReport:FBA_REIMB', 'collectReport:FBA_REIMB']);
-  if (s === 'backendFees') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES', 'unitsSold']);
+  if (s === 'backendFees') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES', 'unitsSold', 'salesTotals']);
   return true;
 }
 
@@ -152,6 +181,10 @@ export async function runStage(ctx: StageContext, d: StageDeps): Promise<StageOu
   if (s === 'sellerName') return sellerName(ctx, d);
   if (s === 'shipments') return shipments(ctx, d);
   if (s === 'shipmentItems') return shipmentItems(ctx, d);
+  if (s === 'salesSync') return salesSync(ctx, d);
+  if (s === 'requestReport:ORDERS') return requestOrders(ctx, d);
+  if (s === 'collectReport:ORDERS') return collectOrders(ctx, d);
+  if (s === 'salesTotals') return salesTotals(ctx, d);
   if (s.startsWith('requestReport:')) return requestReport(ctx, d, s.slice('requestReport:'.length) as ReportType);
   if (s.startsWith('collectReport:')) return collectReport(ctx, d, s.slice('collectReport:'.length) as ReportType);
   if (s === 'unitsSold') return unitsSold(ctx, d);
@@ -364,7 +397,7 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
   await d.repos.fetch.reportStored(req.id, problems.length ? problems.join('; ').slice(0, 2000) : null);
 
   const spawn: NewTask[] = [];
-  if (type === 'FEES') {
+  if (type === 'FEES' && (await perProductSales(ctx, d))) {
     const asins = await d.repos.feeProtector.getAllASINs(ctx.token.personId);
     for (let i = 0; i * d.unitsSoldChunk < asins.length; i++) spawn.push(spawnFor(ctx, 'unitsSold', { chunk: String(i), payload: asins.slice(i * d.unitsSoldChunk, (i + 1) * d.unitsSoldChunk) }));
   }
@@ -372,6 +405,133 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
 }
 
 // ------------------------------------------------------------------ step 6 (one group of ASINs)
+// ------------------------------------------------------------------ sales numbers from the All Orders report
+/** How this seller's sales numbers are fetched in this run. */
+export function salesMode(d: StageDeps, token: PersonTokens): SalesSource {
+  if (!d.sales || d.sales.source === 'perAsin') return 'perAsin';
+  if (d.sales.pilot.size && !d.sales.pilot.has(token.id.toLowerCase())) return 'perAsin';
+  return d.sales.source;
+}
+
+/** The old one-call-per-product step runs: not using orders, shadow (it still writes), or the orders report was refused / not possible. */
+async function perProductSales(ctx: StageContext, d: StageDeps): Promise<boolean> {
+  const mode = salesMode(d, ctx.token);
+  if (mode !== 'orders') return true;
+  const tasks = await d.repos.fetch.tasksOfSeller(ctx.task.runDate, ctx.token.id);
+  return tasks.some((t) => (t.stage === 'requestReport:ORDERS' && t.error?.startsWith('403')) || (t.stage === 'salesSync' && t.error?.startsWith('per-product')));
+}
+
+/** The 12-month window of orderMetrics (twelveMonthsAgo -- today): [from, today) as days; `last` = yesterday. */
+function salesWindow(d: StageDeps) {
+  const today = ymd(d.today());
+  return { from: ymd(addMonths(d.today(), -12)), today, last: addDaysText(today, -1) };
+}
+
+async function salesSync(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
+  if (salesMode(d, ctx.token) === 'perAsin') return { kind: 'done', note: 'per-product sales numbers' };
+  if (!salesChannelOf(ctx.token.region)) return { kind: 'done', note: `per-product sales numbers: no sales channel known for region "${ctx.token.region}"` };
+  const cfg = d.sales!;
+  const w = salesWindow(d);
+  const fetched = await d.repos.fetch.salesFetchedDays(ctx.token.id, w.from, w.last);
+  // how busy the seller is decides the days per report: the last 30 fetched days, else the per-product numbers already stored
+  const recent = await d.repos.fetch.salesUnits(ctx.token.id, addDaysText(w.last, -29), w.last);
+  const fetchedRecent = daysBetween(addDaysText(w.last, -29), w.last).filter((x) => fetched.has(x)).length;
+  let perDay = fetchedRecent >= 7 ? recent / fetchedRecent : 0;
+  if (fetchedRecent < 7) {
+    const seen = new Map<string, number>();
+    for (const r of await d.repos.feeProtector.getAllByPersonId(ctx.token.personId)) seen.set(r.asin, r.unitsSold ?? 0);
+    perDay = [...seen.values()].reduce((s, v) => s + v, 0) / 365;
+  }
+  const ranges = planRanges({ windowFrom: w.from, yesterday: w.last, fetched, resyncDays: cfg.resyncDays, perReport: daysPerReport(perDay), cap: cfg.maxReports });
+  const spawn = ranges.map((r, i) => spawnFor(ctx, 'requestReport:ORDERS', { chunk: rangeChunk(r), ...(i >= ORDERS_BURST ? { notBefore: later(d, (i - ORDERS_BURST + 1) * ORDERS_SPACING_MS) } : {}) }));
+  const total = daysBetween(w.from, w.last).length;
+  return { kind: 'done', note: `${ranges.length} orders reports of up to ${daysPerReport(perDay)} days (${fetched.size} of ${total} days fetched before)`, spawn };
+}
+
+async function createOrdersReport(ctx: StageContext, d: StageDeps, r: { from: string; to: string }) {
+  const body = newCreateReportViewModel({ reportOptions: null, reportType: ORDERS_REPORT, dataStartTime: `${r.from}T00:00:00+00:00`, dataEndTime: `${r.to}T23:59:59+00:00`, marketplaceIds: [ctx.region.marketPlaceId] });
+  return api<CreateReportResponseViewModel>(ctx, d, 'POST', REPORTS, [], 'CreateReportResponseViewModel', body);
+}
+
+async function requestOrders(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
+  const created = await createOrdersReport(ctx, d, chunkRange(ctx.task.chunk));
+  if (created.status === 403) return { kind: 'done', note: '403 orders report refused: per-product sales numbers this run' };
+  if (created.status === 429) {
+    if (ctx.task.attempts < REPORT_QUOTA_MAX_TRIES) return { kind: 'later', at: later(d, REPORT_QUOTA_RETRY_MS), countAttempt: true, note: 'create orders report answered 429: trying again later' };
+    return { kind: 'failed', error: `create orders report answered 429 ${ctx.task.attempts} times` };
+  }
+  if (created.status === 400) return { kind: 'done', note: 'Amazon answered 400: orders report not available for this seller' };
+  if (blank(created.data.reportId)) return { kind: 'failed', error: `create orders report answered ${created.status}` };
+  const payload = { reportId: created.data.reportId, requests: 1, requestedAt: d.now().toISOString() };
+  return { kind: 'done', spawn: [spawnFor(ctx, 'collectReport:ORDERS', { chunk: ctx.task.chunk, payload, notBefore: later(d, d.sales?.firstCollectMs ?? d.firstCollectDelayMs) })] };
+}
+
+interface OrdersPayload { reportId: string; requests: number; requestedAt: string }
+
+/** Ask for the same range again (Amazon could not build it, or returned a suspicious empty one); the collect task keeps the new id. */
+async function reRequestOrders(ctx: StageContext, d: StageDeps, p: OrdersPayload, why: string): Promise<StageOutcome> {
+  if (p.requests >= MAX_ATTEMPTS) return { kind: 'failed', error: `orders report ${why} after ${p.requests} requests` };
+  const again = await createOrdersReport(ctx, d, chunkRange(ctx.task.chunk));
+  if (blank(again.data.reportId)) return { kind: 'later', at: later(d, REPORT_QUOTA_RETRY_MS), countAttempt: true, note: `${why}: re-request answered ${again.status}` };
+  await d.repos.fetch.updatePayload(ctx.task.id, { reportId: again.data.reportId, requests: p.requests + 1, requestedAt: d.now().toISOString() });
+  return { kind: 'later', at: later(d, d.sales?.firstCollectMs ?? d.firstCollectDelayMs), countAttempt: false, note: `${why}: requested again` };
+}
+
+async function collectOrders(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
+  const p = ctx.task.payload as OrdersPayload | null;
+  if (!p?.reportId) return { kind: 'failed', error: 'no requested orders report to collect' };
+  const range = chunkRange(ctx.task.chunk);
+  const everyDay = daysBetween(range.from, range.to);
+  const got = (await api<GetReportResponseViewModel>(ctx, d, 'GET', `${REPORTS}/${p.reportId}`, [], 'GetReportResponseViewModel')).data;
+  if (got.processingStatus === 'CANCELLED') { // no orders in the range
+    await d.repos.fetch.salesReplaceDays(ctx.token.id, range.from, range.to, new Map(), everyDay);
+    return { kind: 'done', note: 'no orders in this range (CANCELLED)' };
+  }
+  if (got.processingStatus === 'FATAL') return reRequestOrders(ctx, d, p, 'FATAL');
+  if (got.processingStatus !== 'DONE' || blank(got.reportDocumentId)) {
+    if (d.now().getTime() - Date.parse(p.requestedAt) > d.reportGiveUpMs) return { kind: 'failed', error: `orders report still ${got.processingStatus}` };
+    return { kind: 'later', at: later(d, d.sales?.retryMs ?? d.collectRetryMs), countAttempt: false, note: got.processingStatus ?? 'not ready' };
+  }
+  const doc = (await api<ReportDocumentResponseViewModel>(ctx, d, 'GET', `${DOCUMENTS}/${got.reportDocumentId}`, [], 'ReportDocumentResponseViewModel')).data;
+  if (blank(doc.url)) return { kind: 'failed', error: 'orders report document has no download address' };
+  const bytes = await d.http.getBytes(doc.url as string);
+  const text = (!blank(doc.compressionAlgorithm) && doc.compressionAlgorithm === 'GZIP' ? gunzipSync(bytes) : bytes).toString('utf8');
+  const parsed = parseOrders(text, salesChannelOf(ctx.token.region)!);
+  // Amazon sometimes builds this report empty for days that do have orders (SellerQI saw it): a seller that sold the week before gets one more try
+  if (parsed.lines === 0 && p.requests < MAX_ATTEMPTS && (await d.repos.fetch.salesUnits(ctx.token.id, addDaysText(range.from, -7), addDaysText(range.from, -1))) > 0) {
+    return reRequestOrders(ctx, d, p, 'empty report');
+  }
+  await d.repos.fetch.salesReplaceDays(ctx.token.id, range.from, range.to, parsed.days, everyDay);
+  return { kind: 'done', note: `${parsed.units} units, ${parsed.lines} order lines` };
+}
+
+async function salesTotals(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
+  const mode = salesMode(d, ctx.token);
+  if (mode === 'perAsin') return { kind: 'done', note: 'per-product sales numbers' };
+  const w = salesWindow(d);
+  const total = daysBetween(w.from, w.last).length;
+  const fetched = (await d.repos.fetch.salesFetchedDays(ctx.token.id, w.from, w.last)).size;
+  await d.repos.fetch.salesDeleteBefore(ctx.token.id, ymd(addMonths(d.today(), -13)));
+  if (fetched < total) return { kind: 'done', note: `catch-up: ${fetched} of ${total} days fetched; sales numbers left as they are` };
+  const totals = await d.repos.fetch.salesTotals(ctx.token.id, w.from, w.today);
+  if (mode === 'shadow') { // compare with what the per-product step stored, write nothing
+    const stored = new Map<string, number>();
+    for (const r of await d.repos.feeProtector.getAllByPersonId(ctx.token.personId)) stored.set(r.asin, r.unitsSold ?? 0);
+    let same = 0, differ = 0, worst = { asin: '', stored: 0, orders: 0 };
+    for (const [asin, s] of stored) {
+      const o = totals.get(asin) ?? 0;
+      if (o === s) { same++; continue; }
+      differ++;
+      if (Math.abs(o - s) > Math.abs(worst.orders - worst.stored)) worst = { asin, stored: s, orders: o };
+    }
+    const note = `shadow: ${same} ASINs equal, ${differ} differ${differ ? ` (largest ${worst.asin}: stored ${worst.stored}, orders ${worst.orders})` : ''}`;
+    d.log(`Sales ${ctx.token.sellerPartnerId}: ${note}`);
+    return { kind: 'done', note };
+  }
+  const r = await d.repos.feeProtector.setUnitsSold(ctx.token.personId, totals);
+  return { kind: 'done', note: `sales numbers from orders: ${r.changed} of ${r.rows} rows changed` };
+}
+
 /** One chunk per seller at a time (the dispatcher already keeps it so; this also covers chunks queued earlier and a second worker). */
 async function unitsSold(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
   const lock = `refunds:lock:unitsSold:${ctx.token.id.toLowerCase()}`;

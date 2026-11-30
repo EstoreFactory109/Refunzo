@@ -75,6 +75,35 @@ export class FetchRepository {
     await this.affected(sql`INSERT INTO FetchRuns (RunDate, PlanJson, StartedAt) VALUES (${runDate}, ${JSON.stringify(plan)}, ${this.now()})
       ON DUPLICATE KEY UPDATE PlanJson = VALUES(PlanJson)`);
   }
+  // ---------------------------------------------------------------- SalesDaily (sql/migrations/006_sales_daily.sql)
+  /** Days of [from, to] already fetched for this connection (they have the Asin = '' marker row). */
+  async salesFetchedDays(personTokenId: string, from: string, to: string): Promise<Set<string>> {
+    return new Set((await this.rows(sql`SELECT Day FROM SalesDaily WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND Asin = '' AND Day BETWEEN ${from} AND ${to}`)).map((r) => ymd(r.Day)));
+  }
+  /** Replaces the days [from, to] of this connection: the units per day and ASIN, plus a marker row for every day of the range. */
+  async salesReplaceDays(personTokenId: string, from: string, to: string, days: Map<string, Map<string, number>>, everyDay: string[]): Promise<void> {
+    const id = personTokenId.toLowerCase();
+    const rows: SQL[] = everyDay.map((d) => sql`(${id}, ${d}, '', 0)`);
+    for (const [d, perAsin] of days) if (d >= from && d <= to) for (const [asin, units] of perAsin) rows.push(sql`(${id}, ${d}, ${asin}, ${units})`);
+    await this.deps.db.transaction(async (tx) => {
+      await tx.execute(sql`DELETE FROM SalesDaily WHERE PersonTokenId = ${id} AND Day BETWEEN ${from} AND ${to}`);
+      for (let i = 0; i < rows.length; i += 1000) await tx.execute(sql`INSERT INTO SalesDaily (PersonTokenId, Day, Asin, Units) VALUES ${sql.join(rows.slice(i, i + 1000), sql`, `)}`);
+    });
+  }
+  /** Units per ASIN of this connection from `from` (included) to `to` (excluded). */
+  async salesTotals(personTokenId: string, from: string, to: string): Promise<Map<string, number>> {
+    const rows = await this.rows<{ Asin: string; u: unknown }>(sql`SELECT Asin, SUM(Units) AS u FROM SalesDaily
+      WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND Asin <> '' AND Day >= ${from} AND Day < ${to} GROUP BY Asin`);
+    return new Map(rows.map((r) => [String(r.Asin), dbNum(r.u)]));
+  }
+  /** Units of this connection in [from, to] (included): the "did it sell recently" check of an empty report. */
+  async salesUnits(personTokenId: string, from: string, to: string): Promise<number> {
+    return dbNum((await this.rows<{ u: unknown }>(sql`SELECT COALESCE(SUM(Units), 0) AS u FROM SalesDaily WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND Day BETWEEN ${from} AND ${to}`))[0]?.u);
+  }
+  async salesDeleteBefore(personTokenId: string, day: string): Promise<number> {
+    return this.affected(sql`DELETE FROM SalesDaily WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND Day < ${day}`);
+  }
+
   /** false when the run was already closed (another worker process got there first). */
   async finishRun(runDate: string, summary: unknown): Promise<boolean> {
     return (await this.affected(sql`UPDATE FetchRuns SET SummaryJson = ${JSON.stringify(summary)}, FinishedAt = ${this.now()} WHERE RunDate = ${runDate} AND FinishedAt IS NULL`)) === 1;
@@ -101,6 +130,9 @@ export class FetchRepository {
   async getTask(id: string): Promise<FetchTask | null> {
     const r = (await this.rows(sql`SELECT * FROM FetchTasks WHERE Id = ${id}`))[0];
     return r ? toTask(r) : null;
+  }
+  async updatePayload(id: string, payload: unknown): Promise<void> {
+    await this.affected(sql`UPDATE FetchTasks SET Payload = ${JSON.stringify(payload)} WHERE Id = ${id}`);
   }
   async tasksOfSeller(runDate: string, personTokenId: string): Promise<FetchTask[]> {
     return (await this.rows(sql`SELECT * FROM FetchTasks WHERE RunDate = ${runDate} AND PersonTokenId = ${personTokenId.toLowerCase()}`)).map(toTask);

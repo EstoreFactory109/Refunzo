@@ -1,0 +1,95 @@
+/**
+ * Sales numbers from Amazon's All Orders report (GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL) instead of one
+ * orderMetrics call per product. Pure functions: the report parser and the planner of which date ranges to request.
+ *
+ * Checked against orderMetrics for a real seller (30 days, 10 ASINs): per-ASIN units match exactly when cancelled rows are
+ * left out and only the seller's own marketplace counts (the report also lists e.g. Amazon.com.mx and "Non-Amazon" rows).
+ */
+import { COUNTRY_DOMAIN } from './amazonMarketplace.js';
+
+/** The `sales-channel` value of a seller's own marketplace, e.g. USA -> "amazon.com" (lower case). Null for an unknown region. */
+export function salesChannelOf(region: string | null | undefined): string | null {
+  const domain = COUNTRY_DOMAIN[(region ?? '').trim().toUpperCase()];
+  return domain ? `amazon${domain}` : null;
+}
+
+export interface ParsedOrders {
+  /** units per UTC day (YYYY-MM-DD) per ASIN */
+  days: Map<string, Map<string, number>>;
+  /** order lines in the report (any channel / status): 0 means the report was empty */
+  lines: number;
+  /** units kept */
+  units: number;
+}
+
+/** Sums `quantity` per UTC purchase day and ASIN; skips cancelled orders and other channels than `salesChannel`. */
+export function parseOrders(text: string, salesChannel: string): ParsedOrders {
+  const out: ParsedOrders = { days: new Map(), lines: 0, units: 0 };
+  const lines = text.split(/\r?\n/);
+  const head = (lines[0] ?? '').split('\t').map((h) => h.trim().toLowerCase());
+  const col = { date: head.indexOf('purchase-date'), status: head.indexOf('order-status'), channel: head.indexOf('sales-channel'), asin: head.indexOf('asin'), qty: head.indexOf('quantity') };
+  if (col.date < 0 || col.asin < 0 || col.qty < 0) throw new Error(`orders report without the expected columns (header: ${head.slice(0, 12).join(', ')})`);
+  const channel = salesChannel.toLowerCase();
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line.trim() === '') continue;
+    out.lines++;
+    const f = line.split('\t');
+    if (col.status >= 0 && (f[col.status] ?? '').trim().toLowerCase() === 'cancelled') continue;
+    if (col.channel >= 0 && (f[col.channel] ?? '').trim().toLowerCase() !== channel) continue;
+    const asin = (f[col.asin] ?? '').trim();
+    const qty = Number.parseInt((f[col.qty] ?? '').trim(), 10);
+    const when = new Date((f[col.date] ?? '').trim());
+    if (!asin || !Number.isFinite(qty) || qty <= 0 || Number.isNaN(when.getTime())) continue;
+    const day = when.toISOString().slice(0, 10);
+    const perAsin = out.days.get(day) ?? out.days.set(day, new Map()).get(day)!;
+    perAsin.set(asin, (perAsin.get(asin) ?? 0) + qty);
+    out.units += qty;
+  }
+  return out;
+}
+
+const DAY_MS = 86_400_000;
+const dayOf = (s: string) => Date.parse(`${s}T00:00:00Z`);
+export const addDaysText = (s: string, n: number) => new Date(dayOf(s) + n * DAY_MS).toISOString().slice(0, 10);
+/** Every day from `from` to `to`, both included. */
+export function daysBetween(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let t = dayOf(from); t <= dayOf(to); t += DAY_MS) out.push(new Date(t).toISOString().slice(0, 10));
+  return out;
+}
+
+/** Days per report by how busy the seller is: a 30-day report of a very busy seller does not finish in time (SellerQI uses 3). */
+export function daysPerReport(unitsPerDay: number): number {
+  if (unitsPerDay >= 2000) return 3;
+  if (unitsPerDay >= 300) return 7;
+  return 30;
+}
+
+export interface DayRange { from: string; to: string }
+
+/**
+ * The ranges to request tonight: every day of the window not fetched yet, plus the last `resyncDays` (orders change status
+ * after they are placed), cut into runs of consecutive days of at most `perReport` days, newest first, at most `cap` ranges.
+ */
+export function planRanges(o: { windowFrom: string; yesterday: string; fetched: Set<string>; resyncDays: number; perReport: number; cap: number }): DayRange[] {
+  const resyncFrom = addDaysText(o.yesterday, -(o.resyncDays - 1));
+  const wanted = daysBetween(o.windowFrom, o.yesterday).filter((d) => d >= resyncFrom || !o.fetched.has(d)).reverse(); // newest first
+  const ranges: DayRange[] = [];
+  let cur: { from: string; to: string; n: number } | null = null;
+  for (const d of wanted) {
+    if (cur && addDaysText(cur.from, -1) === d && cur.n < o.perReport) { cur.from = d; cur.n++; continue; }
+    if (cur) ranges.push({ from: cur.from, to: cur.to });
+    if (ranges.length >= o.cap) return ranges;
+    cur = { from: d, to: d, n: 1 };
+  }
+  if (cur && ranges.length < o.cap) ranges.push({ from: cur.from, to: cur.to });
+  return ranges;
+}
+
+export const rangeChunk = (r: DayRange) => `${r.from}_${r.to}`;
+export function chunkRange(chunk: string): DayRange {
+  const [from, to] = chunk.split('_');
+  if (!from || !to) throw new Error(`bad orders chunk "${chunk}"`);
+  return { from, to };
+}

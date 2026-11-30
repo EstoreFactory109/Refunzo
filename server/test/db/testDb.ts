@@ -23,6 +23,7 @@ export async function createTestDb(): Promise<TestDb> {
     await admin.query(readFileSync('sql/schema.mysql.sql', 'utf8'));
     await admin.query(readFileSync('sql/migrations/004_fetch_status.sql', 'utf8')); // hand-written tables (no C# model behind them)
     await admin.query(readFileSync('sql/migrations/005_fetch_collation.sql', 'utf8'));
+    await admin.query(readFileSync('sql/migrations/006_sales_daily.sql', 'utf8'));
   } finally {
     await admin.end();
   }

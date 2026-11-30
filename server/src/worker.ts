@@ -47,6 +47,14 @@ const engine: EngineDeps = {
   collectRetryMs: env.FETCH_COLLECT_RETRY_MINUTES * 60_000,
   reportGiveUpMs: 24 * 3_600_000,
   unitsSoldChunk: 200,
+  sales: {
+    source: env.FETCH_SALES_SOURCE,
+    pilot: new Set(env.FETCH_SALES_PILOT.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)),
+    firstCollectMs: 10 * 60_000,
+    retryMs: 15 * 60_000,
+    maxReports: 60,
+    resyncDays: 7,
+  },
   regions: () => c.repos.amazonRegions.getAllRegions(),
   plan: {
     windowHours: { api: env.FETCH_WINDOW_API_HOURS, reportRequest: env.FETCH_WINDOW_REPORT_REQUEST_HOURS, reportCollect: env.FETCH_WINDOW_REPORT_COLLECT_HOURS },

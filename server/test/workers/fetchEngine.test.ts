@@ -165,7 +165,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect(tasks.map((t) => t.Stage + (t.Chunk ? `[${t.Chunk}]` : ''))).toEqual([
       'backendFees', 'collectReport:FBA_REIMB', 'collectReport:FEES', 'collectReport:LEDGER_DETAIL', 'collectReport:LEDGER_SUMMARY', 'collectReport:MONTHLY_REIMB', 'lostCleanup',
       'requestReport:FBA_REIMB', 'requestReport:FEES', 'requestReport:LEDGER_DETAIL', 'requestReport:LEDGER_SUMMARY', 'requestReport:MONTHLY_REIMB',
-      'shipmentItems[FBA1]', 'shipments', 'unitsSold[0]', 'unitsSold[1]',
+      'salesSync', 'salesTotals', 'shipmentItems[FBA1]', 'shipments', 'unitsSold[0]', 'unitsSold[1]',
     ]);
     expect(await raw('SELECT * FROM ShipmentItems')).toHaveLength(2);
     expect((await raw('SELECT ItemName n FROM ListingItems ORDER BY ItemName')).map((r) => r.n)).toEqual(['Item sku-1', 'Item sku-2']);
@@ -191,7 +191,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect((await k.repos.fetch.noAccessSellers()).map((s) => s.personTokenId)).toEqual([TOK.toLowerCase()]);
     expect(e.calls.filter((c) => c.method === 'POST')).toHaveLength(1); // only the first report was tried
     const statuses = await raw(`SELECT Status, COUNT(*) n FROM FetchTasks GROUP BY Status ORDER BY Status`);
-    expect(statuses).toEqual([{ Status: 'done', n: 1 }, { Status: 'skipped', n: 7 }]);
+    expect(statuses).toEqual([{ Status: 'done', n: 1 }, { Status: 'skipped', n: 9 }]);
 
     k.clock.now = new Date('2026-03-05T10:00:00Z');
     expect((await planDay(e.d))!).toMatchObject({ sellers: 0, noAccess: 1, probes: 0 });
@@ -470,6 +470,147 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect(pieces.every((p) => p.endsWith('\r\n'))).toBe(true);
     expect([...reportPieces(Buffer.from('only a header'), 40)]).toEqual(['only a header']);
     expect([...reportPieces(Buffer.from('h\n' + 'x'.repeat(100) + '\ny\n'), 40)]).toEqual(['h\n' + 'x'.repeat(100) + '\n', 'h\ny\n']); // a line longer than a piece stays whole
+  });
+
+  // ---------------------------------------------------------------- sales numbers from the All Orders report
+  const ORDERS_HEAD = ['amazon-order-id', 'purchase-date', 'order-status', 'sales-channel', 'asin', 'quantity', 'item-price'].join('\t');
+  const ordersTsv = (...rows: string[][]) => [ORDERS_HEAD, ...rows.map((r) => r.join('\t'))].join('\r\n');
+  /** A1: 5 units on 2026-03-01 and 3 on 2025-12-10 (one cancelled order and one Mexico order left out); A2 sold nothing on Amazon.com */
+  const yearOfOrders = ordersTsv(
+    ['o1', '2026-03-01T10:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '5', '20'],
+    ['o2', '2025-12-10T10:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '3', '20'],
+    ['o3', '2026-03-01T11:00:00+00:00', 'Cancelled', 'Amazon.com', 'A1', '9', '20'],
+    ['o4', '2026-03-02T11:00:00+00:00', 'Shipped', 'Amazon.com.mx', 'A2', '4', '20'],
+  );
+  /** healthyAmazon plus the orders report: every orders request gets a new id; `orders(n)` is the n-th document (n from 1). */
+  function ordersAmazon(o: { create?: (n: number) => number; status?: (n: number) => string; orders?: (n: number) => string } = {}) {
+    const base = healthyAmazon();
+    let n = 0;
+    const handler: Handler = (r) => {
+      if (r.method === 'POST' && (r.body as { reportType: string }).reportType === 'GET_FLAT_FILE_ALL_ORDERS_DATA_BY_ORDER_DATE_GENERAL') {
+        n++;
+        const status = o.create?.(n) ?? 202;
+        return status === 202 ? { status, body: { reportId: `RO${n}` } } : { status };
+      }
+      const rep = /\/reports\/2021-06-30\/reports\/RO(\d+)$/.exec(r.resource);
+      if (rep) { const st = o.status?.(Number(rep[1])) ?? 'DONE'; return { body: { reportId: `RO${rep[1]}`, processingStatus: st, reportDocumentId: st === 'DONE' ? `DO${rep[1]}` : null } }; }
+      const doc = /\/reports\/2021-06-30\/documents\/DO(\d+)$/.exec(r.resource);
+      if (doc) return { body: { reportDocumentId: `DO${doc[1]}`, url: `https://s3/orders/${doc[1]}`, compressionAlgorithm: 'GZIP' } };
+      return base(r);
+    };
+    const downloads = new Proxy(fixtures() as Record<string, Buffer>, { get: (t, url: string) => (url.startsWith('https://s3/orders/') ? gzipSync(Buffer.from(o.orders?.(Number(url.split('/').pop())) ?? yearOfOrders)) : t[url]) });
+    return { handler, downloads, requests: () => n };
+  }
+  const salesOn = (e: ReturnType<typeof engine>, source: 'shadow' | 'orders', over: Partial<NonNullable<EngineDeps['sales']>> = {}) => {
+    e.d.sales = { source, pilot: new Set(), firstCollectMs: 10 * 60_000, retryMs: 15 * 60_000, maxReports: 60, resyncDays: 7, ...over };
+  };
+  const units = async () => Object.fromEntries((await raw(`SELECT ASIN a, UnitsSold u FROM FeeProtector WHERE IsActive = 1 ORDER BY ASIN`)).map((r) => [r.a, r.u]));
+  const note = async (stage: string) => (await raw(`SELECT Error e FROM FetchTasks WHERE Stage = ?`, [stage]))[0]?.e as string | null;
+  const metricsCalls = (e: ReturnType<typeof engine>) => e.calls.filter((c) => c.resource === '/sales/v1/orderMetrics').length;
+
+  it('orders mode: one year of orders reports fills UnitsSold (12-month sums, 0 for unsold ASINs) with no per-product calls', async () => {
+    await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    await planDay(e.d);
+    await e.drain(200);
+    expect(a.requests()).toBe(13); // 365 days in 30-day reports, a small seller
+    expect(metricsCalls(e)).toBe(0);
+    expect(await units()).toEqual({ A1: 8, A2: 0 });
+    expect(await note('salesTotals')).toContain('sales numbers from orders');
+    expect((await raw(`SELECT COUNT(*) n FROM SalesDaily WHERE Asin = ''`))[0].n).toBe(365); // every day marked fetched
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'backendFees'`))[0].s).toBe('done');
+    // the next day: only the last 7 days are fetched again
+    k.clock.now = new Date(k.clock.now.getTime() + 86_400_000);
+    await planDay(e.d);
+    await e.drain(200);
+    expect(a.requests()).toBe(14);
+    expect((await raw(`SELECT Chunk c FROM FetchTasks WHERE RunDate = '2026-03-05' AND Stage = 'requestReport:ORDERS'`)).map((r) => r.c)).toEqual(['2026-02-26_2026-03-04']);
+  });
+
+  it('orders mode before the year is complete: UnitsSold is left as it is', async () => {
+    await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders', { maxReports: 2 });
+    await planDay(e.d);
+    await e.drain(200);
+    expect(a.requests()).toBe(2);
+    expect(await note('salesTotals')).toContain('catch-up: 60 of 365 days');
+    expect(await units()).toEqual({ A1: null, A2: null }); // as imported, nothing written
+  });
+
+  it('shadow mode: the per-product step still writes, the orders sums are only compared', async () => {
+    await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'shadow');
+    await planDay(e.d);
+    await e.drain(200);
+    expect(metricsCalls(e)).toBe(2);
+    expect(await units()).toEqual({ A1: 12, A2: 12 }); // what orderMetrics answered
+    expect(await note('salesTotals')).toBe('shadow: 0 ASINs equal, 2 differ (largest A2: stored 12, orders 0)');
+  });
+
+  it('a seller outside the pilot list keeps the per-product step only', async () => {
+    await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders', { pilot: new Set(['someone-else']) });
+    await planDay(e.d);
+    await e.drain(200);
+    expect(a.requests()).toBe(0);
+    expect(await units()).toEqual({ A1: 12, A2: 12 });
+  });
+
+  it('orders report refused (403): this run falls back to the per-product step', async () => {
+    await seller();
+    const a = ordersAmazon({ create: () => 403 });
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    await planDay(e.d);
+    await e.drain(200);
+    expect(metricsCalls(e)).toBe(2);
+    expect(await units()).toEqual({ A1: 12, A2: 12 });
+    expect(await note('salesTotals')).toContain('catch-up: 0 of 365');
+  });
+
+  it('a CANCELLED orders report means no orders: the days are marked fetched and every ASIN gets 0', async () => {
+    await seller();
+    const a = ordersAmazon({ status: () => 'CANCELLED' });
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    await planDay(e.d);
+    await e.drain(200);
+    expect(await units()).toEqual({ A1: 0, A2: 0 });
+  });
+
+  it('an empty orders report for a seller that sold the week before is requested again', async () => {
+    await seller();
+    // the year is fetched already except the last 7 days; A1 sold on the day before them
+    const days = [];
+    for (let t = Date.parse('2025-03-04'); t <= Date.parse('2026-03-03'); t += 86_400_000) days.push(new Date(t).toISOString().slice(0, 10));
+    for (const d of days.slice(0, -7)) await raw(`INSERT INTO SalesDaily VALUES (?, ?, '', 0)`, [TOK.toLowerCase(), d]);
+    await raw(`INSERT INTO SalesDaily VALUES (?, '2026-02-24', 'A1', 2)`, [TOK.toLowerCase()]);
+    const a = ordersAmazon({ orders: (n) => (n === 1 ? ordersTsv() : yearOfOrders) });
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    await planDay(e.d);
+    await e.drain(200);
+    expect(a.requests()).toBe(2); // the empty one, then the real one
+    expect(await units()).toEqual({ A1: 7, A2: 0 }); // 2 (Feb 24) + 5 (Mar 1); Dec 10 is outside the range fetched now
+  });
+
+  it('a 429 on the orders report waits and is tried 6 times', async () => {
+    await seller();
+    const a = ordersAmazon({ create: () => 429 });
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders', { maxReports: 1 });
+    await planDay(e.d);
+    await e.drain(300);
+    expect(a.requests()).toBe(6);
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'requestReport:ORDERS'`))[0].s).toBe('failed');
   });
 
   it('a seller still busy from an earlier run is not planned again', async () => {

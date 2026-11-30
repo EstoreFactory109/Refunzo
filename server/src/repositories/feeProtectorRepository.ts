@@ -141,6 +141,18 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
     await this.updateRange(entities, personId);
   }
 
+  /**
+   * storeUnitsSold for every ASIN of the person at once: each active row gets its ASIN's count, 0 when the ASIN is not in `units`
+   * (orderMetrics answered an empty payload for an ASIN that did not sell). Only changed rows are written.
+   */
+  async setUnitsSold(personId: string, units: Map<string, number>): Promise<{ rows: number; changed: number }> {
+    const entities = (await this.getAllByPersonId(personId)).filter((e) => e.isActive === true);
+    const changed = entities.filter((e) => e.unitsSold !== (units.get(e.asin) ?? 0));
+    for (const e of changed) e.unitsSold = units.get(e.asin) ?? 0;
+    if (changed.length) await this.updateRange(changed, personId);
+    return { rows: entities.length, changed: changed.length };
+  }
+
   async getAllASINs(personId: string): Promise<string[]> {
     return [...new Set((await this.getAllByPersonId(personId)).map((s) => s.asin))]; // fix #14: each ASIN once (was one per fee row)
   }
