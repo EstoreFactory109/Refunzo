@@ -66,6 +66,13 @@ services:
     <<: *app
     command: ["node", "dist/worker.js"]
     networks: [default]
+    # several worker processes share the stage queues (tasks, token renewals, Amazon pacing and locks all live in Redis/MySQL).
+    # Keep FETCH_WORKER_COUNT equal to replicas: the batch formula divides the day's work by it.
+    deploy:
+      replicas: 5
+    environment:
+      <<: *app_env
+      FETCH_WORKER_COUNT: "5"
 
   redis:
     image: redis:7-alpine

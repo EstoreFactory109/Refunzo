@@ -176,7 +176,7 @@ export async function finishRuns(d: EngineDeps): Promise<string[]> {
     const noAccess = (await d.repos.fetch.noAccessSellers()).filter((s) => runDateOf(s.since) === runDate);
     const total = (status: string) => counts.filter((c) => c.status === status).reduce((s, c) => s + c.n, 0);
     const summary = { done: total('done'), failed: total('failed'), skipped: total('skipped'), failedTasks: failed.length, reportsToReview: review.length, newNoAccess: noAccess.length };
-    await d.repos.fetch.finishRun(runDate, summary);
+    if (!(await d.repos.fetch.finishRun(runDate, summary))) continue; // closed by another worker process: one email per day
     finished.push(runDate);
     const plan = run?.plan as DayPlan | undefined;
     const lines = [

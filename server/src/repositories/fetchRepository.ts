@@ -75,8 +75,9 @@ export class FetchRepository {
     await this.affected(sql`INSERT INTO FetchRuns (RunDate, PlanJson, StartedAt) VALUES (${runDate}, ${JSON.stringify(plan)}, ${this.now()})
       ON DUPLICATE KEY UPDATE PlanJson = VALUES(PlanJson)`);
   }
-  async finishRun(runDate: string, summary: unknown): Promise<void> {
-    await this.affected(sql`UPDATE FetchRuns SET SummaryJson = ${JSON.stringify(summary)}, FinishedAt = ${this.now()} WHERE RunDate = ${runDate}`);
+  /** false when the run was already closed (another worker process got there first). */
+  async finishRun(runDate: string, summary: unknown): Promise<boolean> {
+    return (await this.affected(sql`UPDATE FetchRuns SET SummaryJson = ${JSON.stringify(summary)}, FinishedAt = ${this.now()} WHERE RunDate = ${runDate} AND FinishedAt IS NULL`)) === 1;
   }
   async getRun(runDate: string): Promise<{ plan: unknown; summary: unknown; finishedAt: Date | null } | null> {
     const r = (await this.rows(sql`SELECT PlanJson, SummaryJson, FinishedAt FROM FetchRuns WHERE RunDate = ${runDate}`))[0];

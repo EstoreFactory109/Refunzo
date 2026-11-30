@@ -394,6 +394,16 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect(await redis.get(`refunds:lock:unitsSold:${TOK.toLowerCase()}`)).toBeNull(); // released
   });
 
+  it('several worker processes closing the same day at once send one daily email', async () => {
+    await seller();
+    const e = engine(() => undefined);
+    await planDay(e.d);
+    await raw(`UPDATE FetchTasks SET Status = 'done'`);
+    const results = await Promise.all([finishRuns(e.d), finishRuns(e.d), finishRuns(e.d)]);
+    expect(results.flat()).toEqual(['2026-03-04']);
+    expect(e.alerts).toHaveLength(1);
+  });
+
   it('a seller still busy from an earlier run is not planned again', async () => {
     await seller();
     const e = engine(() => undefined);

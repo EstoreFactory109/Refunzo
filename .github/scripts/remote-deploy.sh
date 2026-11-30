@@ -13,19 +13,27 @@ STATE=".last_good_${IMAGE_VAR}"
 PREVIOUS=""
 if [ -f "$STATE" ]; then PREVIOUS="$(cat "$STATE")"; fi
 
-# 0 = healthy; a service without a health check must stay "running" for 15 s (a crash loop shows as restarting / exited)
+# 0 = every container of the service is ready (a service can have several, e.g. worker replicas)
 wait_ready() {
-  local service="$1" cid status i
-  cid="$(docker compose ps -q "$service")"
-  [ -n "$cid" ] || { echo "no container for $service"; return 1; }
+  local service="$1" cids cid
+  cids="$(docker compose ps -q "$service")"
+  [ -n "$cids" ] || { echo "no container for $service"; return 1; }
+  for cid in $cids; do
+    wait_container "$service" "$cid" || return 1
+  done
+}
+
+# 0 = healthy; a container without a health check must stay "running" for 15 s (a crash loop shows as restarting / exited)
+wait_container() {
+  local service="$1" cid="$2" status i
   for i in $(seq 1 36); do
     status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid")"
     case "$status" in
-      healthy) echo "$service: healthy"; return 0 ;;
+      healthy) echo "$service ${cid:0:12}: healthy"; return 0 ;;
       running)
         sleep 15
         status="$(docker inspect -f '{{.State.Status}}' "$cid")"
-        [ "$status" = running ] && { echo "$service: running"; return 0; }
+        [ "$status" = running ] && { echo "$service ${cid:0:12}: running"; return 0; }
         return 1 ;;
       unhealthy|exited|dead) return 1 ;;
     esac
