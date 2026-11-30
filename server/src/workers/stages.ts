@@ -297,7 +297,12 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
   const got = (await api<GetReportResponseViewModel>(ctx, d, 'GET', `${REPORTS}/${req.reportId}`, [], 'GetReportResponseViewModel')).data;
   await d.repos.fetch.reportChecked(req.id, got.processingStatus, got.reportDocumentId);
 
-  if (got.processingStatus === 'FATAL' || got.processingStatus === 'CANCELLED') {
+  // CANCELLED without a cancel request is Amazon's "no data for this period" (e.g. no reimbursements last month): an empty answer, not an error
+  if (got.processingStatus === 'CANCELLED') {
+    await d.repos.fetch.reportStored(req.id, null);
+    return { kind: 'done', note: 'Amazon has no data for this period (CANCELLED)' };
+  }
+  if (got.processingStatus === 'FATAL') {
     if (req.attempts >= MAX_ATTEMPTS) {
       await d.repos.fetch.reportStored(req.id, `Amazon answered ${got.processingStatus} ${req.attempts} times: needs a look`);
       return { kind: 'failed', error: `${AMAZON_REPORT[type]} ${got.processingStatus} after ${req.attempts} requests` };
@@ -330,7 +335,20 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
 }
 
 // ------------------------------------------------------------------ step 6 (one group of ASINs)
+/** One chunk per seller at a time (the dispatcher already keeps it so; this also covers chunks queued earlier and a second worker). */
 async function unitsSold(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
+  const lock = `refunds:lock:unitsSold:${ctx.token.id.toLowerCase()}`;
+  if ((await d.redis.set(lock, ctx.task.id, 'PX', 30 * 60_000, 'NX')) !== 'OK' && (await d.redis.get(lock)) !== ctx.task.id) {
+    return { kind: 'later', at: later(d, 60_000), countAttempt: false, note: 'another sales-number chunk of this seller is running' };
+  }
+  try {
+    return await unitsSoldChunk(ctx, d);
+  } finally {
+    await d.redis.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0", 1, lock, ctx.task.id);
+  }
+}
+
+async function unitsSoldChunk(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
   const forbiddenKey = `refunds:forbidden:orderMetrics:${ctx.task.runDate}:${ctx.token.id.toLowerCase()}`;
   if (await d.redis.get(forbiddenKey)) return { kind: 'done', note: '403 sales numbers refused earlier in this run' };
   const asins = (ctx.task.payload as string[] | null) ?? [];

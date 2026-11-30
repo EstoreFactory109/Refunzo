@@ -10,7 +10,7 @@
  */
 import { Queue, Worker, type ConnectionOptions, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
-import { GROUPS, executeTask, finishRuns, planDay, readyTasks, type DayPlan, type EngineDeps } from '../workers/fetchEngine.js';
+import { GROUPS, currentSlots, executeTask, finishRuns, planDay, readyTasks, type DayPlan, type EngineDeps } from '../workers/fetchEngine.js';
 import type { JobDeps, JobState } from '../workers/jobs.js';
 import { newClientPoll, weeklyStatus } from '../workers/jobs.js';
 import { MAX_ATTEMPTS, groupOf, runDateOf, type StageGroup } from '../workers/stages.js';
@@ -130,11 +130,18 @@ export function startWorkers(o: WorkerOptions): { close(): Promise<void>; stages
     for (const g of GROUPS) if (plan.groups[g]) stages[g].concurrency = plan.groups[g].perWorker;
     o.engine.log(`Fetch concurrency: ${GROUPS.map((g) => `${g} ${stages[g].concurrency}`).join(', ')}`);
   };
+  /** Slots for all open work (any run), never below today's plan; logged only when they change. */
+  const rebalance = async () => {
+    const slots = await currentSlots(o.engine);
+    if (GROUPS.every((g) => stages[g].concurrency === slots[g])) return;
+    for (const g of GROUPS) stages[g].concurrency = slots[g];
+    o.engine.log(`Fetch concurrency for all open work: ${GROUPS.map((g) => `${g} ${slots[g]}`).join(', ')}`);
+  };
   const scheduler = new Worker(QUEUE_SCHEDULER, async (job) => {
     switch (job.name) {
-      case 'daily-plan': { const plan = await planDay(o.engine); if (plan) applyPlan(plan); return plan?.sellers ?? 0; }
+      case 'daily-plan': { const plan = await planDay(o.engine); if (plan) { applyPlan(plan); await rebalance(); } return plan?.sellers ?? 0; }
       case 'dispatch': return dispatch(o.queues, o.engine);
-      case 'maintenance': return maintenance(o.queues, o.engine);
+      case 'maintenance': { const r = await maintenance(o.queues, o.engine); await rebalance(); return r; }
       case 'new-client-poll': return newClientPoll(o.jobs);
       case 'weekly-status': return weeklyStatus(o.jobs);
       default: throw new Error(`Unknown scheduler job ${job.name}`);
@@ -142,7 +149,7 @@ export function startWorkers(o: WorkerOptions): { close(): Promise<void>; stages
   }, { connection: o.connection, prefix, concurrency: 3, lockDuration: 10 * 60_000 });
   for (const w of [...Object.values(stages), scheduler]) w.on('failed', (job, err) => o.engine.log(`Job ${job?.name} ${job?.id} failed: ${err.message}`));
 
-  // a restart mid-day keeps the day's concurrency
-  void o.engine.repos.fetch.getRun(runDateOf(o.engine.today())).then((run) => { if (run?.plan) applyPlan(run.plan as DayPlan); }).catch(() => undefined);
+  // a restart mid-day gets the slots for the open work straight away
+  void rebalance().catch((e) => o.engine.log(`Fetch concurrency check failed: ${(e as Error).message}`));
   return { stages, scheduler, applyPlan, close: async () => { for (const w of [...Object.values(stages), scheduler]) await w.close(); } };
 }

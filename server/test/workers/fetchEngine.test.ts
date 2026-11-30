@@ -7,7 +7,7 @@ import { newAmazonRegionViewModel } from '../../src/models/viewModels.js';
 import type { SpApiRequest } from '../../src/integrations/spapi.js';
 import { TokenCache } from '../../src/workers/tokenCache.js';
 import { Pacer } from '../../src/workers/pacer.js';
-import { computeGroupPlan, executeTask, finishRuns, planDay, readyTasks, type EngineDeps } from '../../src/workers/fetchEngine.js';
+import { computeGroupPlan, currentSlots, executeTask, finishRuns, planDay, readyTasks, type EngineDeps } from '../../src/workers/fetchEngine.js';
 import { TEST_MYSQL_URL } from '../db/testDb.js';
 import { createKit, U, type Kit } from '../repositories/kit.js';
 
@@ -335,6 +335,63 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     const ready = await readyTasks(e.d, 1);
     expect(ready.map((t) => t.stage)).toContain('shipments');
     expect(ready.every((t) => ['shipments', 'sellerName'].includes(t.stage))).toBe(true);
+  });
+
+  it('CANCELLED is Amazon\'s "no data for this period": done at once, not requested again, not on the review list', async () => {
+    await seller();
+    const e = engine(healthyAmazon({ reportStatus: (id) => (id === 'RM' ? 'CANCELLED' : 'DONE') }), { downloads: fixtures() });
+    await planDay(e.d);
+    await e.drain();
+    expect(e.calls.filter((c) => c.method === 'POST' && (c.body as { reportType: string }).reportType === 'GET_FBA_REIMBURSEMENTS_DATA')).toHaveLength(2); // FBA_REIMB + MONTHLY, no re-requests
+    expect((await raw(`SELECT Status s, Error e FROM FetchTasks WHERE Stage = 'collectReport:MONTHLY_REIMB'`))[0]).toMatchObject({ s: 'done' });
+    expect(await k.repos.fetch.reportsNeedingReview('2026-03-04')).toEqual([]);
+  });
+
+  it('slots are sized for every seller with open work: a day planning few sellers keeps the slots for the earlier day\'s backlog', async () => {
+    for (let n = 1; n <= 3; n++) await seller(n);
+    const e = engine(() => undefined);
+    e.d.plan.fallbackSeconds.api = 36_000; // 10 h of work per seller: 3 sellers in a 14 h x 0.8 window need 3 slots
+    expect((await planDay(e.d))!.groups.api.perWorker).toBe(3);
+    // the next day nobody new is planned (all 3 still busy): the slots stay at 3 instead of dropping to 1
+    k.clock.now = new Date('2026-03-05T00:00:05Z');
+    const day2 = (await planDay(e.d))!;
+    expect(day2).toMatchObject({ sellers: 0, skippedOpenWork: 3 });
+    expect(day2.groups.api.perWorker).toBe(3);
+    expect((await currentSlots(e.d)).api).toBe(3);
+    // the backlog clears: the slots follow the open work, never below today's plan
+    await raw(`UPDATE FetchTasks SET Status = 'done'`);
+    await raw(`UPDATE FetchRuns SET PlanJson = JSON_SET(PlanJson, '$.groups.api.perWorker', 1) WHERE RunDate = '2026-03-05'`);
+    expect((await currentSlots(e.d)).api).toBe(1);
+  });
+
+  it('only one sales-number chunk per seller is handed out at a time (Amazon gives each seller one line)', async () => {
+    const run = '2026-03-04';
+    await k.repos.fetch.addTasks([
+      ...['0', '1', '2'].map((c) => ({ runDate: run, personTokenId: 'big', personId: 'p', stage: 'unitsSold', chunk: c, payload: ['A'] })),
+      { runDate: run, personTokenId: 'small', personId: 'p', stage: 'unitsSold', chunk: '0', payload: ['B'] },
+    ]);
+    const e = engine(() => undefined);
+    const first = await readyTasks(e.d);
+    expect(first.map((t) => t.personTokenId).sort()).toEqual(['big', 'small']);
+    await k.repos.fetch.markQueued(first.filter((t) => t.personTokenId === 'big').map((t) => t.id));
+    expect((await readyTasks(e.d)).map((t) => t.personTokenId)).toEqual(['small']); // big's next chunk waits for the queued one
+  });
+
+  it('a sales-number chunk finding another chunk of the same seller running steps back without using up a try', async () => {
+    await seller();
+    await k.repos.fetch.addTasks([{ runDate: '2026-03-04', personTokenId: TOK, personId: P, stage: 'unitsSold', chunk: '1', payload: ['A1'] }]);
+    const id = (await raw(`SELECT Id FROM FetchTasks`))[0].Id as string;
+    await redis.set(`refunds:lock:unitsSold:${TOK.toLowerCase()}`, 'another-task');
+    const e = engine(() => ({ body: { payload: [{ unitCount: 1 }] } }));
+    await k.repos.fetch.markQueued([id]);
+    expect(await executeTask(id, e.d)).toBe('later');
+    expect(e.calls).toHaveLength(0);
+    expect((await raw(`SELECT Status s, Attempts a FROM FetchTasks`))[0]).toEqual({ s: 'pending', a: 0 });
+    await redis.del(`refunds:lock:unitsSold:${TOK.toLowerCase()}`);
+    await k.repos.fetch.markQueued([id]);
+    await raw(`UPDATE FetchTasks SET NotBefore = NULL`);
+    expect(await executeTask(id, e.d)).toBe('done');
+    expect(await redis.get(`refunds:lock:unitsSold:${TOK.toLowerCase()}`)).toBeNull(); // released
   });
 
   it('a seller still busy from an earlier run is not planned again', async () => {

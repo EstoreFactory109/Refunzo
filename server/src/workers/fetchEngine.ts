@@ -62,21 +62,40 @@ export async function planDay(d: EngineDeps): Promise<DayPlan | null> {
   const eligible = tokens.filter((t) => !open.has(t.id.toLowerCase()) && !noAccess.has(t.id.toLowerCase()));
   const probes = tokens.filter((t) => !open.has(t.id.toLowerCase()) && (noAccess.get(t.id.toLowerCase())?.lastCheckedAt.getTime() ?? Infinity) < probeBefore);
 
-  const measured = await d.repos.fetch.groupSecondsPerSeller(runDateOf(addDays(d.today(), -7)));
-  const groups = {} as Record<StageGroup, GroupPlan>;
-  for (const g of GROUPS) {
-    const m = measured[g];
-    const useMeasured = m !== undefined && m.sellers >= 20;
-    groups[g] = computeGroupPlan(eligible.length, d.plan.windowHours[g], useMeasured ? m.seconds / m.sellers : d.plan.fallbackSeconds[g], d.plan.workerCount,
-      d.plan.maxConcurrency[g], d.plan.safety, useMeasured ? 'measured' : 'fallback');
-  }
-  const plan: DayPlan = { runDate, sellers: eligible.length, skippedOpenWork: tokens.filter((t) => open.has(t.id.toLowerCase())).length, noAccess: noAccess.size, probes: probes.length, workerCount: d.plan.workerCount, groups };
+  const busy = tokens.filter((t) => open.has(t.id.toLowerCase())).length;
+  // the slots serve every open seller, also those still busy from an earlier run: sizing them for today's new sellers alone
+  // left a few-seller day with 1 slot while hundreds of sellers' work from the day before was still waiting
+  const groups = await slotPlan(d, eligible.length + busy);
+  const plan: DayPlan = { runDate, sellers: eligible.length, skippedOpenWork: busy, noAccess: noAccess.size, probes: probes.length, workerCount: d.plan.workerCount, groups };
 
   await d.repos.fetch.startRun(runDate, plan);
   await d.repos.fetch.addTasks([...eligible.flatMap((t) => initialTasks(t, runDate)), ...probes.map((t) => probeTask(t, runDate))]);
   d.log(`Fetch plan ${runDate}: ${plan.sellers} sellers (${plan.skippedOpenWork} still busy from an earlier run, ${plan.noAccess} without access, ${plan.probes} probed); `
     + GROUPS.map((g) => `${g} ${groups[g].perWorker}/worker (T ${groups[g].tSeconds}s ${groups[g].tSource}${groups[g].needWorkers ? `, needs ${groups[g].needWorkers} workers` : ''})`).join(', '));
   return plan;
+}
+
+/** The batch formula for each stage group, for `n` sellers with work to do; T from the last 7 days once 20 sellers are measured. */
+export async function slotPlan(d: EngineDeps, n: number): Promise<Record<StageGroup, GroupPlan>> {
+  const measured = await d.repos.fetch.groupSecondsPerSeller(runDateOf(addDays(d.today(), -7)));
+  const groups = {} as Record<StageGroup, GroupPlan>;
+  for (const g of GROUPS) {
+    const m = measured[g];
+    const useMeasured = m !== undefined && m.sellers >= 20;
+    groups[g] = computeGroupPlan(n, d.plan.windowHours[g], useMeasured ? m.seconds / m.sellers : d.plan.fallbackSeconds[g], d.plan.workerCount,
+      d.plan.maxConcurrency[g], d.plan.safety, useMeasured ? 'measured' : 'fallback');
+  }
+  return groups;
+}
+
+/**
+ * Slots per group right now: the larger of today's plan and the formula for every seller that still has open work (any run).
+ * Re-checked every maintenance round, so a backlog from an earlier day never runs on a small day's slots.
+ */
+export async function currentSlots(d: EngineDeps): Promise<Record<StageGroup, number>> {
+  const live = await slotPlan(d, (await d.repos.fetch.sellersWithOpenWork()).size);
+  const planned = ((await d.repos.fetch.getRun(runDateOf(d.today())))?.plan as DayPlan | undefined)?.groups;
+  return Object.fromEntries(GROUPS.map((g) => [g, Math.max(live[g].perWorker, planned?.[g]?.perWorker ?? 1)])) as Record<StageGroup, number>;
 }
 
 /** Order inside one batch: report requests by type (FEES for everyone first), everything else by run then stage. */
@@ -92,7 +111,15 @@ export async function readyTasks(d: EngineDeps, perStage = 1000): Promise<FetchT
   const all = await d.repos.fetch.tasksOfRuns(keys);
   const bySeller = new Map<string, FetchTask[]>();
   for (const t of all) { const k = `${t.runDate}|${t.personTokenId}`; bySeller.set(k, [...(bySeller.get(k) ?? []), t]); }
-  return due.filter((t) => dependenciesMet(t, bySeller.get(`${t.runDate}|${t.personTokenId}`) ?? [])).sort((a, b) => rank(a).localeCompare(rank(b)));
+  // Amazon gives each seller one sales-number line (1 call / 2 s): a second chunk of the same seller would only hold a slot while it waits
+  const salesBusy = new Set(all.filter((t) => t.stage === 'unitsSold' && (t.status === 'queued' || t.status === 'running')).map((t) => t.personTokenId));
+  return due.filter((t) => dependenciesMet(t, bySeller.get(`${t.runDate}|${t.personTokenId}`) ?? [])).sort((a, b) => rank(a).localeCompare(rank(b)))
+    .filter((t) => {
+      if (t.stage !== 'unitsSold') return true;
+      if (salesBusy.has(t.personTokenId)) return false;
+      salesBusy.add(t.personTokenId);
+      return true;
+    });
 }
 
 export async function executeTask(taskId: string, d: EngineDeps): Promise<string> {
