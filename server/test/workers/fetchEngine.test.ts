@@ -643,6 +643,30 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'requestReport:ORDERS'`))[0].s).toBe('failed');
   });
 
+  it('an EMPTY report document is "no data": done, no error, not on the review list, and the day goes on', async () => {
+    await seller();
+    const docs = { ...fixtures(), 'https://s3/detail': Buffer.alloc(0), 'https://s3/fees': gzipSync(Buffer.from('')), 'https://s3/fba': gzipSync(Buffer.from('  \r\n')) };
+    const e = engine(healthyAmazon(), { downloads: docs });
+    await planDay(e.d);
+    await e.drain();
+    const notes = await raw(`SELECT Stage, Status, Error FROM FetchTasks WHERE Stage IN ('collectReport:LEDGER_DETAIL', 'collectReport:FEES', 'collectReport:FBA_REIMB') ORDER BY Stage`);
+    expect(notes).toEqual(['collectReport:FBA_REIMB', 'collectReport:FEES', 'collectReport:LEDGER_DETAIL'].map((Stage) => ({ Stage, Status: 'done', Error: 'empty report: Amazon has no data for this period' })));
+    expect(await k.repos.fetch.reportsNeedingReview('2026-03-04')).toEqual([]);
+    expect((await raw(`SELECT COUNT(*) n FROM ReportRequests WHERE ReportType IN ('LEDGER_DETAIL', 'FEES', 'FBA_REIMB') AND StoredAt IS NOT NULL AND Error IS NULL`))[0].n).toBe(3);
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'backendFees'`))[0].s).toBe('done');
+  });
+
+  it('an Ireland seller (Region "IE", as the database stores it) imports its reports without a currency error', async () => {
+    await seller(1, { region: 'IE' });
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.regions = async () => [newAmazonRegionViewModel({ region: 'IE', apiEndpoint: 'https://sp.example', marketPlaceId: 'A28R8C7NBKEWEA', requestSignedBy: 'EU' })];
+    await planDay(e.d);
+    await e.drain();
+    const withProblems = await raw(`SELECT Stage, Error FROM FetchTasks WHERE Error LIKE 'stored with problems%'`);
+    expect(withProblems).toEqual([]);
+    expect((await raw(`SELECT COUNT(*) n FROM FetchTasks WHERE Stage LIKE 'collectReport:%' AND Status = 'done'`))[0].n).toBe(5);
+  });
+
   it('a seller still busy from an earlier run is not planned again', async () => {
     await seller();
     const e = engine(() => undefined);

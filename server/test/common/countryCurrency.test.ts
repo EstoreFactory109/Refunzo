@@ -21,6 +21,7 @@ describe('countryToCurrency == CountryCurrencyCommon.CountryToCurrency[key]', ()
     const { regionToCurrency, reportCountryToCurrency } = await import('../../src/common/countryCurrency.js');
     expect(['SWE', 'POL', 'TUR', 'MEX', 'ARE', 'usa', 'GBR'].map(regionToCurrency)).toEqual(['SEK', 'PLN', 'TRY', 'MXN', 'AED', 'USD', 'GBP']);
     expect(() => regionToCurrency('ZZZ')).toThrow(KeyNotFoundError);
+    expect(['IE', 'ie', 'IRL'].map(regionToCurrency)).toEqual(['EUR', 'EUR', 'EUR']); // Ireland as the database stores it (was a KeyNotFound for every importer)
     expect(reportCountryToCurrency('UK')).toBe('GBP'); // fix #2
     expect(reportCountryToCurrency(' us ')).toBe('USD');
   });

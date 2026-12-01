@@ -408,19 +408,23 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
   const bytes = await d.http.getBytes(doc.url as string);
   const gzip = !blank(doc.compressionAlgorithm) && doc.compressionAlgorithm === 'GZIP';
   const problems: string[] = [];
+  let empty = true; // Amazon answers "no data for this seller" with an EMPTY document: nothing to store, and not an error
   if (type === 'LEDGER_DETAIL') {
     // the damaged-inventory store finds and updates existing rows, so a ledger can be stored piece by piece; a few big sellers' ledgers are
     // over 512 MB of text (more than one string can hold), so they are unpacked as a stream and only one piece is in memory at a time
     const started = Date.now();
     let pieces = 0, chars = 0;
     for await (const piece of streamReportPieces(bytes, gzip, d.reportPieceBytes ?? PIECE_BYTES)) {
+      if (piece.trim() === '') continue;
+      empty = false;
       pieces++;
       chars += piece.length;
       problems.push(...(await store(ctx, d, type, piece)));
     }
     if (pieces > 1) d.log(`LEDGER_DETAIL ${ctx.token.sellerPartnerId}: ${pieces} pieces, ${Math.round(chars / 1_048_576)} MB, ${Math.round((Date.now() - started) / 1000)} s`);
   } else {
-    problems.push(...(await store(ctx, d, type, (gzip ? gunzipSync(bytes) : bytes).toString('utf8'))));
+    const text = (gzip ? gunzipSync(bytes) : bytes).toString('utf8');
+    if (text.trim() !== '') { empty = false; problems.push(...(await store(ctx, d, type, text))); }
   }
   await d.repos.fetch.reportStored(req.id, problems.length ? problems.join('; ').slice(0, 2000) : null);
 
@@ -429,7 +433,8 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
     const asins = await d.repos.feeProtector.getAllASINs(ctx.token.personId);
     for (let i = 0; i * d.unitsSoldChunk < asins.length; i++) spawn.push(spawnFor(ctx, 'unitsSold', { chunk: String(i), payload: asins.slice(i * d.unitsSoldChunk, (i + 1) * d.unitsSoldChunk) }));
   }
-  return problems.length ? { kind: 'done', note: `stored with problems: ${problems.join('; ')}`, spawn } : { kind: 'done', spawn };
+  if (problems.length) return { kind: 'done', note: `stored with problems: ${problems.join('; ')}`, spawn };
+  return empty ? { kind: 'done', note: 'empty report: Amazon has no data for this period', spawn } : { kind: 'done', spawn };
 }
 
 // ------------------------------------------------------------------ step 6 (one group of ASINs)

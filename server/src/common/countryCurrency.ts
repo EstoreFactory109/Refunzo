@@ -279,6 +279,7 @@ export const COUNTRY_TO_CURRENCY_ENTRY_COUNT = Object.keys(MAP).length;
 export const REGION_CURRENCY: Readonly<Record<string, string>> = {
   USA: 'USD', CAN: 'CAD', MEX: 'MXN', BRA: 'BRL',
   GBR: 'GBP', DEU: 'EUR', FRA: 'EUR', ITA: 'EUR', ESP: 'EUR', NLD: 'EUR', BEL: 'EUR', IRL: 'EUR',
+  IE: 'EUR', // Ireland as PersonTokens.Region stores it (the same code COUNTRY_DOMAIN in workers/amazonMarketplace.ts uses)
   SWE: 'SEK', POL: 'PLN', TUR: 'TRY', ARE: 'AED', SAU: 'SAR', EGY: 'EGP', IND: 'INR', ZAF: 'ZAR',
   JPN: 'JPY', AUS: 'AUD', SGP: 'SGD',
 };
