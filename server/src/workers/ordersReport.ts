@@ -13,6 +13,18 @@ export function salesChannelOf(region: string | null | undefined): string | null
   return domain ? `amazon${domain}` : null;
 }
 
+/**
+ * Sales-channel names Amazon uses that differ from "amazon" + the marketplace domain, found by comparing whole reports with Amazon's own
+ * per-product sales numbers (a seller's report in Belgium labels its orders "Amazon.com.be"; the site address is amazon.be).
+ */
+const CHANNEL_ALIASES: Record<string, string[]> = { BEL: ['amazon.com.be'] };
+
+/** Every sales-channel name that counts as the seller's own marketplace (lower case): the name from the domain, plus the known aliases. */
+export function salesChannelsOf(region: string | null | undefined): string[] {
+  const main = salesChannelOf(region);
+  return main ? [main, ...(CHANNEL_ALIASES[(region ?? '').trim().toUpperCase()] ?? [])] : [];
+}
+
 export interface ParsedOrders {
   /** units per UTC day (YYYY-MM-DD) per ASIN */
   days: Map<string, Map<string, number>>;
@@ -23,20 +35,21 @@ export interface ParsedOrders {
 }
 
 /** Sums `quantity` per UTC purchase day and ASIN; skips cancelled orders and other channels than `salesChannel`. */
-export function parseOrders(text: string, salesChannel: string): ParsedOrders {
+export function parseOrders(text: string, salesChannel: string | readonly string[]): ParsedOrders {
   const out: ParsedOrders = { days: new Map(), lines: 0, units: 0 };
+  if (text.trim() === '') return out; // Amazon sometimes finishes a report with an EMPTY document: no lines, not a malformed report
   const lines = text.split(/\r?\n/);
   const head = (lines[0] ?? '').split('\t').map((h) => h.trim().toLowerCase());
   const col = { date: head.indexOf('purchase-date'), status: head.indexOf('order-status'), channel: head.indexOf('sales-channel'), asin: head.indexOf('asin'), qty: head.indexOf('quantity') };
   if (col.date < 0 || col.asin < 0 || col.qty < 0) throw new Error(`orders report without the expected columns (header: ${head.slice(0, 12).join(', ')})`);
-  const channel = salesChannel.toLowerCase();
+  const channels = new Set((typeof salesChannel === 'string' ? [salesChannel] : salesChannel).map((c) => c.toLowerCase()));
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!;
     if (line.trim() === '') continue;
     out.lines++;
     const f = line.split('\t');
     if (col.status >= 0 && (f[col.status] ?? '').trim().toLowerCase() === 'cancelled') continue;
-    if (col.channel >= 0 && (f[col.channel] ?? '').trim().toLowerCase() !== channel) continue;
+    if (col.channel >= 0 && !channels.has((f[col.channel] ?? '').trim().toLowerCase())) continue;
     const asin = (f[col.asin] ?? '').trim();
     const qty = Number.parseInt((f[col.qty] ?? '').trim(), 10);
     const when = new Date((f[col.date] ?? '').trim());

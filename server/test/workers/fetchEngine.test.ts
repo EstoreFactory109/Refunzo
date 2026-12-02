@@ -632,6 +632,62 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect(await units()).toEqual({ A1: 7, A2: 0 }); // 2 (Feb 24) + 5 (Mar 1); Dec 10 is outside the range fetched now
   });
 
+  const seedFetched = async (skip: (day: string) => boolean) => { // marker rows for every day of the window except those `skip` says
+    for (let t = Date.parse('2025-03-04'); t <= Date.parse('2026-03-03'); t += 86_400_000) {
+      const d = new Date(t).toISOString().slice(0, 10);
+      if (!skip(d)) await raw(`INSERT INTO SalesDaily VALUES (?, ?, '', 0)`, [TOK.toLowerCase(), d]);
+    }
+  };
+
+  it('a completely EMPTY orders document is "no orders": the ranges are marked fetched, nothing fails, the numbers become 0', async () => {
+    await seller();
+    const a = ordersAmazon({ orders: () => '' });
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    await planDay(e.d);
+    await e.drain(200);
+    expect(a.requests()).toBe(13); // no seller sales around, so no second try
+    expect((await raw(`SELECT COUNT(*) n FROM FetchTasks WHERE Status = 'failed'`))[0].n).toBe(0);
+    expect((await raw(`SELECT COUNT(*) n FROM SalesDaily WHERE Asin = ''`))[0].n).toBe(365);
+    expect(await units()).toEqual({ A1: 0, A2: 0 });
+  });
+
+  it('an empty document next to sales is requested again (3 requests), also when the sales are in the days AFTER the range', async () => {
+    await seller();
+    // fetched: everything except Jan 2 .. Jan 31 and the last 7 days; A1 sold on Feb 1, right after the gap (catch-up runs newest first)
+    await seedFetched((d) => (d >= '2026-01-02' && d <= '2026-01-31') || d >= '2026-02-25');
+    await raw(`INSERT INTO SalesDaily VALUES (?, '2026-02-01', 'A1', 3)`, [TOK.toLowerCase()]);
+    const a = ordersAmazon({ orders: (n) => (n === 1 ? yearOfOrders : '') }); // 1st request = the last 7 days, the gap comes back empty every time
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    await planDay(e.d);
+    await e.drain(200);
+    expect(a.requests()).toBe(1 + 3); // the gap: asked 3 times, then accepted as no orders
+    expect((await raw(`SELECT COUNT(*) n FROM SalesDaily WHERE Asin = '' AND Day BETWEEN '2026-01-02' AND '2026-01-31'`))[0].n).toBe(30);
+    expect((await raw(`SELECT COUNT(*) n FROM FetchTasks WHERE Status = 'failed'`))[0].n).toBe(0);
+  });
+
+  it('a year with no sales in the seller\'s own marketplace, while the stored numbers say it sold, is flagged instead of zeroing every product', async () => {
+    await seller();
+    const other = () => ordersTsv(['o9', '2026-03-01T10:00:00+00:00', 'Shipped', 'Amazon.com.mx', 'A1', '4', '20']); // only another marketplace's orders
+    const a = ordersAmazon({ orders: other });
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'shadow'); // day 1: the old per-product step stores 12 / 12, the orders reports fill the year
+    await planDay(e.d);
+    await e.drain(200);
+    expect(await units()).toEqual({ A1: 12, A2: 12 });
+    k.clock.now = new Date(k.clock.now.getTime() + 86_400_000);
+    salesOn(e, 'orders'); // day 2: the new method would write zeros
+    await planDay(e.d);
+    await e.drain(200);
+    const t = (await raw(`SELECT Status s, Error e FROM FetchTasks WHERE RunDate = '2026-03-05' AND Stage = 'salesTotals'`))[0];
+    expect(t.s).toBe('failed');
+    expect(t.e).toContain('check the sales channel name for region USA');
+    expect(t.e).toContain('nothing was written');
+    expect(await units()).toEqual({ A1: 12, A2: 12 }); // untouched
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE RunDate = '2026-03-05' AND Stage = 'backendFees'`))[0].s).toBe('done'); // the day goes on
+  });
+
   it('a 429 on the orders report waits and is tried 6 times', async () => {
     await seller();
     const a = ordersAmazon({ create: () => 429 });

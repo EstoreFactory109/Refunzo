@@ -27,7 +27,7 @@ import {
 import type { FetchTask, NewTask, TaskStatus } from '../repositories/fetchRepository.js';
 import type { Repositories } from '../repositories/index.js';
 import { getSellerUrl, tryDecompressGzip } from './amazonMarketplace.js';
-import { addDaysText, chunkRange, daysBetween, daysPerReport, parseOrders, planRanges, rangeChunk, salesChannelOf } from './ordersReport.js';
+import { addDaysText, chunkRange, daysBetween, daysPerReport, parseOrders, planRanges, rangeChunk, salesChannelOf, salesChannelsOf } from './ordersReport.js';
 import type { Pacer } from './pacer.js';
 import type { TokenCache } from './tokenCache.js';
 
@@ -454,17 +454,19 @@ async function perProductSales(ctx: StageContext, d: StageDeps): Promise<boolean
   return tasks.some((t) => (t.stage === 'requestReport:ORDERS' && t.error?.startsWith('403')) || (t.stage === 'salesSync' && t.error?.startsWith('per-product')));
 }
 
-/** The 12-month window of orderMetrics (twelveMonthsAgo -- today): [from, today) as days; `last` = yesterday. */
-function salesWindow(d: StageDeps) {
-  const today = ymd(d.today());
-  return { from: ymd(addMonths(d.today(), -12)), today, last: addDaysText(today, -1) };
+/**
+ * The 12-month window (twelveMonthsAgo -- today) of the run's own day: [from, today) as days; `last` = yesterday.
+ * Based on the RUN date, not the clock: a run still working after midnight must not shift its window by a day (that left a day "not fetched yet").
+ */
+function salesWindow(runDate: string) {
+  return { from: ymd(addMonths(new Date(`${runDate}T00:00:00Z`), -12)), today: runDate, last: addDaysText(runDate, -1) };
 }
 
 async function salesSync(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
   if (salesMode(d, ctx.token) === 'perAsin') return { kind: 'done', note: 'per-product sales numbers' };
   if (!salesChannelOf(ctx.token.region)) return { kind: 'done', note: `per-product sales numbers: no sales channel known for region "${ctx.token.region}"` };
   const cfg = d.sales!;
-  const w = salesWindow(d);
+  const w = salesWindow(ctx.task.runDate);
   const fetched = await d.repos.fetch.salesFetchedDays(ctx.token.id, w.from, w.last);
   // how busy the seller is decides the days per report: the last 30 fetched days, else the per-product numbers already stored
   const recent = await d.repos.fetch.salesUnits(ctx.token.id, addDaysText(w.last, -29), w.last);
@@ -529,10 +531,13 @@ async function collectOrders(ctx: StageContext, d: StageDeps): Promise<StageOutc
   if (blank(doc.url)) return { kind: 'failed', error: 'orders report document has no download address' };
   const bytes = await d.http.getBytes(doc.url as string);
   const text = (!blank(doc.compressionAlgorithm) && doc.compressionAlgorithm === 'GZIP' ? gunzipSync(bytes) : bytes).toString('utf8');
-  const parsed = parseOrders(text, salesChannelOf(ctx.token.region)!);
-  // Amazon sometimes builds this report empty for days that do have orders (SellerQI saw it): a seller that sold the week before gets one more try
-  if (parsed.lines === 0 && p.requests < MAX_ATTEMPTS && (await d.repos.fetch.salesUnits(ctx.token.id, addDaysText(range.from, -7), addDaysText(range.from, -1))) > 0) {
-    return reRequestOrders(ctx, d, p, 'empty report');
+  const parsed = parseOrders(text, salesChannelsOf(ctx.token.region));
+  // Amazon sometimes builds this report empty (no document, or only a header) for days that do have orders (SellerQI saw it): a seller that sold in the
+  // week before OR after the range gets another try. The catch-up runs newest first, so the days after are the ones already fetched.
+  if (parsed.lines === 0 && p.requests < MAX_ATTEMPTS) {
+    const near = (await d.repos.fetch.salesUnits(ctx.token.id, addDaysText(range.from, -7), addDaysText(range.from, -1)))
+      + (await d.repos.fetch.salesUnits(ctx.token.id, addDaysText(range.to, 1), addDaysText(range.to, 7)));
+    if (near > 0) return reRequestOrders(ctx, d, p, 'empty report');
   }
   await d.repos.fetch.salesReplaceDays(ctx.token.id, range.from, range.to, parsed.days, everyDay);
   return { kind: 'done', note: `${parsed.units} units, ${parsed.lines} order lines` };
@@ -541,10 +546,10 @@ async function collectOrders(ctx: StageContext, d: StageDeps): Promise<StageOutc
 async function salesTotals(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
   const mode = salesMode(d, ctx.token);
   if (mode === 'perAsin') return { kind: 'done', note: 'per-product sales numbers' };
-  const w = salesWindow(d);
+  const w = salesWindow(ctx.task.runDate);
   const total = daysBetween(w.from, w.last).length;
   const fetched = (await d.repos.fetch.salesFetchedDays(ctx.token.id, w.from, w.last)).size;
-  await d.repos.fetch.salesDeleteBefore(ctx.token.id, ymd(addMonths(d.today(), -13)));
+  await d.repos.fetch.salesDeleteBefore(ctx.token.id, ymd(addMonths(new Date(`${w.today}T00:00:00Z`), -13)));
   if (fetched < total) return { kind: 'done', note: `catch-up: ${fetched} of ${total} days fetched; sales numbers left as they are` };
   const totals = await d.repos.fetch.salesTotals(ctx.token.id, w.from, w.today);
   if (mode === 'shadow') { // compare with what the per-product step stored, write nothing
@@ -560,6 +565,14 @@ async function salesTotals(ctx: StageContext, d: StageDeps): Promise<StageOutcom
     const note = `shadow: ${same} ASINs equal, ${differ} differ${differ ? ` (largest ${worst.asin}: stored ${worst.stored}, orders ${worst.orders})` : ''}`;
     d.log(`Sales ${ctx.token.sellerPartnerId}: ${note}`);
     return { kind: 'done', note };
+  }
+  // A year with no sales in the seller's own marketplace, while the numbers stored so far say it sold: more likely a sales-channel name that does not
+  // match this region (or a broken filter) than a real zero. Writing it would zero every product, so flag it instead (the daily email lists failed tasks).
+  if (totals.size === 0) {
+    const storedUnits = (await d.repos.feeProtector.getAllByPersonId(ctx.token.personId)).reduce((s, r) => s + (r.unitsSold ?? 0), 0);
+    if (storedUnits > 0) {
+      return { kind: 'failed', error: `orders reports show no sales in ${salesChannelsOf(ctx.token.region).join(' / ')} but the stored numbers say ${storedUnits} units sold: check the sales channel name for region ${ctx.token.region}; nothing was written` };
+    }
   }
   const r = await d.repos.feeProtector.setUnitsSold(ctx.token.personId, totals);
   return { kind: 'done', note: `sales numbers from orders: ${r.changed} of ${r.rows} rows changed` };

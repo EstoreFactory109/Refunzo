@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { daysBetween, daysPerReport, parseOrders, planRanges, salesChannelOf, chunkRange, rangeChunk } from '../../src/workers/ordersReport.js';
+import { daysBetween, daysPerReport, parseOrders, planRanges, salesChannelOf, salesChannelsOf, chunkRange, rangeChunk } from '../../src/workers/ordersReport.js';
 
 const HEAD = ['amazon-order-id', 'merchant-order-id', 'purchase-date', 'last-updated-date', 'order-status', 'fulfillment-channel', 'sales-channel', 'order-channel', 'ship-service-level', 'product-name', 'sku', 'asin', 'item-status', 'quantity', 'currency', 'item-price'];
 const row = (o: { date: string; status?: string; channel?: string; asin: string; qty: number; price?: string }) =>
@@ -25,9 +25,23 @@ describe('All Orders report parser', () => {
     ]);
   });
 
-  it('an empty report has no lines; a report without the expected columns is an error', () => {
+  it('an empty report has no lines (also a completely empty document); a report without the expected columns is an error', () => {
     expect(parseOrders(tsv(), 'amazon.com')).toMatchObject({ lines: 0, units: 0 });
+    for (const blank of ['', '   ', '\r\n\r\n']) expect(parseOrders(blank, 'amazon.com')).toMatchObject({ lines: 0, units: 0 });
     expect(() => parseOrders('a\tb\r\n1\t2', 'amazon.com')).toThrow(/expected columns/);
+  });
+
+  it('Belgium labels its orders "Amazon.com.be", not "Amazon.be" (found against live data: 380 units by Amazon, 0 before this)', () => {
+    expect(salesChannelsOf('BEL')).toEqual(['amazon.be', 'amazon.com.be']);
+    expect(salesChannelsOf('USA')).toEqual(['amazon.com']);
+    expect(salesChannelsOf('')).toEqual([]);
+    const text = tsv(
+      row({ date: '2026-11-05T10:00:00+00:00', asin: 'B1', qty: 3, channel: 'Amazon.com.be' }),
+      row({ date: '2026-11-05T11:00:00+00:00', asin: 'B1', qty: 9, channel: 'Amazon.de' }), // another marketplace of the region
+      row({ date: '2026-11-05T12:00:00+00:00', asin: 'B1', qty: 2, channel: 'Amazon.be' }),
+    );
+    expect(parseOrders(text, salesChannelsOf('BEL')).units).toBe(5);
+    expect(parseOrders(text, 'amazon.be').units).toBe(2); // a single name still works
   });
 
   it('the sales channel of a region comes from the marketplace domain', () => {
