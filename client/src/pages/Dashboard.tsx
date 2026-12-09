@@ -91,7 +91,8 @@ export default function Dashboard() {
   };
 
   const loadCreditCards = async () => {
-    if (session.isUserLoggedIn === true && session.isUserAmazonConnected === true) {
+    // people eStore Factory bills keep their card there: no "add a card" prompt here
+    if (session.isUserLoggedIn === true && session.isUserAmazonConnected === true && !session.esf) {
       const existingCards = (await api.get<PersonCreditCardGridViewModel[]>('Settings/person/cards')) ?? [];
       if (existingCards.length === 0) setShowhide('block');
     }

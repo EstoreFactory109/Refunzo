@@ -8,6 +8,8 @@ import { dashboardRoutes, feeRoutes, notificationRoutes, reportsRoutes, shipment
 import type { AppDeps } from './deps.js';
 import type { AdminDeps } from '../admin/deps.js';
 import { adminRoutes } from '../admin/routes.js';
+import { esfInternalRoutes } from '../esf/internalRoutes.js';
+import { esfSessionRoutes } from '../esf/sessionRoutes.js';
 
 /** The admin back office, served by the same app under /admin with its own session cookie and store (a customer cookie never opens an admin route). */
 export interface AdminAppOptions {
@@ -51,6 +53,11 @@ export function createApp(deps: AppDeps, opts: AppOptions): Express {
   app.disable('x-powered-by');
   app.set('trust proxy', true);
   app.use(express.raw({ type: () => true, limit: opts.bodyLimit ?? '40mb' }));
+  // eStore Factory's calls to Refunzo (service tokens, no session): mounted before the sessions so they never start one.
+  if (deps.esf) {
+    const log = (m: string) => console.log(`${new Date().toISOString()} ${m}`);
+    app.use('/internal/v1', esfInternalRoutes(deps.esf.platform, { repos: deps.repos, store: deps.esf.store, kickNewClients: deps.esf.kickNewClients, email: deps.email, log }));
+  }
   const customerSession = session({
     name: SESSION_COOKIE,
     secret: opts.sessionSecret,
@@ -78,6 +85,7 @@ export function createApp(deps: AppDeps, opts: AppOptions): Express {
   const api: Router = express.Router();
   api.use('/authentication', authenticationRoutes(deps));
   api.use('/dashboard', dashboardRoutes(deps));
+  api.use('/esf', esfSessionRoutes(deps));
   api.use('/fee', feeRoutes(deps));
   api.use('/notification', notificationRoutes(deps));
   api.use('/reports', reportsRoutes(deps));

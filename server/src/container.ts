@@ -17,6 +17,10 @@ import type { AdminDeps } from './admin/deps.js';
 import { AdminRepositories } from './admin/repositories/index.js';
 import { GridCache, RedisCacheStore } from './cache/gridCache.js';
 import { setWriteObserver } from './cache/writeObserver.js';
+import { Queue } from 'bullmq';
+import { createEsfPlatform } from './esf/platform.js';
+import { RedisEsfStore } from './esf/store.js';
+import { QUEUE_SCHEDULER } from './queues/index.js';
 
 /** Wires every real dependency from the environment (the only place that does). */
 export async function buildContainer(env: Env = getEnv()) {
@@ -36,9 +40,21 @@ export async function buildContainer(env: Env = getEnv()) {
   setWriteObserver(cache);
   const email = new EmailService({ repos, env, common: new EmailCommon(createSesTransport(env), env) });
   const lwaCredentials = await loadLwaCredentials(env);
-  const deps: AppDeps = { env, repos, email, otp: new RedisOtpStore(redis), limiter: new RedisRateLimiter(redis), lwa: new HttpLwaClient(), lwaCredentials, stripe, now: nowNaive, cache };
+  // eStore Factory (src/esf): only when ESF_BASE_URL is set
+  const esfPlatform = createEsfPlatform(env);
+  let scheduler: Queue | null = null;
+  const esf = esfPlatform ? {
+    platform: esfPlatform,
+    store: new RedisEsfStore(redis),
+    // the worker's new-client poll (src/workers/jobs.ts) picks up tokens stored in the last day and starts their first fetch
+    kickNewClients: async () => {
+      scheduler ??= new Queue(QUEUE_SCHEDULER, { connection: redis, prefix: 'refunds' });
+      await scheduler.add('new-client-poll', {}, { jobId: `esf-new-client-${Date.now()}`, removeOnComplete: true, removeOnFail: 50 });
+    },
+  } : undefined;
+  const deps: AppDeps = { env, repos, email, otp: new RedisOtpStore(redis), limiter: new RedisRateLimiter(redis), lwa: new HttpLwaClient(), lwaCredentials, stripe, now: nowNaive, cache, esf };
   const limiter = deps.limiter;
   const adminDeps: AdminDeps = { env, repos, admin, email, otp: deps.otp, limiter, now: nowNaive, cache };
-  return { env, pool, db, repos, redis, cache, email, deps, adminDeps, images, lwaCredentials, stripe, close: async () => { await redis.quit(); await pool.end(); } };
+  return { env, pool, db, repos, redis, cache, email, deps, adminDeps, images, lwaCredentials, stripe, close: async () => { await scheduler?.close(); await redis.quit(); await pool.end(); } };
 }
 export type Container = Awaited<ReturnType<typeof buildContainer>>;

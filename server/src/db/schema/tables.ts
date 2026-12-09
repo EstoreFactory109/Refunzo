@@ -407,6 +407,7 @@ export const persons = mysqlTable("Persons", {
   countryCode: varchar("CountryCode", { length: 10 }),
   mobileNumber: varchar("MobileNumber", { length: 20 }),
   passwordHash: varchar("PasswordHash", { length: 255 }),
+  sfUserId: varchar("SfUserId", { length: 36 }),
 });
 
 export const reports = mysqlTable("Reports", {

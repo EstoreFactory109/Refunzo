@@ -11,6 +11,7 @@ import { heartbeat } from './services/watchdog.js';
 import type { EngineDeps } from './workers/fetchEngine.js';
 import { Pacer } from './workers/pacer.js';
 import { TokenCache } from './workers/tokenCache.js';
+import { pushUsage } from './esf/usage.js';
 
 const c = await buildContainer();
 const { env } = c;
@@ -68,8 +69,11 @@ const engine: EngineDeps = {
 };
 const jobs: JobDeps = { repos: c.repos, email: c.email, lwa, lwaCredentials: c.lwaCredentials, state: new RedisJobState(connection), today: todayNaive, sleep, log };
 
-const workers = startWorkers({ connection, queues, jobs, engine, concurrency: { api: env.FETCH_MAX_API, reportRequest: env.FETCH_MAX_REPORT_REQUEST, reportCollect: env.FETCH_MAX_REPORT_COLLECT } });
-await registerSchedulers(queues, env.APP_TZ);
+// eStore Factory bills the commission: send it each month's reimbursements (needs ESF_BASE_URL + ESF_CLIENT_ID/SECRET)
+const esfCall = c.deps.esf?.platform.call ?? null;
+const esfUsage = esfCall ? () => pushUsage({ repos: c.repos, call: esfCall, state: jobs.state, now: () => new Date(), log }) : undefined;
+const workers = startWorkers({ connection, queues, jobs, engine, esfUsage, concurrency: { api: env.FETCH_MAX_API, reportRequest: env.FETCH_MAX_REPORT_REQUEST, reportCollect: env.FETCH_MAX_REPORT_COLLECT } });
+await registerSchedulers(queues, env.APP_TZ, { esfUsage: Boolean(esfUsage) });
 await enqueueBootJobs(queues, todayNaive());
 log('Workers started (stage-by-stage fetch)');
 
