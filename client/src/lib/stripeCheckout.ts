@@ -84,7 +84,7 @@ export function initStripeCheckout(factory: (publishableKey: string) => StripeLi
     // Stripe draws the payment element in its own iframe: only these options style it. Dark, with the app's red accent and surface colours.
     const appearance = {
       theme: 'night',
-      variables: { colorPrimary: '#e5484d', colorBackground: '#1b1b1e', colorText: '#f2f2f3', colorDanger: '#ff8387', fontFamily: 'Nunito, system-ui, sans-serif', borderRadius: '10px' },
+      variables: { colorPrimary: '#e5484d', colorBackground: '#1b202a', colorText: '#f8fafc', colorDanger: '#f2686c', fontFamily: 'Inter, Helvetica, sans-serif', borderRadius: '8px' },
     };
     elements = stripe.elements({ appearance, clientSecret });
 

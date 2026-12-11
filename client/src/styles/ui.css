@@ -7,41 +7,44 @@
  */
 
 .ux {
-  --bg: #0b0b0c;
-  --surface: #141416;
-  --surface-2: #1b1b1e;
-  --surface-3: #242428;
-  --border: #2a2a2f;
-  --border-strong: #3b3b42;
-  --text: #f2f2f3;
-  --muted: #9b9ba4;
-  --faint: #6c6c75;
+  /* Bid Bison tokens (client/src/app/theme/tokens.tsx) */
+  --bg: #0e1116;
+  --surface: #151922;
+  --surface-2: #1b202a;
+  --surface-3: #242a35;
+  --border: #2e3542;
+  --border-strong: #3a4352;
+  --text: #f8fafc;
+  --text-2: #d5dae1;
+  --muted: #9aa4b2;
+  --faint: #6f7887;
   --accent: #e5484d;
-  --accent-hover: #f0585d;
-  --accent-press: #cf3a3f;
-  --accent-soft: rgba(229, 72, 77, 0.14);
-  --accent-ring: rgba(229, 72, 77, 0.32);
-  --green: #3dd68c;
-  --green-soft: rgba(61, 214, 140, 0.14);
+  --accent-hover: #dc3e42;
+  --accent-press: #b92b31;
+  --accent-light: #f2686c;
+  --accent-soft: rgba(229, 72, 77, 0.12);
+  --accent-ring: rgba(229, 72, 77, 0.12);
+  --green: #12b76a;
+  --green-soft: rgba(18, 183, 106, 0.14);
   --amber: #f5a524;
   --amber-soft: rgba(245, 165, 36, 0.14);
-  --blue: #4c9ffe;
-  --blue-soft: rgba(76, 159, 254, 0.14);
-  --radius: 12px;
-  --radius-sm: 8px;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --blue: #2e90fa;
+  --blue-soft: rgba(46, 144, 250, 0.14);
+  --radius: 10px;
+  --radius-sm: 7.2px;
+  --shadow-sm: none;
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
   --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.6);
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --sidebar-w: 248px;
-  --sidebar-w-collapsed: 72px;
-  --topbar-h: 64px;
+  --sidebar-w: 16.5rem;
+  --sidebar-w-collapsed: 5rem;
+  --topbar-h: 4.25rem;
   color-scheme: dark;
 }
 
 .ux,
 .ux body {
-  font-family: 'Nunito', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif !important;
+  font-family: Inter, Helvetica, sans-serif !important;
 }
 html:has(body.ux), body.ux { overflow-y: auto !important; } /* the original stylesheet hides the page scroll (it scrolled inside .body-style); pages outside the app frame must scroll */
 body.ux {
@@ -184,7 +187,7 @@ body.ux {
 .ux .btn-primary:active, .ux .btn-primary:not(:disabled):not(.disabled):active { background: var(--accent-press) !important; border-color: var(--accent-press) !important; }
 .ux .btn-secondary, .ux .btn-transparent { background: transparent !important; border: 1px solid var(--border-strong) !important; color: var(--text) !important; padding: 0.5rem 1rem !important; }
 .ux .btn-secondary:hover, .ux .btn-transparent:hover { background: var(--surface-2) !important; }
-.ux .btn-danger { background: var(--accent-soft) !important; border-color: rgba(229, 72, 77, 0.4) !important; color: #ff8387 !important; }
+.ux .btn-danger { background: var(--accent-soft) !important; border-color: rgba(229, 72, 77, 0.4) !important; color: var(--accent-light) !important; }
 .ux .btn-danger:hover { background: var(--accent) !important; border-color: var(--accent) !important; color: #fff !important; }
 .ux .btn-success { background: var(--green-soft) !important; border-color: rgba(61, 214, 140, 0.4) !important; color: var(--green) !important; }
 .ux .btn-success:hover { background: var(--green) !important; border-color: var(--green) !important; color: #06130d !important; }
@@ -206,7 +209,7 @@ body.ux {
 .ux .form-control:disabled, .ux input:disabled, .ux select:disabled { opacity: 0.55; cursor: not-allowed; }
 .ux .form-control.is-invalid { border-color: var(--accent) !important; }
 .ux .form-control.is-valid { border-color: var(--green) !important; }
-.ux .invalid-feedback { display: block; color: #ff8387; font-size: 0.8rem; margin-top: 4px; } /* shown whenever rendered (the pages render it only on an error) */
+.ux .invalid-feedback { display: block; color: var(--accent-light); font-size: 0.8rem; margin-top: 4px; } /* shown whenever rendered (the pages render it only on an error) */
 .ux .custom-select { appearance: none; -webkit-appearance: none; padding-right: 2.2rem; background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1.5l5 5 5-5' fill='none' stroke='%239b9ba4' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/></svg>") !important; background-repeat: no-repeat !important; background-position: right 0.85rem center !important; }
 .ux select option { background: var(--surface-2); color: var(--text); }
 .ux label:not(.form-check-label):not(.custom-file-label) { color: var(--muted); font-weight: 600; font-size: 0.82rem; margin-bottom: 0.35rem; }
@@ -356,7 +359,7 @@ body.ux {
 .ui-chip::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .ui-chip.tone-green { background: var(--green-soft); color: var(--green); }
 .ui-chip.tone-amber { background: var(--amber-soft); color: var(--amber); }
-.ui-chip.tone-red { background: var(--accent-soft); color: #ff8387; }
+.ui-chip.tone-red { background: var(--accent-soft); color: var(--accent-light); }
 .ui-chip.tone-blue { background: var(--blue-soft); color: var(--blue); }
 .ui-chip.tone-plain::before { display: none; }
 
@@ -374,7 +377,7 @@ body.ux {
 .ui-cell-actions { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; white-space: nowrap; }
 .ux .btn.ui-icon-btn { width: 34px; height: 34px; min-width: 34px; padding: 0 !important; border-radius: 8px !important; background: transparent !important; border: 1px solid var(--border) !important; color: var(--muted) !important; }
 .ux .btn.ui-icon-btn:hover { background: var(--surface-3) !important; border-color: var(--border-strong) !important; color: #fff !important; }
-.ux .btn.ui-icon-btn.is-danger:hover { background: var(--accent-soft) !important; border-color: rgba(229, 72, 77, 0.45) !important; color: #ff8387 !important; }
+.ux .btn.ui-icon-btn.is-danger:hover { background: var(--accent-soft) !important; border-color: rgba(229, 72, 77, 0.45) !important; color: var(--accent-light) !important; }
 .ux .btn.ui-icon-btn.is-ok { color: var(--green) !important; border-color: rgba(61, 214, 140, 0.4) !important; }
 .ux .btn.ui-icon-btn.is-ok:hover { background: var(--green-soft) !important; color: var(--green) !important; }
 
@@ -385,8 +388,8 @@ body.ux {
 .ux .ui-menu .ui-menu-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text) !important; font-size: 0.875rem; font-weight: 600; text-align: left; cursor: pointer; transition: background-color 0.12s ease; }
 .ux .ui-menu .ui-menu-item i { width: 16px; text-align: center; color: var(--faint); }
 .ux .ui-menu .ui-menu-item:hover:not(:disabled), .ux .ui-menu .ui-menu-item:focus-visible { background: var(--surface-3); outline: 0; }
-.ux .ui-menu .ui-menu-item.is-danger { color: #ff8387 !important; }
-.ux .ui-menu .ui-menu-item.is-danger i { color: #ff8387; }
+.ux .ui-menu .ui-menu-item.is-danger { color: var(--accent-light) !important; }
+.ux .ui-menu .ui-menu-item.is-danger i { color: var(--accent-light); }
 .ux .ui-menu .ui-menu-item.is-danger:hover:not(:disabled) { background: var(--accent-soft); }
 .ux .ui-menu .ui-menu-item:disabled { opacity: 0.55; cursor: default; }
 .ux .ui-menu .ui-menu-item .ui-menu-tick { margin-left: auto; color: var(--accent); }
@@ -434,7 +437,7 @@ body.ux {
 .ux .ui-label { display: block; margin: 0 0 6px; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
 .ui-fieldrow { margin-bottom: 16px; }
 .ui-hint { margin-top: 6px; color: var(--faint); font-size: 0.8rem; }
-.ui-error { margin-top: 6px; color: #ff8387; font-size: 0.82rem; }
+.ui-error { margin-top: 6px; color: var(--accent-light); font-size: 0.82rem; }
 .ui-tabpanel { animation: ux-fade 0.18s ease both; }
 .ui-file-chosen { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ui-dropzone.is-over { border-color: var(--accent); background: var(--accent-soft); }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useDropdown } from '../lib/bootstrapBehaviour';
 import { Logo } from './Logo';
@@ -28,6 +28,10 @@ export interface AppShellProps {
   onPrefetch?: (to: string) => void;
   children: ReactNode;
 }
+
+/** the heading the top bar shows for the open page, so a page header with the same words can step back (see PageHeader) */
+export const ShellCrumbContext = createContext<string | undefined>(undefined);
+export const useShellCrumb = (): string | undefined => useContext(ShellCrumbContext);
 
 const readCollapsed = (key: string): boolean => { try { return window.localStorage.getItem(key) === '1'; } catch { return false; } };
 const writeCollapsed = (key: string, v: boolean) => { try { window.localStorage.setItem(key, v ? '1' : '0'); } catch { /* private window: the choice just is not remembered */ } };
@@ -97,7 +101,7 @@ export function AppShell({ sections, active, brandTo, rootLabel, crumbFor, user,
         <header className="ux-topbar">
           <div className="ux-topbar-left">
             <button type="button" className="btn ux-burger" aria-label="Open menu" aria-expanded={drawer} onClick={() => setDrawer(true)}><i className="fa fa-bars" aria-hidden="true" /></button>
-            <div className="ux-crumb">{rootLabel}{crumb && <> &nbsp;/&nbsp; <strong>{crumb}</strong></>}</div>
+            <div className="ux-crumb"><span className="ux-crumb-root">{rootLabel}</span>{crumb && <><span className="ux-crumb-sep"> &nbsp;/&nbsp; </span><strong>{crumb}</strong></>}</div>
           </div>
           <div className="ux-topbar-right">
             {topbarExtra}
@@ -119,8 +123,9 @@ export function AppShell({ sections, active, brandTo, rootLabel, crumbFor, user,
           </div>
         </header>
         <div className="ux-content" ref={content}>
-          <div className="ux-page" key={pathname}>{children}</div>
+          <div className="ux-page" key={pathname}><ShellCrumbContext.Provider value={crumb}>{children}</ShellCrumbContext.Provider></div>
         </div>
+        <footer className="ux-footer"><span>© {new Date().getFullYear()} Refunzo</span><span className="ux-footer-dot" aria-hidden="true" /><span>by eStore Factory</span></footer>
       </div>
     </div>
   );

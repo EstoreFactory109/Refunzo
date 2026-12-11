@@ -23,7 +23,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
   {
     title: 'Reconciliation', items: [
       { key: 'shipment', to: '/shipments', icon: 'fa-shipping-fast', label: 'Shipments' },
-      { key: 'lost', to: '/lost', icon: 'fa-ellipsis-h', label: 'Lost Inventory' },
+      { key: 'lost', to: '/lost', icon: 'fa-search', label: 'Lost Inventory' },
       { key: 'disposed', to: '/disposed', icon: 'fa-recycle', label: 'Disposed Inventory' },
       { key: 'missing', to: '/missing', icon: 'fa-question', label: 'Missing Inventory' },
       { key: 'damaged', to: '/damaged', icon: 'fa-house-damage', label: 'Damaged Inventory' },

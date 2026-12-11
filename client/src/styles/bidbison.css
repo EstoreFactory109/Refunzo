@@ -1,0 +1,242 @@
+/*
+ * The Bid Bison look for Refunzo, loaded LAST on both sides (customer + back office), after ui.css, so it wins.
+ * Reference: Bid-Bison client (antd 5 dark + Metronic): app/theme/tokens.tsx, GlobalStyle.tsx, the sidebar / header / card / table / badge patterns.
+ * Bid Bison draws its pages at body zoom 90%; zoom would move popovers placed from getBoundingClientRect and shorten 100vh layouts, so the same scale
+ * comes from the root font size (1rem = 14.4px) and the sizes below are written in rem: 14px text = 0.875rem -> 12.6px on screen.
+ * Tokens (colour variables) are in ui.css (.ux); everything below is shape, size, border style and the pieces that differ from the old look.
+ */
+
+html { font-size: 90%; }
+body.ux { font-size: 0.875rem; line-height: 1.5; font-weight: 400; background-color: var(--bg) !important; }
+.ux h1, .ux h2, .ux h3, .ux h4, .ux h5, .ux h6 { letter-spacing: 0; font-weight: 600; }
+.ux h2 { font-size: 1.25rem; }
+.ux a:hover { color: var(--accent-light) !important; }
+.ux ::selection { background: rgba(229, 72, 77, 0.35); color: #fff; }
+.ux :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ux hr { border-top: 1px dashed var(--border-strong); }
+.ux .small, .ux small { font-size: 0.8125rem; }
+
+/* ============================================================ shell */
+.ux-sidebar { background: var(--surface); border-right: 1px solid var(--border); }
+@media (min-width: 992px) { .ux-sidebar { border-top: 2px solid #e6332a; } }
+
+/* the logo card hangs from the top of the sidebar: only the bottom corners are round */
+.ux-brand { height: auto; min-height: 4.5rem; margin: 0 0.5rem 0.5rem; padding: 0.9rem 1.25rem; background: var(--surface); border: 1px solid var(--border); border-top: 0; border-radius: 0 0 30px 30px; box-shadow: 0 0 40px rgba(0, 0, 0, 0.4); justify-content: center; }
+.ux-sidebar.is-collapsed .ux-brand { margin: 0 0.4rem 0.5rem; padding: 0.9rem 0; border-radius: 0 0 20px 20px; }
+.ux-brand .ux-logo-icon { border-radius: 0.5rem; }
+
+.ux-nav { padding: 0.5rem 0.5rem 1rem; }
+.ux-nav-section { margin: 1.15rem 0 0.35rem; padding: 0 0.75rem; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.08em; color: var(--faint); }
+.ux-sidebar.is-collapsed .ux-nav-section { margin: 0.75rem 0.9rem; background: var(--border); }
+
+/* rows: 36px high, 7px corners all round; the open page = red 12% tint with a 3px red bar on the left, square left corners */
+.ux .ux-nav-item { box-sizing: border-box; height: auto; min-height: 2.5rem; margin: 0.25rem; padding: 0 0.5rem; gap: 0.5625rem; border-left: 0.1875rem solid transparent; border-radius: 0.75rem; color: #9aa4b2 !important; font-size: 0.875rem; font-weight: 500; transform: none !important; }
+.ux .ux-nav-item:hover { background: rgba(255, 255, 255, 0.06); color: #9aa4b2 !important; }
+.ux .ux-nav-item.is-active { background: var(--accent-soft); border-left-color: var(--accent); border-radius: 0 0.375rem 0.375rem 0; color: var(--text) !important; }
+.ux .ux-nav-item.is-active::before { display: none; }
+.ux-nav-icon { width: 1.4625rem; font-size: 1.4625rem; line-height: 1; color: #636674; }
+.ux-nav-item:hover .ux-nav-icon { color: #636674; }
+.ux .ux-nav-item.is-active .ux-nav-icon { color: var(--text); }
+.ux-sidebar.is-collapsed .ux-nav-item { justify-content: center; padding: 0; margin: 0.25rem 0.4rem; border-left-width: 0; border-radius: 0.75rem; }
+.ux-sidebar.is-collapsed .ux-nav-item.is-active { border-left-width: 0; border-radius: 0.75rem; }
+.ux-tip { background: var(--surface-3); border-radius: 0.5rem; font-weight: 500; font-size: 0.8125rem; }
+
+.ux-sidebar-foot { padding: 0.5rem; }
+.ux .ux-collapse-btn { min-height: 2.5rem; height: auto; margin: 0; border-radius: 0.75rem !important; color: #9aa4b2 !important; font-weight: 500; font-size: 0.875rem; }
+.ux .ux-collapse-btn:hover { background: rgba(255, 255, 255, 0.06) !important; transform: none; border: 0 !important; }
+.ux-collapse-btn i { width: 1.4625rem; font-size: 1.4625rem; line-height: 1; }
+
+/* the floating top bar: app background, hairline, bottom corners 20px; the page name is the heading */
+.ux-main { background: var(--bg); }
+.ux-topbar { height: var(--topbar-h); margin: 0 0.5rem; padding: 0 1.5rem; background: var(--bg); border: 1px solid var(--border); border-top: 0; border-radius: 0 0 20px 20px; }
+@media (min-width: 992px) { .ux-topbar { border-top: 2px solid #e6332a; border-radius: 0 0 20px 20px; } }
+.ux-crumb { font-size: 1.0625rem; letter-spacing: 0; color: var(--text); font-weight: 600; }
+.ux-crumb-root, .ux-crumb-sep { display: none; }
+.ux-crumb strong { font-weight: 600; font-size: 1.0625rem; }
+/* with no page name next to it the app name is the heading */
+.ux-crumb:not(:has(strong)) .ux-crumb-root { display: inline; }
+.ux .ux-user-btn { padding: 0.25rem 0.625rem 0.25rem 0.25rem !important; border-radius: 0.5rem !important; background: var(--surface) !important; border-color: var(--border) !important; }
+.ux .ux-user-btn:hover, .ux .ux-user-btn[aria-expanded='true'] { background: var(--surface-2) !important; border-color: var(--border-strong) !important; transform: none; }
+.ux-avatar { width: 2rem; height: 2rem; border-radius: 0.5rem; background: var(--accent-soft); color: var(--accent-light); font-weight: 600; }
+.ux-user-name { font-weight: 500; font-size: 0.875rem; }
+.ux-menu { border-radius: var(--radius); background: var(--surface); border-color: var(--border); }
+.ux .ux-menu a, .ux .ux-menu button { border-radius: 0.5rem; font-weight: 500; font-size: 0.875rem; }
+.ux .btn.ux-bell { border-radius: 0.5rem !important; }
+.ux-content { padding: 1.5rem; }
+.ux-page { max-width: 1680px; }
+
+.ux-footer { flex: none; display: flex; align-items: center; justify-content: center; gap: 0.6rem; padding: 0.9rem 1.5rem; color: var(--faint); font-size: 0.8125rem; }
+.ux-footer-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--border-strong); }
+
+/* ============================================================ buttons (antd: 36px, 7px corners, weight 500, no lift) */
+.ux .btn { min-height: 2.5rem; padding: 0.4rem 1.1rem !important; gap: 0.5rem; border-radius: 0.5rem !important; font-size: 0.875rem; font-weight: 500; letter-spacing: 0; background: var(--surface-2) !important; border-color: var(--border) !important; color: var(--text) !important; }
+.ux .btn:hover { background: var(--surface-3) !important; border-color: var(--border-strong) !important; transform: none !important; }
+.ux .btn:active { transform: none !important; }
+.ux .btn:focus, .ux .btn.focus { box-shadow: 0 0 0 3px rgba(229, 72, 77, 0.18) !important; }
+.ux .btn-primary { background: var(--accent) !important; border-color: var(--accent) !important; color: #fff !important; }
+.ux .btn-primary:hover { background: var(--accent-hover) !important; border-color: var(--accent-hover) !important; }
+.ux .btn-primary:active, .ux .btn-primary:not(:disabled):not(.disabled):active { background: var(--accent-press) !important; border-color: var(--accent-press) !important; }
+.ux .btn-secondary, .ux .btn-transparent { background: transparent !important; border-color: var(--border-strong) !important; }
+.ux .btn-secondary:hover, .ux .btn-transparent:hover { background: rgba(255, 255, 255, 0.06) !important; }
+.ux .btn-danger { background: var(--accent-soft) !important; border-color: rgba(229, 72, 77, 0.4) !important; color: var(--accent-light) !important; }
+.ux .btn-danger:hover { background: var(--accent) !important; border-color: var(--accent) !important; color: #fff !important; }
+.ux .btn-success { background: var(--green-soft) !important; border-color: rgba(18, 183, 106, 0.4) !important; color: var(--green) !important; }
+.ux .btn-success:hover { background: var(--green) !important; border-color: var(--green) !important; color: #04130c !important; }
+.ux .btn-link { color: var(--accent-light) !important; }
+.ux .btn-link:hover { background: var(--accent-soft) !important; color: var(--accent-light) !important; }
+.ux .btn.btn-sm { min-height: 2rem; padding: 0.25rem 0.75rem !important; font-size: 0.8125rem; border-radius: 0.5rem !important; }
+.ux .btn.btn-lg { min-height: 3rem; }
+.ux .btn .fa, .ux .btn .fas, .ux .btn i { font-size: 1.05em; }
+.ux td .btn { min-width: 2.25rem; height: 2.25rem; min-height: 0; }
+.ux .btn.ui-icon-btn, .ux .btn.ui-kebab { width: 2.25rem; height: 2.25rem; min-width: 2.25rem; min-height: 0; border-radius: 0.5rem !important; }
+.ux .btn.ui-icon-btn.is-danger:hover { color: var(--accent-light) !important; }
+.ux .btn.ui-icon-btn.is-ok:hover { color: var(--green) !important; }
+.ux .btn.ui-dot, .ux td .btn.ui-dot { min-height: 0; }
+
+/* ============================================================ forms (raised background, hairline, 7px, red ring) */
+.ux .form-control, .ux .custom-select, .ux select, .ux textarea, .ux input[type='text'], .ux input[type='email'], .ux input[type='password'], .ux input[type='number'], .ux input[type='date'], .ux input[type='search'], .ux input[type='tel'] {
+  min-height: 2.5rem; padding: 0.4rem 0.8rem; font-size: 0.875rem; background-color: var(--surface-2) !important; border: 1px solid var(--border) !important; border-radius: 0.5rem !important; color: var(--text) !important;
+}
+.ux textarea.form-control, .ux textarea { min-height: 5rem; }
+.ux .form-control:hover, .ux .custom-select:hover, .ux select:hover { border-color: var(--border-strong) !important; }
+.ux .form-control:focus, .ux .custom-select:focus, .ux select:focus, .ux textarea:focus, .ux input:focus { border-color: var(--accent) !important; box-shadow: 0 0 0 3px rgba(229, 72, 77, 0.12) !important; background-color: var(--surface-2) !important; }
+.ux .form-control::placeholder, .ux input::placeholder, .ux textarea::placeholder { color: var(--faint); }
+.ux label:not(.form-check-label):not(.custom-file-label) { color: var(--text-2); font-weight: 500; font-size: 0.875rem; }
+.ux .ui-label { font-size: 0.8125rem; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--text-2); }
+.ux .ui-field > .ui-label { font-size: 0.8125rem; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--text-2); }
+.ux .invalid-feedback, .ui-error { color: var(--accent-light); }
+.ui-hint { color: var(--faint); }
+.ux .input-group > .form-control { border-radius: 0.5rem 0 0 0.5rem !important; }
+.ux .input-group > .btn { border-radius: 0 0.5rem 0.5rem 0 !important; }
+.ux .custom-file-label { border-radius: 0.5rem !important; border-color: var(--border-strong) !important; }
+.ux .ui-select-btn { min-height: 2.5rem; border-radius: 0.5rem !important; font-weight: 400; background: var(--surface-2) !important; }
+.ux .ui-select.is-open .ui-select-btn { box-shadow: 0 0 0 3px rgba(229, 72, 77, 0.12) !important; }
+.ui-select-pop, .ui-menu, .ux .dropdown-menu { border-radius: var(--radius); background: var(--surface); border-color: var(--border-strong); }
+.ui-select-opt { font-weight: 400; border-radius: 0.5rem; }
+.ux .ui-menu .ui-menu-item { font-weight: 400; border-radius: 0.5rem; }
+.ux .ui-menu .ui-menu-item.is-danger, .ux .ui-menu .ui-menu-item.is-danger i { color: var(--accent-light) !important; }
+.ux .ui-search input { padding-left: 2.4rem; }
+.ui-search i { font-size: 1.15rem; left: 0.8rem; }
+.ui-input-icon > i.ui-lead { font-size: 1.15rem; left: 0.8rem; }
+.ux .ui-input-icon input { padding-left: 2.6rem; }
+.ui-switch-track { background: var(--surface-3); }
+
+/* ============================================================ cards (surface, hairline, 10px, flat) */
+.ux .card, .ux .card-red-border, .ux .card-grey-border, .ui-card, .ui-grid, .ui-stat, .ui-fee-tile { border-radius: 10px !important; box-shadow: none !important; border: 1px solid var(--border) !important; background: var(--surface) !important; }
+.ui-card-pad { padding: 1.25rem 1.5rem; }
+.ui-card-title { font-size: 1.0625rem; font-weight: 700; margin-bottom: 0.9rem; padding-bottom: 0.9rem; border-bottom: 1px dashed var(--border-strong); }
+.ui-page-header { margin-bottom: 1.25rem; }
+.ui-page-title { font-size: 1.3125rem; font-weight: 700; letter-spacing: 0; }
+.ui-page-sub { font-size: 0.875rem; color: var(--faint) !important; }
+.ui-toolbar { padding: 1rem 1.25rem; }
+.ui-field > .ui-label { margin-bottom: 0.4rem; }
+
+/* KPI tiles: muted label, red glyph in a soft square, number 600 */
+.ui-stat { padding: 1.1rem 1.25rem; transition: border-color 0.15s ease; }
+.ui-stat:hover { transform: none; border-color: var(--border-strong) !important; box-shadow: none !important; }
+.ui-stat-label { font-size: 0.875rem; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--muted); }
+.ui-stat-icon { display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 0.5rem; background: var(--accent-soft); color: var(--accent-light); font-size: 1.4rem; }
+.ui-stat-value { font-size: 1.75rem; font-weight: 600; letter-spacing: 0; }
+.ui-stat-cur { font-size: 1.25rem; }
+.ui-stat-foot { font-size: 0.8125rem; }
+.ui-info-btn { font-size: 1.1rem; }
+.ui-pop { border-radius: var(--radius); }
+.ui-fee-tile-label { font-size: 0.8125rem; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.ui-fee-tile-value { font-size: 1.5rem; font-weight: 600; letter-spacing: 0; }
+
+/* ============================================================ tables (raised header 600, surface cells, dashed row rule, raised hover) */
+.ui-grid { overflow: hidden; }
+.ui-grid-bar { padding: 1rem 1.25rem; border-bottom: 1px dashed var(--border-strong); }
+.ux .ui-table { font-size: 0.875rem; }
+.ux .ui-table thead th { background: var(--surface-2); color: var(--text); font-size: 0.875rem; font-weight: 600; letter-spacing: 0; text-transform: none; padding: 0.8rem 0.75rem; border-bottom: 1px solid var(--border); }
+.ux .ui-table thead tr.ui-filter-row th { background: var(--surface); }
+.ux .ui-table tbody td { padding: 0.9rem 0.75rem; background: var(--surface); border-top: 0; border-bottom: 1px dashed var(--border); }
+.ux .ui-table tbody tr:last-child td { border-bottom: 0; }
+.ux .ui-table tbody tr:hover td { background: var(--surface-2); }
+.ux .ui-table tbody tr { background: transparent; }
+.ux .ui-table tbody tr.tone-red, .ux .ui-table tbody tr.tone-yellow, .ux .ui-table tbody tr.tone-green { background: transparent; }
+.ux .ui-table tbody tr.tone-red td { background: rgba(229, 72, 77, 0.08); }
+.ux .ui-table tbody tr.tone-yellow td { background: rgba(245, 165, 36, 0.08); }
+.ux .ui-table tbody tr.tone-green td { background: rgba(18, 183, 106, 0.08); }
+.ux .ui-table tbody tr.tone-red:hover td, .ux .ui-table tbody tr.tone-yellow:hover td, .ux .ui-table tbody tr.tone-green:hover td { background: var(--surface-3); }
+.ux .ui-table th.is-sticky-r, .ux .ui-table td.is-sticky-r, .ux .ui-table th.is-sticky-l, .ux .ui-table td.is-sticky-l { background: var(--surface); }
+.ux .ui-table thead th.is-sticky-r, .ux .ui-table thead th.is-sticky-l { background: var(--surface-2); }
+.ux .ui-table tbody tr:hover td.is-sticky-r, .ux .ui-table tbody tr:hover td.is-sticky-l { background: var(--surface-2); }
+.ux .ui-table tbody tr.tone-red td.is-sticky-r, .ux .ui-table tbody tr.tone-red td.is-sticky-l { background: #231a1e; }
+.ux .ui-table tbody tr.tone-yellow td.is-sticky-r, .ux .ui-table tbody tr.tone-yellow td.is-sticky-l { background: #231f1b; }
+.ux .ui-table tbody tr.tone-green td.is-sticky-r, .ux .ui-table tbody tr.tone-green td.is-sticky-l { background: #14211f; }
+.ux .ui-table thead th.ui-group-head { letter-spacing: 0; }
+.ui-sort i { font-size: 1rem; }
+.ui-grid-foot { padding: 0.9rem 1.25rem; border-top: 1px dashed var(--border-strong); font-size: 0.8125rem; }
+.ui-grid-count { font-size: 0.8125rem; font-weight: 500; }
+.ux .ui-pager button { min-width: 2.25rem; height: 2.25rem; min-height: 0; border-radius: 0.5rem !important; font-weight: 500; font-size: 0.8125rem; }
+.ux .ui-pager button.is-current { background: var(--accent) !important; border-color: var(--accent) !important; color: #fff !important; }
+.ux .ui-page-size { min-height: 2.25rem; }
+.ui-empty i { font-size: 2.4rem; }
+.ux .table th, .ux .table td { border-top: 0; border-bottom: 1px dashed var(--border); }
+.ux .table thead th { background: var(--surface-2); color: var(--text); text-transform: none; letter-spacing: 0; font-size: 0.875rem; font-weight: 600; border-bottom: 1px solid var(--border); }
+.ui-skel { background: var(--surface-3); }
+
+/* ============================================================ badges / chips (tinted square pill, no dot) */
+.ui-chip { padding: 0.125rem 0.55rem; border-radius: 0.4rem; font-size: 0.75rem; font-weight: 600; background: var(--surface-3); color: var(--muted); }
+.ui-chip::before { display: none; }
+.ui-chip.tone-red { color: var(--accent-light); }
+.ux .badge { border-radius: 0.4rem; font-weight: 600; font-size: 0.75rem; }
+.ui-badge-count { border-radius: 0.4rem; background: var(--accent); }
+
+/* ============================================================ tabs (segmented / pills) */
+.ui-tabs { border-radius: 0.6rem; padding: 0.25rem; gap: 0.25rem; background: var(--surface); border-color: var(--border); }
+.ux .ui-tab { padding: 0.45rem 1rem; border-radius: 0.5rem; font-size: 0.875rem; font-weight: 500; }
+.ux .ui-tab.is-on { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1px rgba(229, 72, 77, 0.45); }
+.ui-tab-count { border-radius: 0.4rem; }
+.ux .nav-pills .nav-link, .ux .nav-tabs .nav-link { border-radius: 0.5rem !important; font-weight: 500; font-size: 0.875rem; }
+
+/* ============================================================ alerts, notices, modals */
+.ux .alert, .ui-alert { border-radius: 0.5rem; font-size: 0.875rem; }
+.ux .alert-danger, .ui-alert { color: #ffb3b5; }
+.ux .modal-content, .ui-modal { border-radius: 10px !important; background: var(--surface) !important; border: 1px solid var(--border) !important; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55); }
+.ui-modal-head { padding: 1.1rem 1.5rem; border-bottom: 1px dashed var(--border-strong); }
+.ui-modal-title, .ux .modal-title { font-size: 1.0625rem; font-weight: 700; }
+.ui-modal-body { padding: 1.25rem 1.5rem; }
+.ui-modal-foot { padding: 1rem 1.5rem; border-top: 1px dashed var(--border-strong); }
+.ux .ui-modal-x { border-radius: 0.5rem !important; }
+.ui-modal-backdrop { background: rgba(0, 0, 0, 0.65); }
+.ux .modal-header, .ux .modal-footer { border-color: var(--border-strong); border-style: dashed; }
+
+/* ============================================================ misc pieces */
+.ui-dropzone { border-radius: 0.5rem; border: 1px dashed var(--border-strong); background: var(--surface-2); }
+.ui-dropzone i { font-size: 1.5rem; }
+.ui-bubble { border-radius: 0.75rem; }
+.ui-howto li::before { border-radius: 0.4rem; }
+.ui-step-dot { border-radius: 0.5rem; }
+.ui-filelist li, .ui-cardlist li, .ui-skel-card { border-radius: 0.5rem; }
+.ui-status-icon { font-size: 3rem; }
+.ui-progress span { background: var(--accent); }
+
+/* ============================================================ sign-in family: one centred card (kept centred) */
+.ui-auth { background: var(--bg); }
+.ui-auth-card { border-radius: 12px; border: 1px solid var(--border); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45); padding: 2.25rem 2rem; background: var(--surface); }
+.ui-auth-title { font-size: 1.375rem; font-weight: 700; }
+.ui-auth-sub { font-size: 0.875rem; }
+.ui-auth-card .btn-block, .ui-btn-row .btn, .ux .ui-status-actions .btn { height: 2.75rem; }
+
+/* ============================================================ small screens */
+@media (max-width: 991.98px) {
+  .ux-topbar { margin: 0; border-radius: 0; border-top: 0; padding: 0 1rem; }
+  .ux-brand { margin: 0; border-radius: 0; border-left: 0; border-right: 0; box-shadow: none; }
+  .ux-content { padding: 1rem; }
+}
+
+/* a page heading that repeats the top bar's page name: screen readers only, on wide screens */
+@media (min-width: 992px) {
+  .ux .ui-page-title.is-repeat { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .ui-page-header:has(.ui-page-title.is-repeat) .ui-page-sub { margin-top: 0; }
+}
+
+/* glyph sizes: Keenicons are drawn on a 24px grid, Font Awesome on 16px */
+.ux .btn.ui-kebab i, .ux .btn.ui-icon-btn i, .ux .btn.ux-bell i { font-size: 1.35rem; }
+.ux .ux-menu i { width: 1.2rem; font-size: 1.2rem; }
+.ux .ui-menu .ui-menu-item i { width: 1.2rem; font-size: 1.2rem; }
+.ux .ui-menu-tick { font-size: 1.1rem; }
+.ui-alert i, .ux .alert i { font-size: 1.15rem; }
+.ui-copy i { font-size: 1rem; }

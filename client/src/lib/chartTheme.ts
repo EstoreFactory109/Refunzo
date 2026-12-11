@@ -1,16 +1,16 @@
 /** Chart.js settings for the dark UI, shared by the admin and the customer dashboard: flat translucent fill (no gradient), quiet grid, tooltip in the panel colours. */
 export function chartOptions() {
-  const tick = { color: '#9b9ba4', font: { family: 'Nunito, sans-serif', size: 12 } };
+  const tick = { color: '#9aa4b2', font: { family: 'Inter, Helvetica, sans-serif', size: 12 } };
   return {
     responsive: true, maintainAspectRatio: false,
     interaction: { mode: 'index' as const, intersect: false },
     plugins: {
       legend: { display: false },
-      tooltip: { backgroundColor: '#1b1b1e', borderColor: '#3b3b42', borderWidth: 1, titleColor: '#f2f2f3', bodyColor: '#c9c9d0', padding: 10, displayColors: false },
+      tooltip: { backgroundColor: '#1b202a', borderColor: '#3a4352', borderWidth: 1, titleColor: '#f8fafc', bodyColor: '#d5dae1', padding: 10, displayColors: false },
     },
     scales: {
-      x: { grid: { display: false }, border: { color: '#2a2a2f' }, ticks: tick },
-      y: { beginAtZero: true, grid: { color: '#2a2a2f' }, border: { display: false }, ticks: tick },
+      x: { grid: { display: false }, border: { color: '#2e3542' }, ticks: tick },
+      y: { beginAtZero: true, grid: { color: '#2e3542' }, border: { display: false }, ticks: tick },
     },
   };
 }
