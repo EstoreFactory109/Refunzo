@@ -59,6 +59,9 @@ a { text-decoration: none; }
 .rf-splash-powered svg { width: 170px; height: auto; }
 .rf-splash-powered path:nth-child(1) { fill: #E43028; }
 .rf-splash-powered path:nth-child(2) { fill: #005090; }
+.rf-startup { position: fixed; inset: 0; z-index: 3000; background: var(--bg); transition: opacity .4s ease; }
+.rf-startup.is-fading { opacity: 0; pointer-events: none; }
+.rf-startup .rf-splash { min-height: 100%; height: 100%; }
 .rf-splash-caption { margin: 0; color: var(--muted); font-size: 14px; text-align: center; }
 @keyframes rf-logo-draw {
   0% { fill: #0E1116; stroke: #E5484D; stroke-dashoffset: 1; animation-timing-function: cubic-bezier(0.45, 0, 0.25, 1); }
