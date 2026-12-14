@@ -19,7 +19,7 @@
   <style>
     body { zoom: 90%; background: #0E1116; }
     /* Boot splash: a static copy of <BrandSplash/> (src/ui/BrandSplash.tsx, styles in refunzo.css .rf-splash); inlined because it must show before any CSS file loads. Keep the two in step. */
-    #boot-loader { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px 16px; box-sizing: border-box; background: #0E1116; }
+    #boot-loader { position: fixed; inset: 0; z-index: 3000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px 16px; box-sizing: border-box; background: #0E1116; }
     #boot-loader .boot-logo { width: min(100%, 460px); height: auto; overflow: visible; }
     #boot-loader .boot-logo path { stroke-dasharray: 1; paint-order: stroke fill; stroke: #E5484D; stroke-width: 12; animation: boot-draw 3s infinite; }
     #boot-loader .boot-powered { display: flex; flex-direction: column; align-items: center; gap: 8px; color: #9AA4B2; font: 500 12px/1 Inter, Helvetica, sans-serif; letter-spacing: .08em; text-transform: uppercase; }

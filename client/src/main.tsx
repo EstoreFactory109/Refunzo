@@ -9,6 +9,7 @@ import { prefetchOne } from './lib/prefetch';
 import { appLoaders } from './routeLoaders';
 import { adminLoaders } from './admin/routeLoaders';
 import { applyTheme } from './app/theme/tokens';
+import { StartupSplash } from './ui/StartupSplash';
 
 /**
  * Both sides share one look, Bid-Bison's (docs/BIDBISON_UI_SPEC.md): the Metronic stylesheets come from index.html, the rest (antd theme,
@@ -31,6 +32,7 @@ function start() {
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       <Root pathname={window.location.pathname} />
+      <StartupSplash />
     </React.StrictMode>,
   );
 }
