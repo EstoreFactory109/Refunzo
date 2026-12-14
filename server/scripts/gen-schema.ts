@@ -209,6 +209,31 @@ const PORT_ADDITIONS: { table: string; prop: Prop; col: Omit<Col, 'table' | 'id'
 ];
 /** Unique keys the port adds (besides PRIMARY KEY and the identity columns). */
 const PORT_UNIQUE_KEYS: Record<string, string[]> = { Persons: ['SfUserId'] };
+/** Plain indexes the port adds (sql/migrations/008_page_indexes.sql: what the pages filter by). Keep the two in step (test/db/schemaGenerated.test.ts checks it). */
+const PORT_INDEXES: Record<string, [name: string, columns: string][]> = {
+  BackendShipments: [['ix_person_active_saved', 'PersonId, IsActive, CaseLastSavedOn'], ['ix_token_active_saved', 'PersonTokenId, IsActive, CaseLastSavedOn'], ['ix_active_saved', 'IsActive, CaseLastSavedOn'], ['ix_person_shipment', 'PersonId, ShipmentId(64)']],
+  BackendLostInventory: [['ix_person_active_saved', 'PersonId, IsActive, CaseLastSavedOn'], ['ix_token_active_saved', 'PersonTokenId, IsActive, CaseLastSavedOn'], ['ix_active_saved', 'IsActive, CaseLastSavedOn']],
+  BackendDamagedInventory: [['ix_person_active_saved', 'PersonId, IsActive, CaseLastSavedOn'], ['ix_token_active_saved', 'PersonTokenId, IsActive, CaseLastSavedOn'], ['ix_active_saved', 'IsActive, CaseLastSavedOn']],
+  BackendDisposedInventory: [['ix_person_active_saved', 'PersonId, IsActive, CaseLastSavedOn'], ['ix_token_active_saved', 'PersonTokenId, IsActive, CaseLastSavedOn'], ['ix_active_saved', 'IsActive, CaseLastSavedOn']],
+  BackendMissingInventory: [['ix_person_active_saved', 'PersonId, IsActive, CaseLastSavedOn'], ['ix_token_active_saved', 'PersonTokenId, IsActive, CaseLastSavedOn'], ['ix_active_saved', 'IsActive, CaseLastSavedOn']],
+  BackendUnderpaid: [['ix_person_active_saved', 'PersonId, IsActive, CaseLastSavedOn'], ['ix_token_active_saved', 'PersonTokenId, IsActive, CaseLastSavedOn'], ['ix_active_saved', 'IsActive, CaseLastSavedOn']],
+  BackendFees: [['ix_person_active_saved', 'PersonId, IsActive, CaseLastSavedOn'], ['ix_token_active_saved', 'PersonTokenId, IsActive, CaseLastSavedOn'], ['ix_active_saved', 'IsActive, CaseLastSavedOn']],
+  AllShipments: [['ix_person_active_shipment', 'PersonId, IsActive, ShipmentId(64)']],
+  ShipmentItems: [['ix_person_shipment_active', 'PersonId, ShipmentId(64), IsActive']],
+  ShipmentAdjustments: [['ix_item_active_modified', 'ShipmentItemId, IsActive, ModifiedOn']],
+  ShipmentUploads: [['ix_allshipment_active', 'AllShipmentId, IsActive'], ['ix_shipment_active', 'ShipmentId(64), IsActive']],
+  FeeProtector: [['idx_fee_person_asin', 'PersonId, ASIN(100)']],
+  ListingItems: [['ix_person_fnsku_asin', 'PersonId, FnSKU(64), ASIN(16)'], ['ix_person_shipment', 'PersonId, ShipmentId(64)']],
+  Reports: [['ix_person_active', 'PersonId, IsActive'], ['ix_token_active', 'PersonTokenId, IsActive']],
+  Notifications: [['ix_person_active_dismissed', 'PersonId, IsActive, IsDismissed']],
+  BackendNotifications: [['ix_active_dismissed_date', 'IsActive, IsDismissed, NotificationDate']],
+  Tickets: [['ix_person_active', 'PersonId, IsActive'], ['ix_active_archived_created', 'IsActive, IsArchivedByAdmin, CreatedOn']],
+  TicketDetails: [['ix_ticket_active_created', 'TicketId, IsActive, CreatedOn']],
+  PersonTokens: [['ix_person_active', 'PersonId, IsActive']],
+  PersonCreditCards: [['ix_person_active', 'PersonId, IsActive']],
+  Persons: [['ix_email', 'Email']],
+  BackendPersonsTokensAccess: [['ix_backend_active', 'BackendPersonId, IsActive']],
+};
 /**
  * Model properties the Refunds .NET model lacks although the live DB has the column (the admin tool's BackendPersons model declares them).
  * The admin tool needs IsAdmin to decide who may manage token access.
@@ -272,6 +297,7 @@ for (const m of models) {
   for (const c of cols) if (c.identity) lines.push(`  UNIQUE KEY \`UX_${m.table}_${c.name}\` (\`${c.name}\`)`);
   for (const name of PORT_UNIQUE_KEYS[m.table] ?? []) lines.push(`  UNIQUE KEY \`UX_${m.table}_${name}\` (\`${name}\`)`);
   if (caseStatusTables.has(m.table)) lines.push('  KEY `index_casestatus` (`CaseStatus`)');
+  for (const [name, cols] of PORT_INDEXES[m.table] ?? []) lines.push(`  KEY \`${name}\` (${cols.split(', ').map((c) => c.replace(/^(\w+)/, '`$1`')).join(', ')})`);
   ddl += `CREATE TABLE \`${m.table}\` (\n${lines.join(',\n')}\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;\n\n`;
 }
 writeFileSync('sql/schema.mysql.sql', ddl);

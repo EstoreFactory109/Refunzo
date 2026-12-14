@@ -4,7 +4,8 @@ import { roundHalfEven, truncToInt } from '../../common/dotnetMath.js';
 import { ZERO_GUID } from '../../db/csharpDefaults.js';
 import { tableMeta } from '../../db/schema/meta.js';
 import type { Repositories } from '../../repositories/index.js';
-import { dbNum, rawRows, type RepoDeps } from '../../repositories/support.js';
+import type { RepoDeps } from '../../repositories/support.js';
+import { allTableFigures } from '../../repositories/dashboardFigures.js';
 import { newAdminDashboardDataViewModel, type AdminDashboardDataViewModel, type AdminDashboardRequestViewModel } from '../models/viewModels.js';
 import type { AdminCoreRepos } from './index.js';
 import { SCOPE_ALL, scopeRawSql, type AdminScope } from '../scope.js';
@@ -21,9 +22,6 @@ const T = {
 type TableKey = keyof typeof T;
 /** The order every C# sum of DashboardDatabase adds the seven tables in (floating point addition is not associative: the order is part of the result). */
 const ORDER: TableKey[] = ['shipments', 'lost', 'disposed', 'missing', 'damaged', 'underpaid', 'fee'];
-const tbl = (name: string): SQL => sql.raw(`\`${name}\``); // table names are the trusted constants above
-/** string.IsNullOrWhiteSpace(x) == false as EF translates it; RTRIM makes MySQL ignore trailing spaces like SQL Server. */
-const notBlank = (col: string): SQL => sql.raw(`(${col} IS NOT NULL AND RTRIM(${col}) <> '')`);
 
 /**
  * DashboardDatabase of the admin tool: the same seven Backend* tables and figures as the customer dashboard, but for any client (or all of them):
@@ -33,34 +31,6 @@ const notBlank = (col: string): SQL => sql.raw(`(${col} IS NOT NULL AND RTRIM(${
  */
 export class AdminDashboardRepository {
   constructor(protected readonly deps: RepoDeps, protected readonly repos: Repositories, protected readonly core: AdminCoreRepos) {}
-
-  /** `(from s ... select s.ExpectedAmount).Sum() ?? 0.0` */
-  private async sumNullable(table: string, col: string, scope: SQL): Promise<number> {
-    const r = await rawRows<{ v: unknown }>(this.deps.db, sql`SELECT SUM(${sql.raw(col)}) AS v FROM ${tbl(table)} WHERE ${scope}`);
-    const v = r[0]?.v;
-    return v === null || v === undefined ? 0.0 : dbNum(v);
-  }
-  /** `select s.ReimbursedAmount ?? 0.0).Sum()` */
-  private async sumReimbursed(table: string, scope: SQL): Promise<number> {
-    const r = await rawRows<{ v: unknown }>(this.deps.db, sql`SELECT COALESCE(SUM(COALESCE(ReimbursedAmount, 0)), 0) AS v FROM ${tbl(table)} WHERE ${scope}`);
-    return dbNum(r[0]!.v);
-  }
-  /** `select 1).Sum()` */
-  private async countRows(table: string, scope: SQL): Promise<number> {
-    const r = await rawRows<{ v: unknown }>(this.deps.db, sql`SELECT COUNT(*) AS v FROM ${tbl(table)} WHERE ${scope}`);
-    return dbNum(r[0]!.v);
-  }
-  /** Sum over the seven tables in C# order. */
-  private async sumAll(scope: SQL): Promise<number> {
-    let total = 0;
-    let first = true;
-    for (const k of ORDER) {
-      const v = await this.sumReimbursed(T[k], scope);
-      total = first ? v : total + v;
-      first = false;
-    }
-    return total;
-  }
 
   /**
    * Windows: ExpectedRefund uses CreatedOn, every other figure CaseLastSavedOn (rows without a case save time never count). Money is cast with
@@ -84,27 +54,38 @@ export class AdminDashboardRepository {
     const created = sql`ExpectedAmount >= 0 AND CreatedOn >= ${start} AND CreatedOn <= ${end}`;
     const saved = sql`CaseLastSavedOn IS NOT NULL AND CaseLastSavedOn >= ${start} AND CaseLastSavedOn <= ${end}`;
 
+    const f = await allTableFigures(this.deps.db, T, base, created, saved); // every table at once (was 28 + 7 x months queries in a row)
+    /** Sum over the seven tables in C# order. */
+    const sumAll = (pick: (k: TableKey) => number): number => {
+      let total = 0;
+      let first = true;
+      for (const k of ORDER) {
+        const v = pick(k);
+        total = first ? v : total + v;
+        first = false;
+      }
+      return total;
+    };
+
     const er = result.expectedRefund;
-    const rounded = async (k: TableKey) => truncToInt(roundHalfEven(await this.sumNullable(T[k], 'ExpectedAmount', sql`${base} AND ${created}`)));
-    er.shipments = await rounded('shipments');
-    er.lost = await rounded('lost');
-    er.disposed = await rounded('disposed');
-    er.missing = await rounded('missing');
-    er.damaged = await rounded('damaged');
-    er.underpaid = await rounded('underpaid');
-    er.fee = await rounded('fee');
+    const rounded = (k: TableKey) => truncToInt(roundHalfEven(f[k].expected ?? 0.0));
+    er.shipments = rounded('shipments');
+    er.lost = rounded('lost');
+    er.disposed = rounded('disposed');
+    er.missing = rounded('missing');
+    er.damaged = rounded('damaged');
+    er.underpaid = rounded('underpaid');
+    er.fee = rounded('fee');
     er.total = er.shipments + er.lost + er.damaged + er.disposed + er.missing + er.underpaid + er.fee;
 
-    // the original compares `CaseStatus == "Open"`, which SQL Server evaluates ignoring case and trailing spaces
-    const open = sql`${base} AND RTRIM(CaseStatus) = 'Open' AND ${saved}`;
+    // the original compares `CaseStatus == "Open"`, which SQL Server evaluates ignoring case and trailing spaces (tableFigures: RTRIM)
     result.openCases = 0;
-    for (const k of ORDER) result.openCases += await this.countRows(T[k], open);
+    for (const k of ORDER) result.openCases += f[k].open;
 
-    result.totalReimbursements = truncToInt(roundHalfEven(await this.sumAll(sql`${base} AND ${saved}`)));
+    result.totalReimbursements = truncToInt(roundHalfEven(sumAll((k) => f[k].reimbursed)));
 
-    const withCase = sql`${base} AND ${notBlank('CaseId')} AND ${saved}`;
     result.totalCases = 0;
-    for (const k of ORDER) result.totalCases += await this.countRows(T[k], withCase);
+    for (const k of ORDER) result.totalCases += f[k].withCase;
 
     const graph = new Map<string, { y: number; m: number; value: number }>();
     const sy = viewModel.startDate.getUTCFullYear(), ey = viewModel.endDate.getUTCFullYear();
@@ -114,8 +95,7 @@ export class AdminDashboardRepository {
       for (let m = mStart; m <= mEnd; m++) {
         const key = `${y}-${m}`;
         if (graph.has(key)) continue;
-        const value = await this.sumAll(sql`${base} AND ${saved} AND MONTH(CaseLastSavedOn) = ${m} AND YEAR(CaseLastSavedOn) = ${y}`);
-        graph.set(key, { y, m, value });
+        graph.set(key, { y, m, value: sumAll((k) => f[k].months.get(key) ?? 0) });
       }
     }
     result.chartLables = [];

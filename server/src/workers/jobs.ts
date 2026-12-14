@@ -3,6 +3,7 @@
  *   daily-plan    <- WindowsBackgroundService main loop   (now src/workers/fetchEngine.ts planDay: the day's stage tasks)
  *   new-client    <- NewClientThreadProc                  (every 30 minutes)
  *   weekly-status <- WeeklyStatusEmailThreadProc          (Mondays)
+ *   monthly-report   (new) the monthly PDF report to every active client (MONTHLY_REPORT_CRON, the 6th)
  */
 import { guidEq } from '../common/guid.js';
 import type { PersonTokens } from '../db/schema/entities.js';
@@ -12,6 +13,7 @@ import type { Repositories } from '../repositories/index.js';
 import type { LwaClient } from '../integrations/lwa.js';
 import { toLowerNet } from '../common/titleCase.js';
 import { initialTasks } from './stages.js';
+import { previousMonth, type ReportPeriod } from '../services/monthlyReport/index.js';
 
 /** Set-valued memory that survives restarts (the original kept these lists in process memory). */
 export interface JobState {
@@ -126,4 +128,44 @@ export async function weeklyStatus(d: JobDeps): Promise<void> {
     await email.sendWeeklyEmailForNonCCClients(per);
     await d.sleep(1000);
   }
+}
+
+/**
+ * The monthly report: each active client with an Amazon account gets the PDF of the month before. A client is marked in JobState only once the
+ * mail went out, so a re-run (a restart, a retry, a manual run) sends to nobody twice and retries only the ones that failed. Failures are reported
+ * to the ops recipients.
+ */
+export async function monthlyReport(d: JobDeps, o: { period?: ReportPeriod; personIds?: string[]; to?: string; force?: boolean } = {}): Promise<{ period: string; sent: number; failed: number; skipped: number }> {
+  const period = o.period ?? previousMonth(d.today());
+  const sentKey = `monthly-report:${period.key}`;
+  const all = await d.repos.monthlyReport.recipients();
+  const wanted = o.personIds?.map((p) => p.toLowerCase());
+  const people = wanted ? all.filter((p) => wanted.includes(p.id)) : all;
+  d.log(`Monthly report ${period.key}: ${people.length} client(s)`);
+  let sent = 0, skipped = 0;
+  const failed: string[] = [];
+  for (const p of people) {
+    if (!o.force && !o.to && (await d.state.has(sentKey, p.id))) { skipped++; continue; }
+    let r: Awaited<ReturnType<typeof d.email.sendClientMonthlyReportEmail>>;
+    try {
+      r = await d.email.sendClientMonthlyReportEmail(p.id, period, o.to ? { to: o.to } : {});
+    } catch (exc) {
+      r = { status: 'failed', error: exc instanceof Error ? exc.message : String(exc) }; // e.g. a query or the PDF failed: the others still go out
+    }
+    if (r.status === 'disabled') { d.log('Monthly report: EMAIL_TOGGLE_SendClientMonthlyReportEmail (or IS_EMAIL_SEND) is off; nothing sent'); return { period: period.key, sent, failed: 0, skipped: people.length }; }
+    if (r.status === 'sent') {
+      sent++;
+      if (!o.to) await d.state.add(sentKey, p.id, 40 * 86400); // a test send to another address does not count as the client's
+    } else if (r.status === 'failed') {
+      failed.push(`${p.name} <${p.email}>: ${r.error ?? 'unknown error'}`);
+      d.log(`Monthly report for ${p.name} failed: ${r.error ?? ''}`);
+    } else skipped++;
+    await d.sleep(1000);
+  }
+  d.log(`Monthly report ${period.key}: ${sent} sent, ${failed.length} failed, ${skipped} skipped`);
+  if (failed.length) {
+    await d.email.sendOpsAlert(`Monthly report ${period.key}: ${failed.length} failed`,
+      `The monthly report for ${period.label} could not be sent to:<br>${failed.map((f) => f.replace(/&/g, '&amp;').replace(/</g, '&lt;')).join('<br>')}<br><br>Run the monthly-report job again to retry only these.`);
+  }
+  return { period: period.key, sent, failed: failed.length, skipped };
 }

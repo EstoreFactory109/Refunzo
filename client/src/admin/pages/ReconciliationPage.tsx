@@ -92,7 +92,7 @@ export default function ReconciliationPage({ config }: { config: ReconConfig }) 
   // The server searches, filters, sorts and pages the rows of every client the user may see. The client / merchant selects are pre-filters it applies (OnReadData: client + merchant,
   // else client, else everybody - a merchant alone is ignored); the grid's own search / filters / sort / page ride along.
   const grid = useServerGrid<ReconRow>({
-    path: `${config.controller}/grid/view/model`, get, what: 'Loading the grid',
+    path: `${config.controller}/grid/view/model`, get, what: 'Loading the grid', enabled: pick.ready, // one request, with the final client / merchant
     params: { personId: guidEq(pick.clientId, ZERO_GUID) ? undefined : pick.clientId, personTokenId: guidEq(pick.merchantId, ZERO_GUID) ? undefined : pick.merchantId },
   });
   const load = () => grid.reload();

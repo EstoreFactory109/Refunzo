@@ -52,7 +52,7 @@ export default function Dashboard() {
   const [dataReady, setDataReady] = useState(false);
 
   useEffect(() => {
-    if (!pick.loaded || startDate === '' || endDate === '') return;
+    if (!pick.ready || startDate === '' || endDate === '') return;
     let cancelled = false;
     void (async () => {
       setIsLoading(true);
@@ -79,12 +79,12 @@ export default function Dashboard() {
       }
     })();
     return () => { cancelled = true; };
-  }, [pick.loaded, pick.clientId, pick.merchantId, startDate, endDate]);
+  }, [pick.ready, pick.clientId, pick.merchantId, startDate, endDate]);
 
   // The Blazorise LineChart (aspect ratio 5), cleared and refilled whenever the data was loaded; its code loads in the background.
   const { chartEl, ready: chartReady } = useEarningsChart(true, viewModel.chartLables, viewModel.chartDataPoints);
   /** nothing is known yet: placeholders instead of zeros */
-  const waiting = !dataReady && (isLoading || !pick.loaded);
+  const waiting = !dataReady && (isLoading || !pick.ready);
 
   /** The currency symbol: of the chosen merchant; for "All Merchants" only when the client has exactly one. */
   const currency = (): string => {

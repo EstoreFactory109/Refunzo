@@ -65,7 +65,13 @@ export function useClientMerchant(enabled = true) {
 
   const setClientId = useCallback((id: string) => session.set({ selectedClientId: id, selectedMerchantId: ZERO_GUID }), [session]);
   const setMerchantId = useCallback((id: string) => session.set({ selectedMerchantId: id }), [session]);
-  return { clients, merchants, clientId, merchantId, setClientId, setMerchantId, loaded, error };
+  /**
+   * clientId / merchantId are final: the lists have loaded, OR the answer is already known without them - an IsAdmin user on "All Clients" (always in their list)
+   * stays on "All Clients" + "All Merchants" (no merchant belongs to "All Clients"). Pages ask for their data once this is true, so that common case does not wait
+   * for the pick lists first, and no page asks twice (once before and once after the lists arrive).
+   */
+  const ready = loaded || (enabled && session.isAdmin && guidEq(session.selectedClientId, ZERO_GUID));
+  return { clients, merchants, clientId, merchantId, setClientId, setMerchantId, loaded, ready, error };
 }
 
 /**

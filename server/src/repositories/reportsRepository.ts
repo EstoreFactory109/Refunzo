@@ -14,6 +14,7 @@ import {
   type CasesGridViewModel, type ClientEmailCasesSummary, type DashboardDataRequestModel, type DashboardDataViewModel, type ReportsGridViewModel,
 } from '../models/viewModels.js';
 import { dbDate, dbNum, rawRows, type RepoDeps } from './support.js';
+import { allTableFigures } from './dashboardFigures.js';
 import { NEW_LINE, splitLines } from './importSupport.js';
 import type { Repositories } from './index.js';
 
@@ -156,15 +157,16 @@ export class ReportsRepository extends CommonRepository<Reports> {
       { table: T.underpaid, type: 4, source: 'Underpaid Reimbursements', discrepancy: 'AmountPerUnitActual' },
       { table: T.fee, type: 5, source: 'Fees', discrepancy: 'DifferenceInFees' },
     ];
-    const all: CasesGridViewModel[] = [];
-    for (const s of sources) {
-      const rows = await rawRows<Record<string, unknown>>(this.deps.db, sql`
+    // the seven tables at once; concatenated afterwards in the same source order as before
+    const perSource = await Promise.all(sources.map((s) => rawRows<Record<string, unknown>>(this.deps.db, sql`
         SELECT Id, Region, PersonTokenId, COALESCE(CaseId, '') AS CaseId, COALESCE(${sql.raw(s.discrepancy)}, 0) AS Discrepancy,
                COALESCE(ExpectedAmount, 0) AS Expected, COALESCE(ReimbursedAmount, 0) AS Reimbursed, COALESCE(CaseStatus, '') AS CaseStatus, CaseLastSavedOn
         FROM ${id(s.table)}
         WHERE PersonId = ${pid} AND IsActive = 1 AND ${notBlank('CaseId')}
-        ORDER BY Id`);
-      for (const r of rows) {
+        ORDER BY Id`)));
+    const all: CasesGridViewModel[] = [];
+    for (const [i, s] of sources.entries()) {
+      for (const r of perSource[i]!) {
         all.push(newCasesGridViewModel({
           id: String(r.Id), region: r.Region as string, personTokenId: String(r.PersonTokenId), caseUrlDomain: '', caseId: String(r.CaseId), caseType: s.type,
           caseSource: s.source, discrepancy: dbNum(r.Discrepancy), expected: dbNum(r.Expected), reimbursed: dbNum(r.Reimbursed), caseStatus: String(r.CaseStatus),
@@ -181,14 +183,8 @@ export class ReportsRepository extends CommonRepository<Reports> {
     }));
   }
 
-  // ------------------------------------------------------------------ dashboard helpers (each is one SQL aggregate, like the EF queries)
+  // ------------------------------------------------------------------ e-mail summary helpers (each is one SQL aggregate, like the EF queries; the dashboard uses dashboardFigures.ts)
 
-  /** `(from s in T where <scope> select s.<col>).Sum() ?? 0.0` for a nullable double column: SUM is NULL when no row matches. */
-  private async sumNullable(table: string, col: string, scope: SQL): Promise<number> {
-    const r = await rawRows<{ v: unknown }>(this.deps.db, sql`SELECT SUM(${sql.raw(col)}) AS v FROM ${id(table)} WHERE ${scope}`);
-    const v = r[0]?.v;
-    return v === null || v === undefined ? 0.0 : dbNum(v);
-  }
   /** `select s.ReimbursedAmount ?? 0.0).Sum()`. */
   private async sumReimbursed(table: string, scope: SQL): Promise<number> {
     const r = await rawRows<{ v: unknown }>(this.deps.db, sql`SELECT COALESCE(SUM(COALESCE(ReimbursedAmount, 0)), 0) AS v FROM ${id(table)} WHERE ${scope}`);
@@ -219,33 +215,32 @@ export class ReportsRepository extends CommonRepository<Reports> {
     const end = toMySqlDateTime(viewModel.endDate);
     const created = sql`CreatedOn >= ${start} AND CreatedOn <= ${end}`;
     const saved = sql`CaseLastSavedOn IS NOT NULL AND CaseLastSavedOn >= ${start} AND CaseLastSavedOn <= ${end}`;
+    const f = await allTableFigures(this.deps.db, T, base, created, saved); // every table at once (was 28 + 7 x months queries in a row)
     let expectedSum = 0; // unrounded total of the expected amounts, for the success ratio
-    const rounded = async (k: TableKey) => {
-      const v = await this.sumNullable(T[k], 'ExpectedAmount', sql`${base} AND ${created}`);
+    const rounded = (k: TableKey) => {
+      const v = f[k].expected ?? 0.0;
       expectedSum += v;
       return truncToInt(roundHalfEven(v));
     };
 
     const er = result.expectedRefund;
-    er.shipments = await rounded('shipments');
-    er.lost = await rounded('lost');
-    er.damaged = await rounded('damaged');
-    er.disposed = await rounded('disposed');
-    er.missing = await rounded('missing');
-    er.underpaid = await rounded('underpaid');
-    er.fee = await rounded('fee');
+    er.shipments = rounded('shipments');
+    er.lost = rounded('lost');
+    er.damaged = rounded('damaged');
+    er.disposed = rounded('disposed');
+    er.missing = rounded('missing');
+    er.underpaid = rounded('underpaid');
+    er.fee = rounded('fee');
     er.total = er.shipments + er.lost + er.damaged + er.disposed + er.missing + er.underpaid + er.fee;
 
-    // NOTE: the original text compares CaseStatus with `= N'Open'`, which ignores case and trailing spaces in SQL Server
-    const open = sql`${base} AND RTRIM(CaseStatus) = 'Open' AND ${saved}`;
+    // NOTE: the original text compares CaseStatus with `= N'Open'`, which ignores case and trailing spaces in SQL Server (tableFigures: RTRIM)
     result.openCases = 0;
-    for (const k of ORDER_MAIN) result.openCases += await this.countRows(T[k], open);
+    for (const k of ORDER_MAIN) result.openCases += f[k].open;
 
-    const savedScope = sql`${base} AND ${saved}`;
     let reimbursed = 0;
     let first = true;
     for (const k of ORDER_MAIN) {
-      const v = await this.sumReimbursed(T[k], savedScope);
+      const v = f[k].reimbursed;
       reimbursed = first ? v : reimbursed + v;
       first = false;
     }
@@ -253,9 +248,8 @@ export class ReportsRepository extends CommonRepository<Reports> {
     // fix #19: money recovered / money expected, as a whole percentage (0 when nothing is expected; the original never set it)
     result.averageSuccessRatio = expectedSum > 0 ? truncToInt(roundHalfEven((reimbursed / expectedSum) * 100)) : 0;
 
-    const withCase = sql`${base} AND ${notBlank('CaseId')} AND ${saved}`;
     result.totalCases = 0;
-    for (const k of ORDER_CASES_AND_MONTHS) result.totalCases += await this.countRows(T[k], withCase);
+    for (const k of ORDER_CASES_AND_MONTHS) result.totalCases += f[k].withCase;
 
     const graph = new Map<string, { y: number; m: number; value: number }>();
     const sy = viewModel.startDate.getUTCFullYear(), ey = viewModel.endDate.getUTCFullYear();
@@ -263,15 +257,14 @@ export class ReportsRepository extends CommonRepository<Reports> {
       const mStart = y === sy ? viewModel.startDate.getUTCMonth() + 1 : 1;
       const mEnd = y === ey ? viewModel.endDate.getUTCMonth() + 1 : 12;
       for (let m = mStart; m <= mEnd; m++) {
-        const monthScope = sql`${base} AND ${saved} AND MONTH(CaseLastSavedOn) = ${m} AND YEAR(CaseLastSavedOn) = ${y}`; // fix #19: within the chosen days too
+        const key = `${y}-${m}`; // fix #19: within the chosen days too (the month sums only count saves inside the window)
         let cur = 0;
         let firstTable = true;
         for (const k of ORDER_CASES_AND_MONTHS) {
-          const v = await this.sumReimbursed(T[k], monthScope);
+          const v = f[k].months.get(key) ?? 0;
           cur = firstTable ? v : cur + v;
           firstTable = false;
         }
-        const key = `${y}-${m}`;
         if (!graph.has(key)) graph.set(key, { y, m, value: cur });
       }
     }

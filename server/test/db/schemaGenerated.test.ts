@@ -98,6 +98,18 @@ describe('schema consistency', () => {
     expect(ddl.match(/KEY `index_casestatus` \(`CaseStatus`\)/g)).toHaveLength(7);
     expect(ddl).toMatch(/`ReadableTicketId` INT NOT NULL AUTO_INCREMENT/);
   });
+  it('every index of migration 008 (the page indexes) is in the DDL, on the same table and columns', () => {
+    const ddl = readFileSync('sql/schema.mysql.sql', 'utf8');
+    const migration = readFileSync('sql/migrations/008_page_indexes.sql', 'utf8');
+    const calls = [...migration.matchAll(/CALL refunds_add_index\('(\w+)',\s*'(\w+)',\s*'([^']+)'\);/g)];
+    expect(calls.length).toBe(41);
+    for (const [, table, name, cols] of calls) {
+      const body = ddl.slice(ddl.indexOf(`CREATE TABLE \`${table}\``));
+      const create = body.slice(0, body.indexOf(';'));
+      const expected = cols!.split(', ').map((c) => c.replace(/^(\w+)/, '`$1`')).join(', ');
+      expect(create, `${table}.${name}`).toContain(`KEY \`${name}\` (${expected})`);
+    }
+  });
   it('seed has the 23 live AmazonRegions rows', () => {
     const seed = readFileSync('sql/seed.amazon_regions.sql', 'utf8');
     expect((seed.match(/^\('/gm) ?? []).length).toBe(23);

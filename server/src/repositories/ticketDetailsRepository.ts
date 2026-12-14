@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { guidEq, newGuid } from '../common/guid.js';
 import { isNullOrWhiteSpace } from '../common/dotnetString.js';
 import { CommonRepository } from '../db/commonRepository.js';
@@ -32,8 +32,8 @@ export class TicketDetailsRepository extends CommonRepository<TicketDetails> {
    * viewModel.ticketDetails is only filled when the ticket has at least one active message.
    */
   async getEditDetails(viewModel: EditTicketViewModel): Promise<EditTicketViewModel> {
-    const models = await this.get((t) => t.isActive === true && guidEq(t.ticketId, viewModel.ticketId), and(eq(ticketDetails.ticketId, viewModel.ticketId.toLowerCase()), eq(ticketDetails.isActive, true)));
-    if (models.length > 0) {
+    // one query: it has the same WHERE as the old "any active message?" check (which also pulled every attachment into memory), so "no rows" answers that check
+    {
       const rows = await rawRows<Record<string, unknown>>(this.deps.db, sql`
         SELECT td.Id AS TicketDetailsId,
                CASE WHEN td.PersonId IS NULL THEN ad.Name ELSE ur.Name END AS MessageFrom,
@@ -47,7 +47,7 @@ export class TicketDetailsRepository extends CommonRepository<TicketDetails> {
         LEFT JOIN BackendPersons ad ON td.BackendPersonId = ad.Id
         WHERE td.TicketId = ${viewModel.ticketId.toLowerCase()} AND td.IsActive = 1
         ORDER BY td.CreatedOn, td.Id`);
-      viewModel.ticketDetails = rows.map((r) =>
+      if (rows.length > 0) viewModel.ticketDetails = rows.map((r) =>
         newEditTicketDetailsViewModel({
           ticketDetailsId: String(r.TicketDetailsId), messageFrom: r.MessageFrom as string, messageTime: dbDate(r.MessageTime), message: String(r.Message),
           isAttchment: dbBool(r.IsAttchment), // sic

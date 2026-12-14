@@ -64,6 +64,43 @@ describe('LostInventory (the shared reconciliation page)', () => {
     expect(screen.queryByText('FN-L2')).not.toBeInTheDocument();
   });
 
+  it('asks for the grid ONCE, with the final client (a user without IsAdmin: the first allowed client, never "everybody" first)', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input).replace(/^\/admin\/api\//, '');
+      calls.push(url);
+      if (url === 'Person/clients' || url === 'Person/merchants') await new Promise((r) => setTimeout(r, 50)); // the pick lists arrive after the grid is on screen
+      const body = url === 'Person/clients' ? clients : url === 'Person/merchants' ? merchants : { rows: [rows[0]], total: 1, unfiltered: 1, page: 1, pageSize: 10 };
+      return { ok: true, status: 200, text: async () => JSON.stringify(body) } as unknown as Response;
+    }));
+    renderAt(<LostInventory />, '/lost', { ...SIGNED_IN, isAdmin: false });
+    await screen.findByText('FN-L1');
+    await new Promise((r) => setTimeout(r, 100));
+    const grid = calls.filter((u) => u.startsWith('LostInventory/grid/view/model'));
+    expect(grid).toHaveLength(1);
+    expect(grid[0]).toContain(`personId=${A}`);
+  });
+
+  it('an admin on "All Clients" does not wait for the pick lists: the grid is asked for at once, and only once', async () => {
+    let releaseLists: () => void = () => undefined;
+    const listsHeld = new Promise<void>((r) => { releaseLists = r; });
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input).replace(/^\/admin\/api\//, '');
+      calls.push(url);
+      if (url === 'Person/clients' || url === 'Person/merchants') await listsHeld; // the pick lists are slow
+      const body = url === 'Person/clients' ? clients : url === 'Person/merchants' ? merchants : { rows, total: rows.length, unfiltered: rows.length, page: 1, pageSize: 10 };
+      return { ok: true, status: 200, text: async () => JSON.stringify(body) } as unknown as Response;
+    }));
+    renderAt(<LostInventory />, '/lost', admin);
+    expect(await screen.findByText('FN-L1')).toBeInTheDocument(); // the rows are there while the pick lists are still on their way
+    releaseLists();
+    await waitFor(() => expect(comboValue('Client')).toBe(Z));
+    const grid = calls.filter((u) => u.startsWith('LostInventory/grid/view/model'));
+    expect(grid).toHaveLength(1);
+    expect(grid[0]).not.toContain('personId=');
+  });
+
   it('edit -> change Reimbursed / Case Id / Case Status -> save posts the case information and keeps the values', async () => {
     let saved = false; // the server keeps what was posted: the page asks for the page again after a save
     const calls = mockFetch(base((c) => (c.url === 'LostInventory/grid/view/model'

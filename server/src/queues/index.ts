@@ -1,7 +1,7 @@
 /**
  * BullMQ wiring of the stage-by-stage fetch (src/workers/fetchEngine.ts) and the scheduler jobs of the former Windows service.
  *   refunds-scheduler       repeatable jobs: daily-plan (midnight), dispatch (every minute), maintenance (every 15 min),
- *                           new-client-poll (every 30 min), weekly-status (Monday midnight)
+ *                           new-client-poll (every 30 min), weekly-status (Monday midnight), monthly-report (MONTHLY_REPORT_CRON)
  *   refunds-api             stage tasks: seller name, shipments, shipment items, units sold, cleanup, backend fees
  *   refunds-report-request  stage tasks: ask Amazon for a report
  *   refunds-report-collect  stage tasks: look at a report, download and store it when built
@@ -12,7 +12,7 @@ import { Queue, Worker, type ConnectionOptions, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { GROUPS, currentSlots, executeTask, finishRuns, planDay, readyTasks, type DayPlan, type EngineDeps } from '../workers/fetchEngine.js';
 import type { JobDeps, JobState } from '../workers/jobs.js';
-import { newClientPoll, weeklyStatus } from '../workers/jobs.js';
+import { monthlyReport, newClientPoll, weeklyStatus } from '../workers/jobs.js';
 import { MAX_ATTEMPTS, groupOf, runDateOf, type StageGroup } from '../workers/stages.js';
 
 export const QUEUE_SCHEDULER = 'refunds-scheduler';
@@ -22,6 +22,8 @@ export const DISPATCH_EVERY_MS = 60_000;
 export const MAINTENANCE_EVERY_MS = 15 * 60_000;
 export const DAILY_CRON = '0 0 * * *';
 export const WEEKLY_CRON = '0 0 * * 1';
+/** the 6th at 08:00 (MONTHLY_REPORT_CRON) */
+export const MONTHLY_REPORT_CRON = '0 8 6 * *';
 /** eStore Factory commission usage (src/esf/usage.ts) */
 export const ESF_USAGE_EVERY_MS = 15 * 60_000;
 /** a task "running" this long belongs to a worker that died: it is retried */
@@ -55,7 +57,7 @@ export function createQueues(connection: ConnectionOptions, prefix = 'refunds'):
 }
 
 /** upsertJobScheduler keeps exactly one repeatable definition per id across restarts. */
-export async function registerSchedulers(q: Queues, tz: string, o: { esfUsage?: boolean } = {}): Promise<void> {
+export async function registerSchedulers(q: Queues, tz: string, o: { esfUsage?: boolean; monthlyReportCron?: string } = {}): Promise<void> {
   await q.scheduler.removeJobScheduler('daily-fanout'); // the per-seller pipeline it fed is gone
   await q.scheduler.upsertJobScheduler('daily-plan', { pattern: DAILY_CRON, tz }, { name: 'daily-plan' });
   await q.scheduler.upsertJobScheduler('dispatch', { every: DISPATCH_EVERY_MS }, { name: 'dispatch' });
@@ -63,6 +65,8 @@ export async function registerSchedulers(q: Queues, tz: string, o: { esfUsage?: 
   // the original slept 30 minutes BEFORE its first search, so the first run is 30 minutes after start-up
   await q.scheduler.upsertJobScheduler('new-client-poll', { every: NEW_CLIENT_POLL_MS, startDate: new Date(Date.now() + NEW_CLIENT_POLL_MS) }, { name: 'new-client-poll' });
   await q.scheduler.upsertJobScheduler('weekly-status', { pattern: WEEKLY_CRON, tz }, { name: 'weekly-status' });
+  // the monthly client report; whether it actually sends is up to EMAIL_TOGGLE_SendClientMonthlyReportEmail
+  await q.scheduler.upsertJobScheduler('monthly-report', { pattern: o.monthlyReportCron ?? MONTHLY_REPORT_CRON, tz }, { name: 'monthly-report' });
   if (o.esfUsage) await q.scheduler.upsertJobScheduler('esf-usage-push', { every: ESF_USAGE_EVERY_MS }, { name: 'esf-usage-push' });
   else await q.scheduler.removeJobScheduler('esf-usage-push');
 }
@@ -150,6 +154,7 @@ export function startWorkers(o: WorkerOptions): { close(): Promise<void>; stages
       case 'maintenance': { const r = await maintenance(o.queues, o.engine); await rebalance(); return r; }
       case 'new-client-poll': return newClientPoll(o.jobs);
       case 'weekly-status': return weeklyStatus(o.jobs);
+      case 'monthly-report': return monthlyReport(o.jobs);
       case 'esf-usage-push': return o.esfUsage ? o.esfUsage() : 0;
       default: throw new Error(`Unknown scheduler job ${job.name}`);
     }

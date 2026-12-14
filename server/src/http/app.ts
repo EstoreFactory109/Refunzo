@@ -41,6 +41,8 @@ export interface AppOptions {
   clientDir?: string;
   /** FILE_STORAGE_ROOT: listing images are served from it under /app/imageupload (images only; report CSVs there stay private). */
   imageDir?: string;
+  /** Log every API request that takes at least this many ms (method, path, status, time). 0 or absent = no log. */
+  slowRequestMs?: number;
 }
 
 export const SESSION_COOKIE = '.AspNetCore.Session';
@@ -52,6 +54,17 @@ export function createApp(deps: AppDeps, opts: AppOptions): Express {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', true);
+  const slowMs = opts.slowRequestMs ?? 0;
+  if (slowMs > 0) {
+    app.use((req, res, next) => {
+      const t0 = process.hrtime.bigint();
+      res.on('finish', () => {
+        const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+        if (ms >= slowMs) console.log(`${new Date().toISOString()} slow request ${req.method} ${req.path} ${res.statusCode} ${Math.round(ms)} ms`);
+      });
+      next();
+    });
+  }
   app.use(express.raw({ type: () => true, limit: opts.bodyLimit ?? '40mb' }));
   // eStore Factory's calls to Refunzo (service tokens, no session): mounted before the sessions so they never start one.
   if (deps.esf) {

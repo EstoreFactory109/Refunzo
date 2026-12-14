@@ -151,7 +151,10 @@ describe.skipIf(!TEST_MYSQL_URL)('BullMQ wiring (real MySQL + local Redis)', () 
       await registerSchedulers(q, 'UTC');
       await registerSchedulers(q, 'UTC'); // idempotent
       const by = Object.fromEntries((await q.scheduler.getJobSchedulers()).map((s) => [s.key, s]));
-      expect(Object.keys(by).sort()).toEqual(['daily-plan', 'dispatch', 'maintenance', 'new-client-poll', 'weekly-status']);
+      expect(Object.keys(by).sort()).toEqual(['daily-plan', 'dispatch', 'maintenance', 'monthly-report', 'new-client-poll', 'weekly-status']);
+      expect(by['monthly-report']).toMatchObject({ pattern: '0 8 6 * *', tz: 'UTC' }); // the default: the 6th at 08:00
+      await registerSchedulers(q, 'Asia/Kolkata', { monthlyReportCron: '30 9 7 * *' });
+      expect((await q.scheduler.getJobSchedulers()).find((s) => s.key === 'monthly-report')).toMatchObject({ pattern: '30 9 7 * *', tz: 'Asia/Kolkata' });
       expect(by['daily-plan']).toMatchObject({ pattern: '0 0 * * *', tz: 'UTC' });
       expect(by['weekly-status']).toMatchObject({ pattern: '0 0 * * 1' });
       expect(by['new-client-poll']).toMatchObject({ every: 1_800_000 });

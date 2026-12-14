@@ -73,7 +73,7 @@ const jobs: JobDeps = { repos: c.repos, email: c.email, lwa, lwaCredentials: c.l
 const esfCall = c.deps.esf?.platform.call ?? null;
 const esfUsage = esfCall ? () => pushUsage({ repos: c.repos, call: esfCall, state: jobs.state, now: () => new Date(), log }) : undefined;
 const workers = startWorkers({ connection, queues, jobs, engine, esfUsage, concurrency: { api: env.FETCH_MAX_API, reportRequest: env.FETCH_MAX_REPORT_REQUEST, reportCollect: env.FETCH_MAX_REPORT_COLLECT } });
-await registerSchedulers(queues, env.APP_TZ, { esfUsage: Boolean(esfUsage) });
+await registerSchedulers(queues, env.APP_TZ, { esfUsage: Boolean(esfUsage), monthlyReportCron: env.MONTHLY_REPORT_CRON });
 await enqueueBootJobs(queues, todayNaive());
 log('Workers started (stage-by-stage fetch)');
 

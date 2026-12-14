@@ -21,6 +21,7 @@ const app = createApp(c.deps, {
     sessionStore: new IoRedisSessionStore(c.redis, c.env.SESSION_IDLE_MINUTES * 60, 'refunds:admin-sess:'),
   },
   imageDir: c.env.FILE_STORAGE_ROOT,
+  slowRequestMs: c.env.SLOW_REQUEST_MS,
 });
 startWatchdog({
   redis: c.redis,
