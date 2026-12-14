@@ -67,6 +67,8 @@ export interface DataGridProps<T> {
   emptyText?: string;
   /** default true; false hides the page-size select (Blazorise ShowPageSizes=false) */
   showPageSizes?: boolean;
+  /** modern look: the page's own filters (seller account, client, merchant…), shown in the card's top row after search and Filters, as on Bid-Bison's list pages */
+  toolbar?: ReactNode;
   /** modern look: while true and there are no rows yet, placeholder rows (and a placeholder count / footer) replace "No records"; rows already shown stay while a refresh runs */
   loading?: boolean;
   /**
@@ -113,7 +115,7 @@ function Row({ className, style, importantStyle, onClick, children }: {
   return <tr ref={ref} className={className} style={style} onClick={onClick}>{children}</tr>;
 }
 
-export function DataGrid<T>({ columns, data, rowKey, pageSizes = [5, 10, 25, 100, 500], defaultPageSize = 5, rowClass, rowStyle, rowImportantStyle, rowTone, onRowClick, emptyText = 'No records to display', showPageSizes = true, loading = false, server }: DataGridProps<T>) {
+export function DataGrid<T>({ columns, data, rowKey, pageSizes = [5, 10, 25, 100, 500], defaultPageSize = 5, rowClass, rowStyle, rowImportantStyle, rowTone, onRowClick, emptyText = 'No records to display', showPageSizes = true, loading = false, server, toolbar }: DataGridProps<T>) {
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [sort, setSort] = useState<{ key: string; dir: Dir } | null>(null);
   const [page, setPage] = useState(1);
@@ -208,6 +210,7 @@ export function DataGrid<T>({ columns, data, rowKey, pageSizes = [5, 10, 25, 100
           <button type="button" className="btn btn-primary btn-sm ui-filter-btn" aria-pressed={filtersOpen} onClick={() => setFiltersOpen((o) => !o)}>
             <i className="ki-outline ki-filter fs-2" aria-hidden="true" /> Filters{activeFilters > 0 && <span className="ui-badge-count ms-2" aria-label={`${activeFilters} active filters`}>{activeFilters}</span>}
           </button>
+          {toolbar && <div className="ui-grid-tools">{toolbar}</div>}
           {narrowed && (
             <button type="button" className="btn btn-link btn-sm" onClick={() => { setSearch(''); setFilters({}); setPage(1); }}>Clear</button>
           )}
@@ -268,6 +271,8 @@ export function DataGrid<T>({ columns, data, rowKey, pageSizes = [5, 10, 25, 100
   }
 
   return (
+    <>
+    {toolbar && <div className="ui-card ui-toolbar">{toolbar}</div>}
     <div className="rf-grid table-responsive">
       <table className="table table-striped table-hover table-sm">
         <thead>
@@ -323,5 +328,6 @@ export function DataGrid<T>({ columns, data, rowKey, pageSizes = [5, 10, 25, 100
         </label>}
       </div>
     </div>
+    </>
   );
 }

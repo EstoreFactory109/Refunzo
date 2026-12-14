@@ -69,10 +69,10 @@ export default function Cases() {
   return (
     <>
       <PageHeader title="Cases" subtitle="The cases opened with Amazon for your shipments." />
-      <div className="ui-card ui-toolbar"><TokenSelect tokens={personTokens} value={currentToken} onChange={setCurrentToken} loading={tokensLoading && personTokens.length === 0} /></div>
       <ErrorBanner message={tokenError || grid.error} />
       <TopProgress active={grid.loading || tokensLoading} />
-      <DataGrid columns={columns} data={grid.rows} rowKey={(r) => r.id} loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
+      <DataGrid columns={columns} data={grid.rows} rowKey={(r) => r.id} loading={grid.loading && grid.data === null}
+        toolbar={<TokenSelect tokens={personTokens} value={currentToken} onChange={setCurrentToken} loading={tokensLoading && personTokens.length === 0} />} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
     </>
   );
 }

@@ -624,7 +624,10 @@ Customer menu: Dashboard · Cases · All Shipments · Fee Protector · Reports �
 | Date range | antd RangePicker with Bid-Bison presets (`ui/DateRangeField.tsx`) |
 | Dialogs | antd Modal (`components/Modal.tsx`) |
 | Dropdowns | Refunzo's SearchableSelect, styled like antd Select (kept: page tests and helpers rely on its `data-value` combobox/options) |
-| Page title | top header only; `PageHeader` keeps a visually hidden heading + the muted subtitle |
+| Page title | top header only; `PageHeader`'s heading and description are visually hidden (Bid-Bison shows no text above the first card) |
+| List page layout (7.1 / 7.3) | One card per page: the page filters (seller account, client, merchant) go in the table card's top row through DataGrid's `toolbar` prop, with a small inline label; 70px top row, full-width dashed line, table and pagination inset 2.25rem. Only the dashboards and Access Configuration keep a separate filter card (Bid-Bison's dashboard does the same; Access Configuration's picker decides whether a table shows at all) |
+| Panel cards (6.4) | a `.ui-card-title` that opens a `.ui-card-pad` card is its 70px header row with a dashed line under it |
+| Loading bar | takes no room; floats in the gap above the next block |
 | Profile pages | gradient-band sections (`ui/ProfileSection.tsx`) |
 | Ticket thread | history-feed rows |
 | Sign-up steps, connect Amazon, 404 | onboarding stepper look, OAuth card (Amazon orange), NotFound block |
