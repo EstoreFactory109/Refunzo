@@ -86,16 +86,16 @@ describe('DataGrid (modern look)', () => {
     const many: Row[] = Array.from({ length: 35 }, (_, i) => ({ id: String(i), name: `N${i}`, city: 'C', qty: i, color: 0 }));
     modern(many);
     expect(bodyRows()).toHaveLength(10);
-    expect(screen.getByText('1–10 of 35')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 1 to 10 of 35')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    expect(screen.getByText('11–20 of 35')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 11 to 20 of 35')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Page 2' })).toHaveAttribute('aria-current', 'page');
     await userEvent.click(screen.getByRole('button', { name: 'Last page' }));
-    expect(screen.getByText('31–35 of 35')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 31 to 35 of 35')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
     await userEvent.selectOptions(screen.getByLabelText('Page size'), '25');
     expect(bodyRows()).toHaveLength(25);
-    expect(screen.getByText('1–25 of 35')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 1 to 25 of 35')).toBeInTheDocument();
   });
 
   it('rowTone gives the row its tone (and wins over rowImportantStyle)', () => {
@@ -110,7 +110,7 @@ describe('DataGrid (modern look)', () => {
     const many: Row[] = Array.from({ length: 5 }, (_, i) => ({ id: String(i), name: `N${i}`, city: 'C', qty: i, color: 0 }));
     modern(many, { pageSizes: [2], defaultPageSize: 2, showPageSizes: false });
     expect(bodyRows()).toHaveLength(2);
-    expect(screen.getByText('1–2 of 5')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 1 to 2 of 5')).toBeInTheDocument();
   });
 
   it('an empty grid shows the empty state; the classic look (no provider) has no search box', () => {

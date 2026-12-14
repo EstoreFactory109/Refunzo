@@ -59,7 +59,7 @@ describe('Cases', () => {
     expect(calls[0]).toMatchObject({ method: 'GET', url: '/app/api/Authentication/person/tokens' });
     expect(calls[1]!.url).toMatch(/^\/app\/api\/Reports\/grid\/cases\?page=1&pageSize=10&/); // the server pages: only a page travels
     expect(ids()).toEqual(['CASE1', 'CASE2', 'CASE3', 'CASE4', 'CASE5']);
-    expect(screen.getByText('1–5 of 7')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 1 to 5 of 7')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('combobox', { name: 'Seller account' }));
     expect(screen.getByRole('option', { name: 'ALL' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'One (SP1)' })).toBeInTheDocument();
@@ -84,12 +84,12 @@ describe('Cases', () => {
     await waitFor(() => expect(ids()).toEqual(['CASE2']));
     await pickValue('Seller account', T2);
     await waitFor(() => expect(ids()).toEqual(['CASE2']));
-    expect(screen.getByText('1–1 of 1')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 1 to 1 of 1')).toBeInTheDocument();
     filter('Region', '');
     fireEvent.click(screen.getByText('Discrepancy'));
     fireEvent.click(screen.getByText('Discrepancy'));
     await waitFor(() => expect(ids()).toEqual(['CASE6', 'CASE2']));
-    expect(screen.getByText('1–2 of 2')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 1 to 2 of 2')).toBeInTheDocument();
     // back to ALL: the descending sort is still applied
     await pickValue('Seller account', '00000000-0000-0000-0000-000000000000');
     await waitFor(() => expect(ids()).toEqual(['CASE7', 'CASE6', 'CASE5', 'CASE4', 'CASE3']));
@@ -124,7 +124,7 @@ describe('Cases', () => {
     filter('Last Updated', '03-MAR');
     await waitFor(() => expect(ids()).toEqual(['CASE3']));
     filter('Last Updated', '-Mar-2026');
-    await waitFor(() => expect(screen.getByText('1–5 of 6')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Showing Rows 1 to 5 of 6')).toBeInTheDocument());
     expect(ids()).not.toContain('CASE4');
   });
 
@@ -137,7 +137,7 @@ describe('Cases', () => {
     await waitFor(() => expect(ids()).toEqual(['CASE7', 'CASE6', 'CASE5', 'CASE4', 'CASE3']));
     fireEvent.click(screen.getByLabelText('Next page'));
     await waitFor(() => expect(ids()).toEqual(['CASE2', 'CASE1']));
-    expect(screen.getByText('6–7 of 7')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 6 to 7 of 7')).toBeInTheDocument();
   });
 
   it('sorts Last Updated with the null date first when ascending', async () => {
@@ -152,7 +152,7 @@ describe('Cases', () => {
     await ready();
     fireEvent.change(screen.getByLabelText('Page size'), { target: { value: '10' } });
     await waitFor(() => expect(ids()).toHaveLength(7));
-    expect(screen.getByText('1–7 of 7')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 1 to 7 of 7')).toBeInTheDocument();
   });
 
   it('is gated: not logged in -> redirect to / and no request at all (not even the tokens)', async () => {

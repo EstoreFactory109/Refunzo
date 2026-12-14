@@ -32,10 +32,10 @@ describe('Modal', () => {
     opener.focus();
     await userEvent.click(opener);
     expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
-    expect(document.body.style.overflow).toBe('hidden');
+    expect(getComputedStyle(document.body).overflowY).toBe('hidden'); // antd locks the page scroll with a style rule
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(document.body.style.overflow).toBe('');
+    expect(getComputedStyle(document.body).overflowY).not.toBe('hidden');
     expect(opener).toHaveFocus();
   });
 
@@ -47,7 +47,7 @@ describe('Modal', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await userEvent.click(screen.getByText('open it'));
-    fireEvent.mouseDown(document.querySelector('.ui-modal-wrap')!);
+    fireEvent.mouseDown(document.querySelector('.ant-modal-wrap')!); fireEvent.click(document.querySelector('.ant-modal-wrap')!);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 

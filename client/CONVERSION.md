@@ -1,5 +1,7 @@
 # Blazor -> React conversion rules
 
+> 2026-12-14: both apps now use Bid-Bison's UI (Metronic 8 / Bootstrap 5 + antd 5 + Highcharts, dark only, 90% zoom, <1024px desktop gate). The spec and the Refunzo mapping are in `docs/BIDBISON_UI_SPEC.md`; Refunzo's component styles are `src/app/theme/refunzo.css`. `src/styles/*` (ui.css, Bootstrap 4, Blazorise) and Chart.js are gone. Behaviour, texts and API calls are unchanged.
+
 > 2026-11-19: the back office (`src/admin`) was redesigned on top of this conversion (new look, same behaviour): see `ADMIN_QUIRKS.md`, section "UI redesign". The customer app (`src/pages`) got the same redesign the same day (see `QUIRKS.md`). The rules below still describe how behaviour is ported; where they mention the original CSS, it now applies to the back office only (`admin-original.css`): the customer side loads Bootstrap + `src/styles/ui.css`.
 
 Source: `../eStore.Refunds/eStore.Refunds/Client` (Pages/*.razor, Shared/*.razor). Target: `src/pages/<Name>.tsx` (default export, one per razor page).

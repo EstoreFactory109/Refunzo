@@ -3,35 +3,37 @@ import { Navigate, Outlet } from 'react-router-dom';
 import { useAdminSession } from './state/session';
 import { AppShell, type NavSection } from '../ui/AppShell';
 import { UiVariantContext } from '../ui/variant';
-import { PageSkeleton } from '../ui/skeletons';
+import { RouteSpinner } from '../ui/RouteSpinner';
+import { UserOutlined } from '@ant-design/icons';
 import { adminLoaders } from './routeLoaders';
 import { prefetchOne } from '../lib/prefetch';
 
 export type AdminNavKey = 'dashboard' | 'persons' | 'notification' | 'shipment' | 'lost' | 'disposed' | 'missing' | 'damaged' | 'underpaid' | 'fees' | 'queries' | 'payments' | 'access';
 interface NavItem { key: AdminNavKey; to: string; icon: string; label: string; adminOnly?: boolean }
 /** The menu items in the order of the original, grouped into sections (the order inside each section is the original order). */
-const SECTIONS: { title: string; items: NavItem[] }[] = [
-  { title: 'Overview', items: [{ key: 'dashboard', to: '/dashboard', icon: 'fa-digital-tachograph', label: 'Dashboard' }] },
+const SECTIONS: { title: string; items: NavItem[]; group?: { icon: string } }[] = [
+  { title: 'Overview', items: [{ key: 'dashboard', to: '/dashboard', icon: 'ki-element-11', label: 'Dashboard' }] },
   {
     title: 'Clients', items: [
-      { key: 'persons', to: '/persons', icon: 'fa-users', label: 'Persons' },
-      { key: 'notification', to: '/home', icon: 'fa-bell', label: 'Notifications' },
-      { key: 'queries', to: '/tickets', icon: 'fa-question-circle', label: 'Customer Queries' },
-      { key: 'payments', to: '/payments', icon: 'fa-money-check', label: 'Payments' },
+      { key: 'persons', to: '/persons', icon: 'ki-profile-user', label: 'Persons' },
+      { key: 'notification', to: '/home', icon: 'ki-notification-on', label: 'Notifications' },
+      { key: 'queries', to: '/tickets', icon: 'ki-messages', label: 'Customer Queries' },
+      { key: 'payments', to: '/payments', icon: 'ki-credit-cart', label: 'Payments' },
     ],
   },
   {
-    title: 'Reconciliation', items: [
-      { key: 'shipment', to: '/shipments', icon: 'fa-shipping-fast', label: 'Shipments' },
-      { key: 'lost', to: '/lost', icon: 'fa-ellipsis-h', label: 'Lost Inventory' },
-      { key: 'disposed', to: '/disposed', icon: 'fa-recycle', label: 'Disposed Inventory' },
-      { key: 'missing', to: '/missing', icon: 'fa-question', label: 'Missing Inventory' },
-      { key: 'damaged', to: '/damaged', icon: 'fa-house-damage', label: 'Damaged Inventory' },
-      { key: 'underpaid', to: '/underpaid', icon: 'fa-fill', label: 'Underpaid Reimbursements' },
-      { key: 'fees', to: '/fees', icon: 'fa-money-bill', label: 'Fees Reconciliation' },
+    // Bid-Bison groups related pages under one collapsible entry (like its Campaign Management)
+    title: 'Reconciliation', group: { icon: 'ki-chart-simple-2' }, items: [
+      { key: 'shipment', to: '/shipments', icon: 'ki-delivery', label: 'Shipments' },
+      { key: 'lost', to: '/lost', icon: 'ki-question', label: 'Lost Inventory' },
+      { key: 'disposed', to: '/disposed', icon: 'ki-trash-square', label: 'Disposed Inventory' },
+      { key: 'missing', to: '/missing', icon: 'ki-question-2', label: 'Missing Inventory' },
+      { key: 'damaged', to: '/damaged', icon: 'ki-cross-square', label: 'Damaged Inventory' },
+      { key: 'underpaid', to: '/underpaid', icon: 'ki-wallet', label: 'Underpaid Reimbursements' },
+      { key: 'fees', to: '/fees', icon: 'ki-bill', label: 'Fees Reconciliation' },
     ],
   },
-  { title: 'Administration', items: [{ key: 'access', to: '/backendpersontokensaccess', icon: 'fa-user-lock', label: 'Access Configuration', adminOnly: true }] },
+  { title: 'Administration', items: [{ key: 'access', to: '/backendpersontokensaccess', icon: 'ki-lock-2', label: 'Access Configuration', adminOnly: true }] },
 ];
 const ALL_ITEMS = SECTIONS.flatMap((s) => s.items);
 
@@ -55,7 +57,7 @@ export function AdminShell() {
   return (
     <UiVariantContext.Provider value="modern">
       <NavCtx.Provider value={setActive}>
-        <AdminLayout active={active}><Suspense fallback={<PageSkeleton />}><Outlet /></Suspense></AdminLayout>
+        <AdminLayout active={active}><Suspense fallback={<RouteSpinner />}><Outlet /></Suspense></AdminLayout>
       </NavCtx.Provider>
     </UiVariantContext.Provider>
   );
@@ -64,14 +66,15 @@ export function AdminShell() {
 /** AuthLayout.razor of the back office: the shared shell with the back-office menu, user and user-menu items. */
 export function AdminLayout({ active, children }: { active?: AdminNavKey | null; children: ReactNode }) {
   const { userName, userEmail, isAdmin } = useAdminSession();
-  const sections: NavSection[] = SECTIONS.map((s) => ({ title: s.title, items: s.items.filter((i) => !i.adminOnly || isAdmin) }));
+  const sections: NavSection[] = SECTIONS.map((s) => ({ title: s.title, group: s.group, items: s.items.filter((i) => !i.adminOnly || isAdmin) }));
   return (
     <AppShell
-      sections={sections} active={active} brandTo="/dashboard" rootLabel="Back office" storageKey="ux.sidebar.collapsed.admin"
+      sections={sections} active={active} brandTo="/dashboard"
       onPrefetch={(to) => prefetchOne(adminLoaders, to)}
-      crumbFor={(pathname) => (/^\/profile(\/|$)/.test(pathname) ? 'Profile' : undefined)}
+      titleFor={(pathname) => (/^\/profile(\/|$)/.test(pathname) ? 'Profile' : /^\/edittickets(\/|$)/i.test(pathname) ? 'Ticket' : undefined)}
       user={{ name: userName, email: userEmail, role: { label: isAdmin ? 'Admin' : 'Staff', tone: isAdmin ? 'red' : 'blue' } }}
-      userMenu={[{ to: '/profile', icon: 'fa-user', label: 'Profile' }, { to: '/logout', icon: 'fa-sign-out-alt', label: 'Log out' }]}
+      userMenu={[{ to: '/profile', icon: 'ki-profile-circle', label: 'Profile' }, { to: '/logout', icon: 'ki-exit-right', label: 'Log out' }]}
+      headerActions={[{ to: '/profile', label: 'Profile', icon: <UserOutlined style={{ fontSize: 16 }} /> }]}
     >
       {children}
     </AppShell>

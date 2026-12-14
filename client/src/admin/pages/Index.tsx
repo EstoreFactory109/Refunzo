@@ -50,7 +50,7 @@ export default function Index() {
     <AuthCard title="Back office" subtitle="Sign in to manage clients, cases and reconciliations.">
       <form onSubmit={(e) => { e.preventDefault(); void performLogin(); }} noValidate>
         {errorMessage !== '' && <div className="ui-alert" role="alert"><i className="fa fa-exclamation-circle" aria-hidden="true" /><span className="ui-alert-text">{errorMessage}</span></div>}
-        <div className="form-group">
+        <div className="mb-3">
           <label htmlFor="admin-email">Email</label>
           <div className="ui-input-icon">
             <i className="fa fa-envelope ui-lead" aria-hidden="true" />
@@ -59,7 +59,7 @@ export default function Index() {
           </div>
           <ValidationError result={v.email} />
         </div>
-        <div className="form-group">
+        <div className="mb-3">
           <label htmlFor="admin-password">Password</label>
           <div className="ui-input-icon">
             <i className="fa fa-lock ui-lead" aria-hidden="true" />
@@ -71,7 +71,7 @@ export default function Index() {
           </div>
           <ValidationError result={v.password} />
         </div>
-        <BusyButton type="submit" className="btn btn-primary btn-block" busy={isLoading} busyText="Signing in…">Sign in</BusyButton>
+        <BusyButton type="submit" className="btn btn-primary w-100" busy={isLoading} busyText="Signing in…">Sign in</BusyButton>
         <div className="text-center mt-3">
           <a className="btn btn-link" href="#" onClick={(e) => { e.preventDefault(); navigate('/forgot-password'); }}>Forgot password?</a>
         </div>

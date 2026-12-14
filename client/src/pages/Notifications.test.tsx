@@ -60,7 +60,7 @@ describe('Notifications', () => {
     await ready();
     expect(calls[0]!.url).toMatch(/^\/app\/api\/Notification\/grid\/data\?page=1&pageSize=10&/);
     expect(msgs()).toEqual(['Message 1', 'Message 2', 'Message 3', 'Message 4', 'Message 5']);
-    expect(screen.getByText('1–5 of 6')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 1 to 5 of 6')).toBeInTheDocument();
     expect(screen.getByText('01-Mar-2026 02:05 PM')).toBeInTheDocument();
     const r1 = rowOf('Message 1'), r2 = rowOf('Message 2'), r3 = rowOf('Message 3'), r4 = rowOf('Message 4');
     expect(r1).toHaveClass('tone-red');
@@ -106,7 +106,7 @@ describe('Notifications', () => {
     await act('Message 3', 'Delete');
     await waitFor(() => expect(gridCalls()).toBe(loadsBefore + 1));
     await waitFor(() => expect(msgs()).toEqual(['Message 5', 'Message 1']));
-    expect(screen.getByText('1–2 of 2')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 1 to 2 of 2')).toBeInTheDocument();
     await act('Message 5', 'Colour: Yellow');
     await waitFor(() => expect(rowOf('Message 5')).toHaveClass('tone-yellow'));
     expect(msgs()).toEqual(['Message 5', 'Message 1']);
@@ -143,7 +143,7 @@ describe('Notifications', () => {
     filter('UTC Time', '04-MAR');
     await waitFor(() => expect(msgs()).toEqual(['Message 4']));
     filter('UTC Time', '02:05 pm');
-    await waitFor(() => expect(screen.getByText('1–5 of 6')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Showing Rows 1 to 5 of 6')).toBeInTheDocument());
     filter('UTC Time', '14:05');
     await waitFor(() => expect(msgs()).toEqual([]));
   });

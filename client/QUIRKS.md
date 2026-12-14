@@ -1,4 +1,7 @@
 Legend: ✔ fixed · ✔ partly fixed · ◻ kept on purpose (cosmetic / not a bug). Line 11: region check fixed; Auto validation mode kept.
+
+> 2026-12-14: both apps now use Bid-Bison's UI (Metronic 8 / Bootstrap 5 + antd 5 + Highcharts, dark only, 90% zoom, <1024px desktop gate). The spec and the Refunzo mapping are in `docs/BIDBISON_UI_SPEC.md`; Refunzo's component styles are `src/app/theme/refunzo.css`. `src/styles/*` (ui.css, Bootstrap 4, Blazorise) and Chart.js are gone. Behaviour, texts and API calls are unchanged.
+
 - ✔ fixed 2026-11-18: Index: query values (e-mail for duplicate check / Send/VerifyEmail / VerifyEmailOTP, region for consent/url) are concatenated into the URL without encoding, so "+" arrives as a space and "&" splits the query.
 - ✔ fixed 2026-11-18: Index: an empty/unchosen region passes validation (the validator sets no status) and `consent/url?region=` gets a 400 from the server; the exception is unhandled, the spinner stays on (Home does the same).
 - ✔ fixed 2026-11-18: Index: after account/create succeeds the session is NOT marked logged in, so "Go to Home" (and Home itself) bounces back to the login page.

@@ -1,12 +1,20 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { Menu, Tooltip, type MenuProps } from 'antd';
 import { useDropdown } from '../lib/bootstrapBehaviour';
 import { Logo } from './Logo';
+import { SidebarWrapper } from './shell/ShellStyle';
+import { Footer } from './shell/Footer';
 
-export interface NavItem { key: string; to: string; icon: string; label: string }
-export interface NavSection { title: string; items: NavItem[] }
-export interface ShellUser { name: string; email?: string; /** a small chip under the name, e.g. "Admin" */ role?: { label: string; tone: 'red' | 'blue' } }
+export interface NavItem { key: string; to: string; /** Keenicons name, e.g. "ki-element-11" */ icon: string; label: string }
+/**
+ * A group of menu items. Bid-Bison has no section headings: a plain section's items are listed one after the other;
+ * a section with `group` becomes one collapsible menu entry (title + icon) with its items under it.
+ */
+export interface NavSection { title: string; items: NavItem[]; group?: { icon: string } }
+export interface ShellUser { name: string; email?: string; /** a small tag under the name, e.g. "Admin" */ role?: { label: string; tone: 'red' | 'blue' } }
 export interface UserMenuItem { to: string; icon: string; label: string }
+export interface HeaderAction { to: string; label: string; icon: ReactNode }
 
 export interface AppShellProps {
   sections: NavSection[];
@@ -14,113 +22,132 @@ export interface AppShellProps {
   active?: string | null;
   /** where the logo links to */
   brandTo: string;
-  /** first part of the breadcrumb, e.g. "Back office" */
-  rootLabel: string;
-  /** breadcrumb label for pages that have no menu item (profile, help ...) */
-  crumbFor?: (pathname: string) => string | undefined;
+  /** page title for pages that have no menu item (Profile, Help ...); otherwise the active item's label is the title */
+  titleFor?: (pathname: string) => string | undefined;
   user: ShellUser;
   userMenu: UserMenuItem[];
-  /** extra top-bar content before the user menu (e.g. a notifications bell) */
-  topbarExtra?: ReactNode;
-  /** localStorage key of the "sidebar collapsed" choice */
-  storageKey: string;
+  /** round icon buttons on the right of the header (Bid-Bison: notifications bell, profile) */
+  headerActions?: HeaderAction[];
+  /** where the footer's Support link goes (none: no link) */
+  supportTo?: string;
   /** called with a menu item's address when the pointer or the keyboard reaches it, so that page's code can load before the click */
   onPrefetch?: (to: string) => void;
   children: ReactNode;
 }
 
-const readCollapsed = (key: string): boolean => { try { return window.localStorage.getItem(key) === '1'; } catch { return false; } };
-const writeCollapsed = (key: string, v: boolean) => { try { window.localStorage.setItem(key, v ? '1' : '0'); } catch { /* private window: the choice just is not remembered */ } };
+const menuIcon = (icon: string) => <span className="menu-icon"><i className={`ki-outline ${icon} fs-1`} aria-hidden="true" /></span>;
+const bullet = <span className="menu-bullet"><span className="bullet bullet-dot" /></span>;
 
 /**
- * The page frame of both apps: collapsible sectioned sidebar (a drawer on small screens, label tooltips when collapsed), top bar with breadcrumb and user menu,
- * animated page area. It knows nothing about who is signed in or what the menu contains: the admin and the customer layout pass that in.
+ * The page frame of both apps, built like Bid-Bison's (modules/pages/index.tsx + modules/layout): a fixed 300px sidebar (logo block, menu, user block with its menu),
+ * a floating 70px header with the page title and round icon buttons, the page, and the footer. See docs/BIDBISON_UI_SPEC.md section 5.
+ * It knows nothing about who is signed in or what the menu contains: the admin and the customer layout pass that in.
  */
-export function AppShell({ sections, active, brandTo, rootLabel, crumbFor, user, userMenu, topbarExtra, storageKey, onPrefetch, children }: AppShellProps) {
+export function AppShell({ sections, active, brandTo, titleFor, user, userMenu, headerActions = [], supportTo, onPrefetch, children }: AppShellProps) {
   const { pathname } = useLocation();
-  const [collapsed, setCollapsed] = useState(() => readCollapsed(storageKey));
-  const [drawer, setDrawer] = useState(false);
   const menu = useDropdown<HTMLDivElement>();
-  const content = useRef<HTMLDivElement>(null);
-  /** label tooltip of the collapsed sidebar: fixed-position, outside the (clipping) menu list */
-  const [tip, setTip] = useState<{ label: string; y: number } | null>(null);
-  const showTip = (label: string) => (e: { currentTarget: HTMLElement }) => { if (collapsed) { const r = e.currentTarget.getBoundingClientRect(); setTip({ label, y: r.top + r.height / 2 }); } };
-  const hideTip = () => setTip(null);
 
   const current = sections.flatMap((s) => s.items).find((i) => i.key === active);
-  const crumb = crumbFor?.(pathname) ?? current?.label; // a page-specific crumb (Profile, Help ...) beats the highlight a previous page left behind
+  const title = titleFor?.(pathname) ?? current?.label ?? '';
   const initial = (user.name || user.email || '?').trim().charAt(0).toUpperCase();
 
-  useEffect(() => { setDrawer(false); content.current?.scrollTo?.(0, 0); }, [pathname]);
-  useEffect(() => {
-    if (!drawer) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setDrawer(false); };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [drawer]);
-  useEffect(() => { if (!collapsed) setTip(null); }, [collapsed]);
+  useEffect(() => { window.scrollTo?.(0, 0); }, [pathname]);
 
-  const toggleCollapsed = () => setCollapsed((c) => { writeCollapsed(storageKey, !c); return !c; });
+  const link = (i: NavItem) => (
+    <Link to={i.to} aria-label={i.label} aria-current={active === i.key ? 'page' : undefined} onMouseEnter={() => onPrefetch?.(i.to)} onFocus={() => onPrefetch?.(i.to)}>
+      {i.label}
+    </Link>
+  );
+  const items: MenuProps['items'] = sections.flatMap((s): NonNullable<MenuProps['items']> => {
+    if (s.items.length === 0) return [];
+    if (s.group) return [{ key: `group:${s.title}`, icon: menuIcon(s.group.icon), label: s.title, children: s.items.map((i) => ({ key: i.key, icon: bullet, label: link(i) })) }];
+    return s.items.map((i) => ({ key: i.key, icon: menuIcon(i.icon), label: link(i) }));
+  });
+  const openKeys = sections.filter((s) => s.group && s.items.length > 0).map((s) => `group:${s.title}`);
 
   return (
-    <div className="ux-shell">
-      <aside className={`ux-sidebar${collapsed ? ' is-collapsed' : ''}${drawer ? ' is-open' : ''}`} aria-label="Main navigation">
-        <div className="ux-brand">
-          <Link to={brandTo} aria-label="Refunzo home">
-            <Logo width="128px" />
-            <img className="ux-logo-icon" src="/app/images/refunzo_icon.png" alt="" />
-          </Link>
-        </div>
-        <nav className="ux-nav">
-          {sections.map((section) => (section.items.length === 0 ? null : (
-            <div key={section.title}>
-              <div className="ux-nav-section">{section.title}</div>
-              {section.items.map((i) => (
-                <Link key={i.key} to={i.to} className={`ux-nav-item${active === i.key ? ' is-active' : ''}`} aria-label={i.label} onMouseEnter={(e) => { onPrefetch?.(i.to); showTip(i.label)(e); }} onMouseLeave={hideTip} onFocus={(e) => { onPrefetch?.(i.to); showTip(i.label)(e); }} onBlur={hideTip} aria-current={active === i.key ? 'page' : undefined}>
-                  <i className={`fa ${i.icon} ux-nav-icon`} aria-hidden="true" />
-                  <span className="ux-nav-label">{i.label}</span>
-                </Link>
-              ))}
-            </div>
-          )))}
-        </nav>
-        <div className="ux-sidebar-foot">
-          <button type="button" className="btn ux-collapse-btn" onClick={toggleCollapsed} aria-label={collapsed ? 'Expand menu' : 'Collapse menu'} aria-expanded={!collapsed}>
-            <i className="fa fa-angle-double-left" aria-hidden="true" /><span>Collapse</span>
-          </button>
-        </div>
-      </aside>
-      {collapsed && tip && <div className="ux-tip" role="tooltip" style={{ top: tip.y }}>{tip.label}</div>}
-      <div className={`ux-overlay${drawer ? ' is-open' : ''}`} onClick={() => setDrawer(false)} aria-hidden="true" />
-
-      <div className="ux-main">
-        <header className="ux-topbar">
-          <div className="ux-topbar-left">
-            <button type="button" className="btn ux-burger" aria-label="Open menu" aria-expanded={drawer} onClick={() => setDrawer(true)}><i className="fa fa-bars" aria-hidden="true" /></button>
-            <div className="ux-crumb">{rootLabel}{crumb && <> &nbsp;/&nbsp; <strong>{crumb}</strong></>}</div>
+    <div className="page d-flex flex-row flex-column-fluid">
+      <SidebarWrapper>
+        <aside id="kt_aside" className="aside pb-9" aria-label="Main navigation" style={{ backgroundColor: 'var(--color-sidebar-bg)', borderRight: '1px solid var(--color-border)' }}>
+          <div
+            id="kt_aside_logo"
+            className="aside-logo flex-column-auto px-9 mb-9 py-5 text-center justify-content-center d-block mx-6"
+            style={{ background: 'var(--color-surface)', borderRadius: '0px 0px 30px 30px', border: '1px solid var(--color-border)', boxShadow: '0 0 40px rgba(0,0,0,0.4)' }}
+          >
+            <Link to={brandTo} aria-label="Refunzo home" className="d-inline-block jello-horizontal"><Logo width="146px" /></Link>
           </div>
-          <div className="ux-topbar-right">
-            {topbarExtra}
-            <div className="ux-user" ref={menu.rootRef}>
-              <button type="button" className="btn ux-user-btn" aria-haspopup="menu" aria-expanded={menu.open} aria-label="User menu" onClick={menu.toggle}>
-                <span className="ux-avatar" aria-hidden="true">{initial}</span>
-                <span className="ux-user-name">{user.name}</span>
-                <i className="fa fa-chevron-down ux-user-caret" aria-hidden="true" />
-              </button>
-              <div className={`ux-menu${menu.open ? ' is-open' : ''}`} role="menu" onClick={menu.close}>
-                <div className="ux-menu-head">
-                  <div style={{ fontWeight: 700 }}>{user.name}</div>
-                  {user.email && <div className="small">{user.email}</div>}
-                  {user.role && <div style={{ marginTop: 8 }}><span className={`ui-chip ${user.role.tone === 'red' ? 'tone-red' : 'tone-blue'}`}>{user.role.label}</span></div>}
+
+          <div id="kt_aside_menu" className="aside-menu flex-column-fluid px-3 mb-9" style={{ overflowY: 'auto', height: 'calc(100vh - 260px)' }}>
+            <nav className="w-100" aria-label="Menu">
+              <Menu mode="inline" selectedKeys={active ? [active] : []} defaultOpenKeys={openKeys} items={items} />
+            </nav>
+          </div>
+
+          <div id="kt_aside_footer" className="aside-footer flex-column-auto px-4" ref={menu.rootRef}>
+            <button type="button" className="rf-user-trigger d-flex flex-stack" aria-haspopup="menu" aria-expanded={menu.open} aria-label="User menu" onClick={menu.toggle}>
+              <span className="d-flex align-items-center">
+                <span className="rf-user-avatar" aria-hidden="true">{initial}</span>
+                <span className="ms-3 rf-user-text">
+                  <span className="fw-bold text-gray-800 fs-5">{user.name}</span>
+                  {user.email && <span className="fw-semibold text-gray-500 fs-7">{user.email}</span>}
+                </span>
+              </span>
+              <span className="btn btn-sm btn-icon btn-active-color-primary me-n2" aria-hidden="true"><i className="ki-outline ki-setting-2 fs-1 text-white" /></span>
+            </button>
+            {menu.open && (
+              <div className="rf-user-menu menu menu-sub menu-column menu-rounded fw-semibold py-4 fs-6" role="menu" aria-label="User menu" onClick={menu.close}>
+                <div className="menu-item px-3">
+                  <div className="menu-content d-flex align-items-center px-3">
+                    <span className="rf-user-avatar" aria-hidden="true">{initial}</span>
+                    <div className="ms-3" style={{ minWidth: 0 }}>
+                      <div className="fw-bold text-gray-800 fs-5">{user.name}</div>
+                      {user.email && <div className="fw-semibold text-gray-500 fs-7 popoverActionIconSingleLine">{user.email}</div>}
+                      {user.role && <span className={`badge ${user.role.tone === 'red' ? 'badge-light-primary' : 'badge-light-info'} fs-8 mt-1`}>{user.role.label}</span>}
+                    </div>
+                  </div>
                 </div>
-                {userMenu.map((m) => <Link key={m.to} to={m.to} role="menuitem"><i className={`fa ${m.icon}`} aria-hidden="true" /> {m.label}</Link>)}
+                {userMenu.map((m, i) => (
+                  <div key={m.to}>
+                    <div className="separator my-2" />
+                    <div className="menu-item px-5 my-1">
+                      <Link to={m.to} role="menuitem" className={`menu-link px-5${i === userMenu.length - 1 ? ' sidebar-sign-out' : ''}`}>
+                        <i className={`ki-outline ${m.icon} fs-3 me-2`} aria-hidden="true" />{m.label}
+                      </Link>
+                    </div>
+                  </div>
+                ))}
               </div>
+            )}
+          </div>
+        </aside>
+      </SidebarWrapper>
+
+      <div id="kt_wrapper" className="wrapper d-flex flex-column flex-row-fluid">
+        <header
+          id="kt_header"
+          className="header"
+          style={{ zIndex: 100, position: 'fixed', left: '320px', right: '20px', top: 0, borderRadius: '0px 0px 20px 20px', background: 'var(--color-app-bg)', alignItems: 'center', border: '1px solid var(--color-border)' }}
+        >
+          <div id="kt_header_container" className="container-fluid d-flex flex-stack flex-wrap gap-4">
+            <div className="page-title d-flex align-items-center flex-wrap me-lg-2">
+              <h1 className="d-flex flex-column fw-bold fs-3 mb-0 me-4" style={{ textTransform: 'capitalize', color: 'var(--color-text-primary)' }}>{title}</h1>
+            </div>
+            <div className="d-flex align-items-center flex-shrink-0">
+              {headerActions.map((a) => (
+                <div key={a.to} className="d-flex align-items-center ms-3 ms-lg-4">
+                  <Tooltip title={a.label} placement="left">
+                    <Link to={a.to} aria-label={a.label} className="rf-header-btn">{a.icon}</Link>
+                  </Tooltip>
+                </div>
+              ))}
             </div>
           </div>
         </header>
-        <div className="ux-content" ref={content}>
-          <div className="ux-page" key={pathname}>{children}</div>
+
+        <div id="kt_content" className="content d-flex flex-column flex-column-fluid">
+          <div id="kt_content_container" className="container-fluid ux-page fadeInLeftAllPage" key={pathname}>{children}</div>
         </div>
+        <Footer supportTo={supportTo} />
       </div>
     </div>
   );

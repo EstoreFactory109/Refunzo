@@ -1,8 +1,21 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { cellText as engineCellText, pageOf, processRows } from '../lib/gridEngine';
 import { useUiVariant } from '../ui/variant';
 import { EmptyState } from '../ui/EmptyState';
 import { Skeleton } from '../ui/Skeleton';
+import { Drawer, Table } from 'antd';
+import type { ColumnType, ColumnsType } from 'antd/es/table';
+
+/** a table row of the modern grid: a data row, or a placeholder row while the first answer is loading */
+interface Row<T> { key: string; row?: T; skel?: boolean; i: number }
+
+/** tbody of the antd table, marked busy while placeholder rows show (a stable component: a new one per render would remount every row) */
+const BusyContext = createContext(false);
+function BusyBody(props: React.HTMLAttributes<HTMLTableSectionElement>) {
+  const busy = useContext(BusyContext);
+  return <tbody {...props} aria-busy={busy || undefined} />;
+}
+const GRID_COMPONENTS = { body: { wrapper: BusyBody } };
 
 /**
  * Stand-in for Blazorise DataGrid as the pages used it: per-column "contains" filters (case-insensitive on the displayed text), single-column
@@ -108,6 +121,7 @@ export function DataGrid<T>({ columns, data, rowKey, pageSizes = [5, 10, 25, 100
   const [pageSize, setPageSize] = useState(modern && pageSizes.includes(10) ? Math.max(defaultPageSize, 10) : defaultPageSize); // the modern grid starts at 10 rows (the Blazor pages at 5) unless the page offers no 10
   const [search, setSearch] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersTitleId = useId();
 
   const cellText = (c: Column<T>, r: T) => engineCellText(c, r);
   const serverMode = !!server;
@@ -144,117 +158,110 @@ export function DataGrid<T>({ columns, data, rowKey, pageSizes = [5, 10, 25, 100
     return () => clearTimeout(t);
   }, [serverMode, search, filters, sort, page, pageSize]);
 
+  const toneClass = (r: T) => { const t = rowTone?.(r) ?? toneOf(rowImportantStyle?.(r)); return t ? `tone-${t}` : ''; };
   const toggleSort = (key: string) => setSort((s) => (s?.key !== key ? { key, dir: 'asc' } : s.dir === 'asc' ? { key, dir: 'desc' } : null));
 
   if (modern) {
     const activeFilters = Object.values(filters).filter((v) => v.trim() !== '').length;
     const placeholder = loading && data.length === 0; // nothing to show yet: placeholder rows instead of "No records"
-    const narrowed = search.trim() !== '' || activeFilters > 0; // (column widths are left to the table in the modern look: the Blazor percentages added up to more than 100%)
-    const stick = (c: Column<T>) => (c.stickyRight ? ' is-sticky-r' : c.stickyLeft ? ' is-sticky-l' : '');
-    /** one heading cell: the caption, and the sort arrow when the column can be sorted */
-    const headCell = (c: Column<T>, extra: { rowSpan?: number } = {}) => {
+    const narrowed = search.trim() !== '' || activeFilters > 0;
+    const stick = (c: Column<T>) => (c.stickyRight ? 'is-sticky-r' : c.stickyLeft ? 'is-sticky-l' : '');
+    /** one antd column: the caption with our own sort control (the sort lives in the grid, also in server mode), pinned left / right like Bid-Bison's checkbox / action columns */
+    const antCol = (c: Column<T>): ColumnType<Row<T>> => {
       const sortable = c.sortable !== false;
       const dir = sort?.key === c.key ? sort.dir : null;
-      return (
-        <th key={c.key} {...extra} className={`${c.headerClass ?? ''}${stick(c)}`.trim()} aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : undefined}>
+      return {
+        key: c.key,
+        className: [c.cellClass, stick(c)].filter(Boolean).join(' ') || undefined,
+        title: (
           <span className={`${sortable ? 'ui-sort' : ''}${dir ? ' is-sorted' : ''}`} onClick={sortable ? () => toggleSort(c.key) : undefined}>
             {c.caption}
             {sortable && <i className={`fa ${dir === 'asc' ? 'fa-arrow-up' : dir === 'desc' ? 'fa-arrow-down' : 'fa-sort'}`} aria-hidden="true" />}
           </span>
-        </th>
-      );
+        ),
+        onHeaderCell: () => ({ className: [c.headerClass, stick(c)].filter(Boolean).join(' ') || undefined, 'aria-sort': dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : undefined } as React.HTMLAttributes<HTMLElement>),
+        render: (_: unknown, w: Row<T>) => (w.skel
+          ? (c.stickyRight ? <Skeleton width="18px" /> : <Skeleton width={`${50 + ((w.i * 7 + columns.indexOf(c) * 13) % 45)}%`} />)
+          : c.render ? c.render(w.row!) : cellText(c, w.row!)),
+      };
     };
+    // grouped headings ("Amazon dimensions" over Longest / Median / ...): a run of neighbouring columns of one group becomes one antd parent column
+    const antColumns: ColumnsType<Row<T>> = [];
+    for (let i = 0; i < columns.length; i++) {
+      const c = columns[i]!;
+      if (!c.group) { antColumns.push(antCol(c)); continue; }
+      const run: Column<T>[] = [];
+      while (columns[i]?.group === c.group) run.push(columns[i++]!);
+      i--;
+      antColumns.push({ key: `g-${c.key}`, title: c.group, className: 'ui-group-head', children: run.map(antCol) });
+    }
+    const rows: Row<T>[] = placeholder
+      ? Array.from({ length: Math.min(pageSize, 8) }, (_, i) => ({ key: `skel${i}`, skel: true, i }))
+      : visible.map((r, i) => ({ key: rowKey(r), row: r, i }));
     return (
-      <div className="ui-grid rf-grid">
-        <div className="ui-grid-bar">
+      <div className="ui-grid rf-grid card">
+        <div className="ui-grid-bar card-header border-0">
           <div className="ui-search">
-            <i className="fa fa-search" aria-hidden="true" />
-            <input type="search" className="form-control" aria-label="Search" placeholder="Search…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+            <i className="ki-outline ki-magnifier" aria-hidden="true" />
+            <input type="search" className="form-control form-control-solid" aria-label="Search" placeholder="Search…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
           </div>
-          <button type="button" className="btn ui-filter-btn" aria-pressed={filtersOpen} onClick={() => setFiltersOpen((o) => !o)}>
-            <i className="fa fa-sliders-h" aria-hidden="true" /> Filters{activeFilters > 0 && <span className="ui-badge-count" aria-label={`${activeFilters} active filters`}>{activeFilters}</span>}
+          <button type="button" className="btn btn-primary btn-sm ui-filter-btn" aria-pressed={filtersOpen} onClick={() => setFiltersOpen((o) => !o)}>
+            <i className="ki-outline ki-filter fs-2" aria-hidden="true" /> Filters{activeFilters > 0 && <span className="ui-badge-count ms-2" aria-label={`${activeFilters} active filters`}>{activeFilters}</span>}
           </button>
           {narrowed && (
-            <button type="button" className="btn btn-link" onClick={() => { setSearch(''); setFilters({}); setPage(1); }}>Clear</button>
+            <button type="button" className="btn btn-link btn-sm" onClick={() => { setSearch(''); setFilters({}); setPage(1); }}>Clear</button>
           )}
           <span className="ui-grid-spacer" />
           {placeholder ? <Skeleton width="80px" /> : <span className="ui-grid-count" aria-live="polite">{total} {total === 1 ? 'record' : 'records'}</span>}
         </div>
+        <div className="separator separator-dashed" />
         <div className="ui-grid-scroll">
-          <table className="ui-table">
-            <thead>
-              {columns.some((c) => c.group) ? (
-                <>
-                  <tr className="ui-group-row">
-                    {columns.map((c, i) => {
-                      if (!c.group) return headCell(c, { rowSpan: 2 });
-                      if (columns[i - 1]?.group === c.group) return null; // inside a run of one group: the first column of the run drew the heading
-                      let span = 1;
-                      while (columns[i + span]?.group === c.group) span++;
-                      return <th key={`g-${c.key}`} colSpan={span} className="ui-group-head">{c.group}</th>;
-                    })}
-                  </tr>
-                  <tr className="ui-sub-row">{columns.filter((c) => c.group).map((c) => headCell(c))}</tr>
-                </>
-              ) : (
-                <tr>{columns.map((c) => headCell(c))}</tr>
-              )}
-              {filtersOpen && (
-                <tr className="ui-filter-row">
-                  {columns.map((c) => (
-                    <th key={c.key} className={stick(c).trim() || undefined}>
-                      {c.filterable !== false && (
-                        <input className="form-control form-control-sm rf-filter" aria-label={`Filter ${c.caption}`} placeholder="Filter…" value={filters[c.key] ?? ''}
-                          onChange={(e) => { const v = e.target.value; setFilters((f) => ({ ...f, [c.key]: v })); setPage(1); }} />
-                      )}
-                    </th>
-                  ))}
-                </tr>
-              )}
-            </thead>
-            <tbody aria-busy={placeholder || undefined}>
-              {placeholder && Array.from({ length: Math.min(pageSize, 8) }, (_, i) => (
-                <tr key={`skel${i}`} className="ui-skel-row" aria-hidden="true">
-                  {columns.map((c, j) => <td key={c.key} className={stick(c).trim() || undefined}>{c.stickyRight ? <Skeleton width="18px" /> : <Skeleton width={`${50 + ((i * 7 + j * 13) % 45)}%`} />}</td>)}
-                </tr>
-              ))}
-              {!placeholder && visible.length === 0 && (
-                <tr><td colSpan={columns.length}><EmptyState title={emptyText} hint={narrowed ? 'Nothing matches the search or filters. Try clearing them.' : undefined} /></td></tr>
-              )}
-              {visible.map((r, i) => {
-                const tone = rowTone?.(r) ?? toneOf(rowImportantStyle?.(r));
-                const cls = ['ui-row-in', tone ? `tone-${tone}` : '', rowClass?.(r) ?? ''].filter(Boolean).join(' ');
-                return (
-                  <tr key={rowKey(r)} className={cls} style={{ ...rowStyle?.(r), animationDelay: `${Math.min(i, 14) * 18}ms` }} onClick={onRowClick ? () => onRowClick(r) : undefined}>
-                    {columns.map((c) => (
-                      <td key={c.key} className={`${c.cellClass ?? ''}${stick(c)}`.trim() || undefined}>{c.render ? c.render(r) : cellText(c, r)}</td>
-                    ))}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <BusyContext.Provider value={placeholder}>
+          <Table<Row<T>>
+            className="esf-table ui-table"
+            columns={antColumns}
+            dataSource={rows}
+            rowKey="key"
+            pagination={false}
+            components={GRID_COMPONENTS}
+            locale={{ emptyText: <EmptyState title={emptyText} hint={narrowed ? 'Nothing matches the search or filters. Try clearing them.' : undefined} /> }}
+            rowClassName={(w) => (w.skel ? 'ui-skel-row' : ['ui-row-in', toneClass(w.row!), rowClass?.(w.row!) ?? ''].filter(Boolean).join(' '))}
+            onRow={(w) => (w.skel
+              ? ({ 'aria-hidden': true } as React.HTMLAttributes<HTMLElement>)
+              : { style: { ...rowStyle?.(w.row!), animationDelay: `${Math.min(w.i, 14) * 18}ms` }, onClick: onRowClick ? () => onRowClick(w.row!) : undefined })}
+          />
+          </BusyContext.Provider>
         </div>
-        <div className="ui-grid-foot">
-          {placeholder ? <Skeleton width="90px" /> : <span>{from}–{to} of {total}</span>}
-          <div className="ui-foot-right">
+        <Drawer
+          title={<span id={filtersTitleId}>Filters</span>} aria-labelledby={filtersTitleId} placement="right" width="min(520px, 100vw)" open={filtersOpen} onClose={() => setFiltersOpen(false)} mask={false} zIndex={1100}
+          footer={<div className="d-flex justify-content-end gap-2"><button type="button" className="btn btn-light" onClick={() => { setFilters({}); setPage(1); }}>Clear All Filters</button><button type="button" className="btn btn-primary" onClick={() => setFiltersOpen(false)}>Done</button></div>}
+        >
+          {columns.filter((c) => c.filterable !== false).map((c) => (
+            <div key={c.key} className="mb-5">
+              <label className="form-label fw-semibold" htmlFor={`rf-f-${c.key}`}>{`${c.group ? `${c.group} · ` : ''}${c.caption} contains`}</label>
+              <input id={`rf-f-${c.key}`} className="form-control form-control-solid rf-filter" aria-label={`Filter ${c.caption}`} placeholder="Contains…" value={filters[c.key] ?? ''}
+                onChange={(e) => { const v = e.target.value; setFilters((f) => ({ ...f, [c.key]: v })); setPage(1); }} />
+            </div>
+          ))}
+        </Drawer>
+        <div className="ui-grid-foot d-flex flex-stack flex-wrap gap-3">
+          <div className="d-flex align-items-center gap-3">
             {showPageSizes && (
-              <label className="mb-0 d-flex align-items-center" style={{ gap: 8 }}>Rows per page
-                <select className="custom-select ui-page-size" aria-label="Page size" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
-                  {pageSizes.map((n) => <option key={n} value={n}>{n}</option>)}
-                </select>
-              </label>
+              <select className="form-select form-select-sm ui-page-size" aria-label="Page size" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
+                {pageSizes.map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
             )}
-            <nav className="ui-pager" aria-label="Pages">
-              <button type="button" aria-label="First page" disabled={current === 1} onClick={() => setPage(1)}><i className="fa fa-angle-double-left" aria-hidden="true" /></button>
-              <button type="button" aria-label="Previous page" disabled={current === 1} onClick={() => setPage(current - 1)}><i className="fa fa-angle-left" aria-hidden="true" /></button>
-              {pageWindow(current, totalPages).map((n, i) => (n === null
-                ? <span key={`gap${i}`} style={{ padding: '0 4px' }}>…</span>
-                : <button type="button" key={n} aria-label={`Page ${n}`} aria-current={n === current ? 'page' : undefined} className={n === current ? 'is-current' : undefined} onClick={() => setPage(n)}>{n}</button>))}
-              <button type="button" aria-label="Next page" disabled={current === totalPages} onClick={() => setPage(current + 1)}><i className="fa fa-angle-right" aria-hidden="true" /></button>
-              <button type="button" aria-label="Last page" disabled={current === totalPages} onClick={() => setPage(totalPages)}><i className="fa fa-angle-double-right" aria-hidden="true" /></button>
-            </nav>
+            {placeholder ? <Skeleton width="160px" /> : <span className="fs-6 fw-bold text-gray-700">Showing Rows {from} to {to} of {total}</span>}
           </div>
+          <nav className="ui-pager" aria-label="Pages">
+            <button type="button" aria-label="First page" disabled={current === 1} onClick={() => setPage(1)}><i className="fa fa-angle-double-left" aria-hidden="true" /></button>
+            <button type="button" aria-label="Previous page" disabled={current === 1} onClick={() => setPage(current - 1)}><i className="fa fa-angle-left" aria-hidden="true" /></button>
+            {pageWindow(current, totalPages).map((n, i) => (n === null
+              ? <span key={`gap${i}`} style={{ padding: '0 4px' }}>…</span>
+              : <button type="button" key={n} aria-label={`Page ${n}`} aria-current={n === current ? 'page' : undefined} className={n === current ? 'is-current' : undefined} onClick={() => setPage(n)}>{n}</button>))}
+            <button type="button" aria-label="Next page" disabled={current === totalPages} onClick={() => setPage(current + 1)}><i className="fa fa-angle-right" aria-hidden="true" /></button>
+            <button type="button" aria-label="Last page" disabled={current === totalPages} onClick={() => setPage(totalPages)}><i className="fa fa-angle-double-right" aria-hidden="true" /></button>
+          </nav>
         </div>
       </div>
     );
@@ -272,7 +279,7 @@ export function DataGrid<T>({ columns, data, rowKey, pageSizes = [5, 10, 25, 100
                 <th key={c.key} style={{ width: c.width }} className={c.headerClass}>
                   <span className={sortable ? 'rf-sort' : undefined} onClick={sortable ? () => toggleSort(c.key) : undefined}>
                     {c.caption}
-                    {sortable && <i className={`fa ml-1 ${dir === 'asc' ? 'fa-arrow-up' : dir === 'desc' ? 'fa-arrow-down' : 'fa-sort'}`} aria-hidden="true" />}
+                    {sortable && <i className={`fa ms-1 ${dir === 'asc' ? 'fa-arrow-up' : dir === 'desc' ? 'fa-arrow-down' : 'fa-sort'}`} aria-hidden="true" />}
                   </span>
                 </th>
               );
@@ -310,7 +317,7 @@ export function DataGrid<T>({ columns, data, rowKey, pageSizes = [5, 10, 25, 100
           <li className={`page-item${current === totalPages ? ' disabled' : ''}`}><button className="page-link" aria-label="Last page" onClick={() => setPage(totalPages)}>»</button></li>
         </ul>
         {showPageSizes && <label className="mb-0">Page size{' '}
-          <select className="custom-select custom-select-sm w-auto" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
+          <select className="form-select form-select-sm w-auto" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
             {pageSizes.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </label>}

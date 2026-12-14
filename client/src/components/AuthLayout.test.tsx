@@ -37,31 +37,34 @@ describe('AuthShell / AuthLayout (customer frame)', () => {
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
   });
 
-  it('a signed-in user gets the sectioned menu with the page that called useActiveNav marked', () => {
+  it('a signed-in user gets the menu with the page that called useActiveNav marked and its title in the header', () => {
     renderShell();
     const nav = within(sidebar());
-    for (const t of ['Overview', 'Refunds', 'Account', 'Support']) expect(nav.getByText(t)).toBeInTheDocument();
+    for (const t of ['Overview', 'Refunds', 'Account', 'Support']) expect(nav.queryByText(t)).not.toBeInTheDocument(); // Bid-Bison: no section headings
     expect(nav.getAllByRole('link').map((a) => a.getAttribute('aria-label'))).toEqual(expect.arrayContaining(['Dashboard', 'Cases', 'All Shipments', 'Fee Protector', 'Reports', 'Integration', 'Tickets']));
     expect(nav.getByRole('link', { name: 'Fee Protector' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByText('fee page').closest('.ux-page')).toBeInTheDocument();
-    expect(document.querySelector('.ux-crumb')).toHaveTextContent('Refunzo / Fee Protector');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Fee Protector');
   });
 
-  it('the top bar has a notifications bell and a user menu (Profile, Get Help, Log out) with the name', async () => {
+  it('the header has a notifications bell; the sidebar footer has the user menu (Profile, Get Help, Log out) with the name', async () => {
     renderShell();
     expect(screen.getByRole('link', { name: 'Notifications' })).toHaveAttribute('href', '/notifications');
-    const btn = screen.getByRole('button', { name: 'User menu' });
+    const btn = within(sidebar()).getByRole('button', { name: 'User menu' });
     expect(btn).toHaveTextContent('Ann Seller');
     await userEvent.click(btn);
-    const menu = screen.getByRole('menu');
+    const menu = screen.getByRole('menu', { name: 'User menu' });
     expect(within(menu).getByRole('menuitem', { name: /Profile/ })).toHaveAttribute('href', '/profile');
     expect(within(menu).getByRole('menuitem', { name: /Get Help/ })).toHaveAttribute('href', '/help');
     expect(within(menu).getByRole('menuitem', { name: /Log out/ })).toHaveAttribute('href', '/logout');
   });
 
-  it('pages without a menu item get a breadcrumb of their own (Profile, Notifications)', async () => {
-    renderShell(true, '/profile');
-    expect(document.querySelector('.ux-crumb')).toHaveTextContent('Refunzo / Profile');
+  it('pages without a menu item get a header title of their own (Profile, Notifications)', async () => {
+    const { unmount } = renderShell(true, '/profile');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Profile');
+    unmount();
+    renderShell(true, '/notifications');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Notifications');
   });
 
   it('the frame switches the shared grid to the modern look (search box + Filters)', () => {
@@ -70,11 +73,19 @@ describe('AuthShell / AuthLayout (customer frame)', () => {
     expect(screen.getByRole('button', { name: /Filters/ })).toBeInTheDocument();
   });
 
-  it('collapse is remembered under the customer key (separate from the back office)', async () => {
+  it('an opened ticket gets the header title "Ticket" (it has no menu item of its own)', () => {
+    render(
+      <MemoryRouter initialEntries={['/edittickets/t1']}>
+        <SessionProvider initial={{ isUserLoggedIn: true, isUserAmazonConnected: true, userName: 'Ann Seller', userId: 'u1' }}>
+          <Routes><Route element={<AuthShell />}><Route path="/edittickets/:id" element={<p>ticket page</p>} /></Route></Routes>
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Ticket');
+  });
+
+  it('has the Bid-Bison footer with the Refunzo name', () => {
     renderShell();
-    await userEvent.click(screen.getByRole('button', { name: 'Collapse menu' }));
-    expect(sidebar()).toHaveClass('is-collapsed');
-    expect(window.localStorage.getItem('ux.sidebar.collapsed.customer')).toBe('1');
-    expect(window.localStorage.getItem('ux.sidebar.collapsed.admin')).toBeNull();
+    expect(screen.getByRole('contentinfo')).toHaveTextContent(/Copyright ©.*Refunzo/);
   });
 });

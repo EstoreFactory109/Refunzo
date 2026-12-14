@@ -1,5 +1,7 @@
 # ADMIN client — what differs from the Blazor back office (eStore.Refunds.Backend/Client)
 
+> 2026-12-14: both apps now use Bid-Bison's UI (Metronic 8 / Bootstrap 5 + antd 5 + Highcharts, dark only, 90% zoom, <1024px desktop gate). The spec and the Refunzo mapping are in `docs/BIDBISON_UI_SPEC.md`; Refunzo's component styles are `src/app/theme/refunzo.css`. `src/styles/*` (ui.css, Bootstrap 4, Blazorise) and Chart.js are gone. Behaviour, texts and API calls are unchanged.
+
 The admin UI lives in `src/admin/` and is part of the same app and build: pages under `/admin` (see `src/root.tsx`). It reuses the customer app's `DataGrid`, `Modal`,
 `Spinner`, `ErrorBanner` and helper modules; it has its own API client (`/admin/api`), session, layout and stylesheet (a page loads only its own side's CSS).
 Legend: ✔ fixed on purpose · ◻ kept as in Blazor. Server-side items are in `server/ADMIN_QUIRKS.md`.

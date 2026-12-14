@@ -290,19 +290,19 @@ describe('Shipments adjust dialog', () => {
   it('reopening the dialog resets its grid (filters and page)', async () => {
     await openAdjust();
     await dialogFilters('Adjust shipment');
-    fireEvent.change(modal().getByLabelText('Filter Title'), { target: { value: 'x003' } });
+    fireEvent.change(screen.getByLabelText('Filter Title'), { target: { value: 'x003' } });
     expect(modal().queryByText('Widget')).toBeNull();
     await closeDialog('Adjust shipment');
     await chooseAction('Adjust', 0);
     await waitFor(() => expect(modal().getByText('Widget')).toBeInTheDocument());
     await dialogFilters('Adjust shipment');
-    expect(modal().getByLabelText('Filter Title')).toHaveValue('');
+    expect(screen.getByLabelText('Filter Title')).toHaveValue('');
   });
 
   it('the Title filter also matches ASIN and FnSKU', async () => {
     await openAdjust();
     await dialogFilters('Adjust shipment');
-    fireEvent.change(modal().getByLabelText('Filter Title'), { target: { value: 'x003' } });
+    fireEvent.change(screen.getByLabelText('Filter Title'), { target: { value: 'x003' } });
     expect(modal().getByText('Doohickey')).toBeInTheDocument();
     expect(modal().queryByText('Widget')).toBeNull();
   });
@@ -310,7 +310,7 @@ describe('Shipments adjust dialog', () => {
   it('the Shipped filter also matches the adjusted quantity', async () => {
     await openAdjust();
     await dialogFilters('Adjust shipment');
-    fireEvent.change(modal().getByLabelText('Filter Shipped'), { target: { value: '5' } });
+    fireEvent.change(screen.getByLabelText('Filter Shipped'), { target: { value: '5' } });
     expect(modal().getByText('Gadget')).toBeInTheDocument();
     expect(modal().queryByText('Widget')).toBeNull();
   });

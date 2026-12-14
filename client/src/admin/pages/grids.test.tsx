@@ -7,13 +7,15 @@ import Payments from './Payments';
 import Persons from './Persons';
 import { SIGNED_IN, mockFetch, renderAt, type Call, pickValue, pickColour, chooseAction } from '../testUtils';
 
-vi.mock('chart.js', () => {
-  class Chart {
-    static register = vi.fn();
-    data: any; update = vi.fn(); destroy = vi.fn();
-    constructor(public canvas: unknown, public config: any) { this.data = config.data; charts.push(this as any); }
-  }
-  return { Chart, registerables: [] };
+vi.mock('highcharts', () => {
+  const shape = (o: any) => ({ labels: o.xAxis.categories, datasets: [{ label: o.series[0].name, data: o.series[0].data }] });
+  const chart = (_el: unknown, config: any) => {
+    const c: any = { data: shape(config), destroy: vi.fn() };
+    c.update = vi.fn((o: any) => { c.data = shape(o); });
+    charts.push(c);
+    return c;
+  };
+  return { default: { chart } };
 });
 const charts: { data: { labels: string[]; datasets: { data: number[]; label: string }[] }; update: ReturnType<typeof vi.fn> }[] = [];
 

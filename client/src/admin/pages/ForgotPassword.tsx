@@ -45,7 +45,7 @@ export default function ForgotPassword() {
   return (
     <AuthCard title="Forgot password" subtitle="Enter your e-mail and we will send you a one-time code to reset it.">
       <form onSubmit={(e) => { e.preventDefault(); sendPin(); }} noValidate>
-        <div className="form-group">
+        <div className="mb-3">
           <label htmlFor="forgotEmail">Email</label>
           <div className="ui-input-icon">
             <i className="fa fa-envelope ui-lead" aria-hidden="true" />
@@ -53,8 +53,8 @@ export default function ForgotPassword() {
           </div>
         </div>
         {showMsg && errorMessage !== '' && <div className="ui-alert" role="alert"><i className="fa fa-exclamation-circle" aria-hidden="true" /><span className="ui-alert-text">{errorMessage}</span></div>}
-        <BusyButton type="submit" className="btn btn-primary btn-block" busy={isLoading} busyText="Sending…">Send OTP</BusyButton>
-        <button type="button" className="btn btn-secondary btn-block mt-2" onClick={() => { setShowMsg(false); navigate('/'); }}>Back</button>
+        <BusyButton type="submit" className="btn btn-primary w-100" busy={isLoading} busyText="Sending…">Send OTP</BusyButton>
+        <button type="button" className="btn btn-secondary w-100 mt-2" onClick={() => { setShowMsg(false); navigate('/'); }}>Back</button>
       </form>
     </AuthCard>
   );
