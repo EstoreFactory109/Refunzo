@@ -201,7 +201,7 @@ describe('FeeProtector grid', () => {
 
     await type('Filter Action', 'red');
     await waitFor(() => expect(shown()).toBe('Gizmo'));
-  });
+  }, 15_000); // a long walk through many filters: slow under a full parallel run
 
   it('ASIN, FnSKU and Category can each be filtered and sorted on their own', async () => {
     renderPage();

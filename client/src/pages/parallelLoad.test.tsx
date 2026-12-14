@@ -14,7 +14,7 @@ import FeeProtector from './FeeProtector';
 import Tickets from './Tickets';
 import Home from './Home';
 
-vi.mock('chart.js', () => ({ Chart: class { static register = vi.fn(); data = {}; update = vi.fn(); destroy = vi.fn(); }, registerables: [] }));
+vi.mock('highcharts', () => ({ default: { chart: () => ({ update: vi.fn(), destroy: vi.fn() }) } }));
 import Dashboard from './Dashboard';
 
 let urls: string[];

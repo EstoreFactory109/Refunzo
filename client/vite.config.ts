@@ -36,10 +36,10 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        // React + the router are one long-lived chunk; Chart.js is its own chunk that only the two dashboards fetch (it used to ride along with every page)
+        // React + the router are one long-lived chunk; Highcharts is its own chunk that only the two dashboards fetch (it used to ride along with every page)
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
-          if (/node_modules\/chart\.js\//.test(id)) return 'chart';
+          if (/node_modules\/highcharts\//.test(id)) return 'chart';
           if (/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler|@remix-run)\//.test(id)) return 'react';
           return undefined;
         },

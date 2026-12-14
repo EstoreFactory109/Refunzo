@@ -28,7 +28,7 @@ describe('DataGrid server mode', () => {
     expect(onQuery).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, search: '', filters: {}, sort: null });
     expect(screen.getByText('Alpha')).toBeInTheDocument();
     expect(screen.getByText('42 records')).toBeInTheDocument();
-    expect(screen.getByText('1–10 of 42')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 1 to 10 of 42')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Page 5' })).toBeInTheDocument(); // 42 rows / 10 = 5 pages
   });
 
@@ -81,7 +81,7 @@ describe('DataGrid server mode', () => {
     rerender({ total: 12, page: 2 }); // the list got shorter: the server returned page 2
     await act(async () => { vi.advanceTimersByTime(50); });
     expect(onQuery).not.toHaveBeenCalled();
-    expect(screen.getByText('11–12 of 12')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 11 to 12 of 12')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Page 2' })).toHaveAttribute('aria-current', 'page');
   });
 

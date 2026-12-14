@@ -175,7 +175,7 @@ export default function Settings() {
               <div id="payment-element">
                 {/* Stripe.js injects the Payment Element */}
               </div>
-              <button id="submit" className="btn btn-primary btn-block" disabled={stripeError !== ''}>
+              <button id="submit" className="btn btn-primary w-100" disabled={stripeError !== ''}>
                 <div className="spinner hidden" id="spinner"></div>
                 <span id="button-text">Pay now</span>
               </button>
@@ -201,7 +201,7 @@ export default function Settings() {
                         <td>{token.sellerName}</td>
                         <td>{token.sellerPartnerId}</td>
                         <td>{token.isInError ? <Chip tone="red">Needs reconnecting</Chip> : <Chip tone="green">Connected</Chip>}</td>
-                        <td className="text-right">
+                        <td className="text-end">
                           {token.isInError && <button type="button" className="btn btn-sm btn-primary" onClick={() => { void connectAmazonRegenerate(token); }}>Regenerate Token</button>}
                         </td>
                       </tr>
@@ -230,7 +230,7 @@ export default function Settings() {
                   options={regions.map((reg) => ({ value: reg.region ?? '', label: reg.visibleName ?? '' }))} />
                 {regionStatus === 'error' && <div className="invalid-feedback">{regionError}</div>}
               </div>
-              <button type="submit" className="btn btn-primary btn-block">Connect Amazon</button>
+              <button type="submit" className="btn btn-primary w-100">Connect Amazon</button>
             </form>
           </section>
         </div>

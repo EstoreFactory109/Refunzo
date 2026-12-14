@@ -6,14 +6,15 @@ import { SessionProvider } from '../state/session';
 import { UiVariantContext } from '../ui/variant';
 import { comboValue, pickValue } from '../test/uiHelpers';
 
-const charts: { config: any; update: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; data: any }[] = [];
-vi.mock('chart.js', () => {
-  class Chart {
-    static register = vi.fn();
-    data: any; update = vi.fn(); destroy = vi.fn();
-    constructor(public canvas: unknown, public config: any) { this.data = config.data; charts.push(this as any); }
-  }
-  return { Chart, registerables: [] };
+const charts: { config: any; update: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>; data: { labels: unknown; points: unknown } }[] = [];
+vi.mock('highcharts', () => {
+  const chart = (_el: unknown, config: any) => {
+    const c: any = { config, data: { labels: config.xAxis.categories, points: config.series[0].data }, destroy: vi.fn() };
+    c.update = vi.fn((o: any) => { c.data = { labels: o.xAxis.categories, points: o.series[0].data }; });
+    charts.push(c);
+    return c;
+  };
+  return { default: { chart } };
 });
 
 import Dashboard from './Dashboard';
@@ -78,13 +79,13 @@ describe('Dashboard', () => {
     expect(screen.getByRole('option', { name: 'Shop One (SP1)' })).toBeInTheDocument();
   });
 
-  it('draws the line chart with the original data in the shared chart theme', async () => {
+  it('draws the line chart with the original data in the shared (Bid-Bison) chart theme', async () => {
     renderPage();
     await waitFor(() => expect(charts[0]!.data.labels).toEqual(['Jan', 'Feb', 'Mar']));
     const c = charts[0]!;
-    expect(c.config.type).toBe('line');
-    expect(c.config.options.maintainAspectRatio).toBe(false);
-    expect(c.data.datasets[0]).toMatchObject({ label: 'Reimbursements', data: [1, 2, 3], fill: true });
+    expect(c.config.chart).toMatchObject({ height: 480, backgroundColor: '#151922' }); // Bid-Bison's chart settings
+    expect(c.config.series[0]).toMatchObject({ type: 'line', name: 'Reimbursements', color: '#8992d4' });
+    expect(c.data.points).toEqual([1, 2, 3]);
     expect(c.update).toHaveBeenCalled();
   });
 

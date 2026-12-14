@@ -337,7 +337,7 @@ export default function Index() {
                 onChange={(e) => setLogin((p) => ({ ...p, password: e.target.value }))} />
               <ValidationError result={v.loginPass} />
             </div>
-            <BusyButton type="submit" className="btn btn-primary btn-block" busy={isLoading}>Sign In</BusyButton>
+            <BusyButton type="submit" className="btn btn-primary w-100" busy={isLoading}>Sign In</BusyButton>
             <div className="text-center mt-3">
               <a href="#" onClick={(e) => { e.preventDefault(); performResetPassword(); }} className="btn btn-link">Forgot Password?</a>
             </div>
@@ -345,7 +345,7 @@ export default function Index() {
           {session.esfLogin && (
             <div className="text-center mt-2">
               <p className="ui-auth-sub">or</p>
-              <BusyButton type="button" className="btn btn-outline-primary btn-block" busy={esfBusy} onClick={signInWithEsf}>Continue with eStore Factory</BusyButton>
+              <BusyButton type="button" className="btn btn-outline-primary w-100" busy={esfBusy} onClick={signInWithEsf}>Continue with eStore Factory</BusyButton>
             </div>
           )}
         </TabPanel>
@@ -364,7 +364,7 @@ export default function Index() {
                 {inputIcon('fa-envelope', <input id="signup-email" type="email" placeholder="Email Address" autoComplete="email" autoFocus className={`form-control${vClass(v.email)}`} value={vm.email} onChange={setVmField('email')} />)}
                 <ValidationError result={v.email} />
               </div>
-              <BusyButton type="submit" className="btn btn-primary btn-block" busy={isLoading}>Send OTP</BusyButton>
+              <BusyButton type="submit" className="btn btn-primary w-100" busy={isLoading}>Send OTP</BusyButton>
               <div className="text-center mt-3">
                 <a className="btn btn-link" href="#" onClick={(e) => { e.preventDefault(); switchTab(1); }}>Already have an account?</a>
               </div>
@@ -411,7 +411,7 @@ export default function Index() {
                 </div>
                 <ValidationError result={v.mobile} />
               </div>
-              <BusyButton type="submit" className="btn btn-primary btn-block" busy={isLoading}>Sign Up</BusyButton>
+              <BusyButton type="submit" className="btn btn-primary w-100" busy={isLoading}>Sign Up</BusyButton>
             </form>
           )}
 
@@ -424,8 +424,8 @@ export default function Index() {
                   options={regions.filter((r) => (r.region ?? '') !== '').map((r) => ({ value: r.region ?? '', label: r.visibleName ?? '' }))} />
                 <ValidationError result={v.region} />
               </div>
-              <BusyButton type="submit" className="btn btn-primary btn-block" busy={isLoading}>Connect Amazon</BusyButton>
-              <button type="button" className="btn btn-secondary btn-block mt-2" onClick={goToHome}>Go to Home</button>
+              <BusyButton type="submit" className="btn btn-primary w-100" busy={isLoading}>Connect Amazon</BusyButton>
+              <button type="button" className="btn btn-secondary w-100 mt-2" onClick={goToHome}>Go to Home</button>
             </form>
           )}
         </TabPanel>

@@ -1,24 +1,31 @@
-/** Chart.js settings for the dark UI, shared by the admin and the customer dashboard: flat translucent fill (no gradient), quiet grid, tooltip in the panel colours. */
-export function chartOptions() {
-  const tick = { color: '#9b9ba4', font: { family: 'Nunito, sans-serif', size: 12 } };
-  return {
-    responsive: true, maintainAspectRatio: false,
-    interaction: { mode: 'index' as const, intersect: false },
-    plugins: {
-      legend: { display: false },
-      tooltip: { backgroundColor: '#1b1b1e', borderColor: '#3b3b42', borderWidth: 1, titleColor: '#f2f2f3', bodyColor: '#c9c9d0', padding: 10, displayColors: false },
-    },
-    scales: {
-      x: { grid: { display: false }, border: { color: '#2a2a2f' }, ticks: tick },
-      y: { beginAtZero: true, grid: { color: '#2a2a2f' }, border: { display: false }, ticks: tick },
-    },
-  };
+import type { Options } from 'highcharts';
+
+/**
+ * Highcharts settings of the earnings chart (both dashboards), copied from Bid-Bison's "Daily Performance Trend"
+ * (dashboard/lib/adv-sales-overview-chart.tsx; docs/BIDBISON_UI_SPEC.md section 6.3): 480px, card-coloured background,
+ * muted labels, #2E3542 grid, shared HTML tooltip in the raised surface colour, Bid-Bison's first series colour.
+ */
+export const CHART_COLOURS = ['#8992d4', '#ca8787', '#98cabb', '#d8b349'];
+
+export function earningsSeries(data: number[]) {
+  return [{ type: 'line' as const, name: 'Reimbursements', data, color: CHART_COLOURS[0], lineWidth: 3, marker: { radius: 4 } }];
 }
 
-/** The one line of the earnings chart: red, smooth, with a flat translucent area under it. */
-export function earningsDataset(data: number[]) {
+export function chartOptions(labels: string[], points: number[]): Options {
+  const label = { style: { color: '#9AA4B2' } };
   return {
-    label: 'Reimbursements', data, fill: true, tension: 0.35, borderWidth: 2,
-    backgroundColor: 'rgba(229, 72, 77, 0.12)', borderColor: '#e5484d', pointRadius: 3, pointHoverRadius: 6, pointBackgroundColor: '#e5484d',
+    chart: { height: 480, backgroundColor: '#151922', style: { fontFamily: 'Inter, Helvetica, sans-serif' } },
+    title: { text: '' },
+    credits: { enabled: false },
+    accessibility: { enabled: false },
+    xAxis: { title: { text: 'Month', style: { color: '#9AA4B2' } }, categories: labels, labels: label, lineColor: '#2E3542', gridLineColor: '#2E3542' },
+    yAxis: { title: { text: '' }, min: 0, labels: { ...label, formatter() { return Number(this.value).toLocaleString(); } }, gridLineColor: '#2E3542' },
+    legend: { itemStyle: { color: '#9AA4B2' }, itemHoverStyle: { color: '#9AA4B2' } },
+    tooltip: {
+      useHTML: true, shared: true, backgroundColor: '#1B202A', borderColor: '#2E3542',
+      style: { color: '#9AA4B2', fontSize: '14px' },
+      pointFormatter() { return `<span style="color:${this.color}">●</span> <span>${this.series.name}</span>: <b>${(this.y ?? 0).toLocaleString()}</b><br/>`; },
+    },
+    series: earningsSeries(points),
   };
 }

@@ -7,7 +7,6 @@ import { BusyButton } from './BusyButton';
 import { BootFallback } from './BootFallback';
 import { ChartSkeleton, CardListSkeleton, ChatSkeleton, PageSkeleton, ShellSkeleton } from './skeletons';
 import { SkeletonText } from './Skeleton';
-import { setSignedInHint } from '../lib/signedInHint';
 
 afterEach(() => { window.localStorage.clear(); vi.restoreAllMocks(); });
 
@@ -58,10 +57,10 @@ describe('BusyButton', () => {
     expect(onClick).not.toHaveBeenCalled();
   });
   it('busyText replaces the label while busy; type and class pass through; a disabled button stays disabled when not busy', () => {
-    const { rerender } = render(<BusyButton busy busyText="Signing in…" type="submit" className="btn btn-primary btn-block">Sign in</BusyButton>);
+    const { rerender } = render(<BusyButton busy busyText="Signing in…" type="submit" className="btn btn-primary w-100">Sign in</BusyButton>);
     const b = screen.getByRole('button', { name: 'Signing in…' });
     expect(b).toHaveAttribute('type', 'submit');
-    expect(b).toHaveClass('btn-block');
+    expect(b).toHaveClass('w-100');
     rerender(<BusyButton disabled>Save</BusyButton>);
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
@@ -82,14 +81,11 @@ describe('skeleton shapes', () => {
 });
 
 describe('BootFallback', () => {
-  it('always has the hidden status; the shell frame only when this browser was signed in on that side', () => {
+  it('has the hidden status and the Refunzo brand splash (Bid-Bison boot screen) on both sides', () => {
     const { container, rerender } = render(<BootFallback side="app" />);
     expect(screen.getByRole('status')).toHaveTextContent('Loading…');
-    expect(container.querySelector('.ux-skel-shell')).toBeNull();
-    setSignedInHint('app', true);
-    rerender(<BootFallback side="app" />);
-    expect(container.querySelector('.ux-skel-shell')).not.toBeNull();
+    expect(container.querySelector('.rf-splash')).not.toBeNull();
     rerender(<BootFallback side="admin" />);
-    expect(container.querySelector('.ux-skel-shell')).toBeNull(); // the hint is per side
+    expect(container.querySelector('.rf-splash')).not.toBeNull();
   });
 });

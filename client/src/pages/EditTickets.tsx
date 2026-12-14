@@ -226,12 +226,15 @@ export default function EditTickets() {
           <ErrorBanner message={errorMessage} />
           <TopProgress active={isLoading} />
           <div className="ui-card ui-card-pad mb-3" style={{ maxWidth: 900 }}>
-            <div className="ui-chat" aria-busy={(isLoading && display.ticketDetails.length === 0) || undefined}>
+            <div className="ui-chat rf-feed" aria-busy={(isLoading && display.ticketDetails.length === 0) || undefined}>
               {isLoading && display.ticketDetails.length === 0 && <ChatSkeleton />}
               {display.ticketDetails.map((det) => (
                 <div key={det.ticketDetailsId} className={`ui-bubble${det.isUser ? ' is-mine' : ''}`}>
-                  <div className="ui-bubble-meta">{(det.messageFrom ?? '') + ' · ' + formatDate(det.messageTime, 'dd-MMM-yyyy HH:mm')}</div>
-                  <div className="ui-bubble-text">{det.message}</div>
+                  <span className={`symbol-label rf-feed-avatar${det.isUser ? ' is-mine' : ''}`} aria-hidden="true">{(det.messageFrom ?? '?').trim().charAt(0).toUpperCase() || '?'}</span>
+                  <div className="rf-feed-main">
+                    <div className="ui-bubble-meta">{(det.messageFrom ?? '') + ' · ' + formatDate(det.messageTime, 'dd-MMM-yyyy HH:mm')}</div>
+                    <div className="ui-bubble-text">{det.message}</div>
+                  </div>
                   {det.isAttchment && attachmentLink(det)}
                 </div>
               ))}

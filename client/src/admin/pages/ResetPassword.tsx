@@ -83,14 +83,14 @@ export default function ResetPassword() {
     <AuthCard title="Reset password" subtitle="If this e-mail has an account, a code was sent to it.">
       {/* the server gives the same answer for every e-mail (server ADMIN_QUIRKS 6), so the page cannot say whether the account exists */}
       <form onSubmit={(e) => e.preventDefault()} noValidate>
-        <div className="form-group">
+        <div className="mb-3">
           <label htmlFor="resetEmail">Email</label>
           <div className="ui-input-icon">
             <i className="fa fa-envelope ui-lead" aria-hidden="true" />
             <input id="resetEmail" type="email" placeholder="Email" className="form-control" value={vm.email} disabled readOnly />
           </div>
         </div>
-        <div className="form-group">
+        <div className="mb-3">
           <label htmlFor="resetOtp">One-time code</label>
           <div className="ui-input-icon">
             <i className="fa fa-key ui-lead" aria-hidden="true" />
@@ -98,7 +98,7 @@ export default function ResetPassword() {
           </div>
           <ValidationError result={v.otp} />
         </div>
-        <div className="form-group">
+        <div className="mb-3">
           <label htmlFor="resetPass">New password</label>
           <div className="ui-input-icon">
             <i className="fa fa-lock ui-lead" aria-hidden="true" />
@@ -107,7 +107,7 @@ export default function ResetPassword() {
           </div>
           <ValidationError result={v.password} />
         </div>
-        <div className="form-group">
+        <div className="mb-3">
           <label htmlFor="resetConfirm">Confirm password</label>
           <div className="ui-input-icon">
             <i className="fa fa-lock ui-lead" aria-hidden="true" />
@@ -118,7 +118,7 @@ export default function ResetPassword() {
         </div>
         {showMsg && successMessage !== '' && <div className="ui-alert tone-green" role="status"><i className="fa fa-check-circle" aria-hidden="true" /><span className="ui-alert-text">{successMessage}</span></div>}
         {showMsg && errorMessage !== '' && <div className="ui-alert" role="alert"><i className="fa fa-exclamation-circle" aria-hidden="true" /><span className="ui-alert-text">{errorMessage}</span></div>}
-        <BusyButton type="submit" className="btn btn-primary btn-block" busy={isLoading} busyText="Resetting…" onClick={onClickResetPassword}>Reset Password</BusyButton>
+        <BusyButton type="submit" className="btn btn-primary w-100" busy={isLoading} busyText="Resetting…" onClick={onClickResetPassword}>Reset Password</BusyButton>
         <div className="text-center mt-3">
           <a className="btn btn-link" href="#" onClick={(e) => { e.preventDefault(); navigate('/forgot-password'); }}>Resend?</a>
         </div>

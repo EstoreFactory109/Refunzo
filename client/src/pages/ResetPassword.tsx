@@ -111,7 +111,7 @@ export default function ResetPassword() {
         </div>
         {showMsg && successMessage !== '' && <Notice tone="success">{successMessage}</Notice>}
         {showMsg && errorMessage !== '' && <Notice tone="error">{errorMessage}</Notice>}
-        <BusyButton type="submit" className="btn btn-primary btn-block" onClick={onClickResetPassword} busy={isLoading}>Reset Password</BusyButton>
+        <BusyButton type="submit" className="btn btn-primary w-100" onClick={onClickResetPassword} busy={isLoading}>Reset Password</BusyButton>
         <div className="text-center mt-3">
           <a className="btn btn-link" href="#" onClick={(e) => { e.preventDefault(); navigate('/forgot-password'); }}>Resend?</a>
         </div>

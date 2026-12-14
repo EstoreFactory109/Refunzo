@@ -53,8 +53,8 @@ export default function ForgotPassword() {
           </div>
         </div>
         {showMsg && errorMessage !== '' && <Notice tone="error">{errorMessage}</Notice>}
-        <BusyButton type="submit" className="btn btn-primary btn-block" onClick={sendPin} busy={isLoading}>Send OTP</BusyButton>
-        <button type="button" className="btn btn-secondary btn-block mt-2" onClick={() => { setShowMsg(false); navigate('/'); }}>Back</button>
+        <BusyButton type="submit" className="btn btn-primary w-100" onClick={sendPin} busy={isLoading}>Send OTP</BusyButton>
+        <button type="button" className="btn btn-secondary w-100 mt-2" onClick={() => { setShowMsg(false); navigate('/'); }}>Back</button>
       </form>
     </AuthCard>
   );

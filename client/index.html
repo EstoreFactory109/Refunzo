@@ -1,21 +1,42 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark">
 <head>
   <!-- public-root paths (no /app): Vite prepends the base itself, in dev and in the build; writing /app/... here doubled it to /app/app/... in dev and no icon loaded -->
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Refunzo - eStore Factory</title>
   <link rel="icon" type="image/png" href="/images/refunzo_icon.svg" />
-  <!-- connect to the font host and fetch the icon font while the stylesheets are still being read (open-iconic is gone: no page uses its classes) -->
+  <!-- The look is Bid-Bison's (docs/BIDBISON_UI_SPEC.md): Inter, the Metronic 8 stylesheets (Bootstrap 5, Keenicons), then antd + styled-components in the app.
+       Font Awesome stays for the few icons that are not in Keenicons. -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="preload" href="/vendor/fontawesome-free/webfonts/fa-solid-900.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,400,500,600,700&display=swap" />
+  <link href="/assets/css/plugins.bundle.css" rel="stylesheet" type="text/css" />
+  <link href="/assets/css/style.bundle.css" rel="stylesheet" type="text/css" />
+  <link href="/assets/css/style.css" rel="stylesheet" type="text/css" />
   <link href="/vendor/fontawesome-free/css/all.css" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css?family=Nunito:200,200i,300,300i,400,400i,600,600i,700,700i,800,800i,900,900i&display=swap" rel="stylesheet" />
+  <!-- Bid-Bison shows the whole app at 90% (index.html there) -->
+  <style>
+    body { zoom: 90%; background: #0E1116; }
+    #boot-loader { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px 16px; background: #0E1116; }
+    #boot-loader svg { width: min(100%, 520px); height: auto; }
+    #boot-loader text { font-family: Inter, Helvetica, sans-serif; font-size: 96px; font-weight: 800; fill: rgba(229, 72, 77, 0); stroke: #E5484D; stroke-width: 2; animation: boot-stroke 2.5s infinite alternate; }
+    @keyframes boot-stroke {
+      0% { fill: rgba(229, 72, 77, 0); stroke: #E5484D; stroke-dashoffset: 25%; stroke-dasharray: 0 50%; stroke-width: 2; }
+      70% { fill: rgba(229, 72, 77, 0); stroke: #E5484D; }
+      80% { fill: rgba(229, 72, 77, 0); stroke: #E5484D; stroke-width: 3; }
+      100% { fill: #E5484D; stroke: rgba(229, 72, 77, 0); stroke-dashoffset: -25%; stroke-dasharray: 50% 0; stroke-width: 0; }
+    }
+  </style>
   <!-- Stripe and the Google tag are added by src/thirdParty.ts on the customer pages only (not on the /admin back office) -->
 </head>
-<body style="background-color:black;" id="page-top">
-  <div id="root"></div>
+<body id="kt_body" class="dark-mode">
+  <div id="root" class="d-flex flex-column flex-root">
+    <!-- shown until React renders the first screen (Bid-Bison's boot splash, with the Refunzo name) -->
+    <div id="boot-loader" aria-hidden="true">
+      <svg viewBox="0 0 680 160" role="img"><text x="50%" y="55%" text-anchor="middle" dominant-baseline="middle">Refunzo</text></svg>
+    </div>
+  </div>
   <script type="module" src="/src/main.tsx"></script>
 </body>
 </html>

@@ -1,26 +1,27 @@
 import { Suspense, createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { Link, Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet } from 'react-router-dom';
+import { BellOutlined, UserOutlined } from '@ant-design/icons';
 import { useSession } from '../state/session';
 import { AppShell, type NavSection } from '../ui/AppShell';
 import { UiVariantContext } from '../ui/variant';
-import { PageSkeleton } from '../ui/skeletons';
+import { RouteSpinner } from '../ui/RouteSpinner';
 import { appLoaders } from '../routeLoaders';
 import { prefetchOne } from '../lib/prefetch';
 
 export type NavKey = 'dashboard' | 'cases' | 'shipments' | 'fees' | 'reports' | 'settings' | 'tickets';
-/** The menu in sections (the order inside the sections is the order of the original menu). */
+/** The menu, in the order of the original (Bid-Bison style: one flat list, Keenicons). */
 const SECTIONS: NavSection[] = [
-  { title: 'Overview', items: [{ key: 'dashboard', to: '/dashboard', icon: 'fa-digital-tachograph', label: 'Dashboard' }] },
+  { title: 'Overview', items: [{ key: 'dashboard', to: '/dashboard', icon: 'ki-element-11', label: 'Dashboard' }] },
   {
     title: 'Refunds', items: [
-      { key: 'cases', to: '/cases', icon: 'fa-briefcase', label: 'Cases' },
-      { key: 'shipments', to: '/shipments', icon: 'fa-shipping-fast', label: 'All Shipments' },
-      { key: 'fees', to: '/fees', icon: 'fa-money-bill', label: 'Fee Protector' },
-      { key: 'reports', to: '/reports', icon: 'fa-clipboard', label: 'Reports' },
+      { key: 'cases', to: '/cases', icon: 'ki-briefcase', label: 'Cases' },
+      { key: 'shipments', to: '/shipments', icon: 'ki-delivery', label: 'All Shipments' },
+      { key: 'fees', to: '/fees', icon: 'ki-shield-tick', label: 'Fee Protector' },
+      { key: 'reports', to: '/reports', icon: 'ki-document', label: 'Reports' },
     ],
   },
-  { title: 'Account', items: [{ key: 'settings', to: '/settings', icon: 'fa-plug', label: 'Integration' }] },
-  { title: 'Support', items: [{ key: 'tickets', to: '/tickets', icon: 'fa-paper-plane', label: 'Tickets' }] },
+  { title: 'Account', items: [{ key: 'settings', to: '/settings', icon: 'ki-technology-4', label: 'Integration' }] },
+  { title: 'Support', items: [{ key: 'tickets', to: '/tickets', icon: 'ki-messages', label: 'Tickets' }] },
 ];
 
 const NavCtx = createContext<(k: NavKey | null) => void>(() => undefined);
@@ -46,25 +47,28 @@ export function AuthShell() {
   return (
     <UiVariantContext.Provider value="modern">
       <NavCtx.Provider value={setActive}>
-        <AuthLayout active={active}><Suspense fallback={<PageSkeleton />}><Outlet /></Suspense></AuthLayout>
+        <AuthLayout active={active}><Suspense fallback={<RouteSpinner />}><Outlet /></Suspense></AuthLayout>
       </NavCtx.Provider>
     </UiVariantContext.Provider>
   );
 }
 
-const crumbFor = (pathname: string): string | undefined =>
-  /^\/profile(\/|$)/.test(pathname) ? 'Profile' : /^\/help(\/|$)/.test(pathname) ? 'Help' : /^\/notifications(\/|$)/.test(pathname) ? 'Notifications' : undefined;
+const titleFor = (pathname: string): string | undefined =>
+  /^\/edittickets(\/|$)/i.test(pathname) ? 'Ticket' : /^\/profile(\/|$)/.test(pathname) ? 'Profile' : /^\/help(\/|$)/.test(pathname) ? 'Help' : /^\/notifications(\/|$)/.test(pathname) ? 'Notifications' : undefined;
 
-/** AuthLayout.razor: the shared shell with the customer menu, a notifications bell and the customer user menu. `active` replaces the per-page `Layout.XActive = "active"` setters. */
+/** AuthLayout.razor: the shared shell with the customer menu, the header's notifications and profile buttons, and the customer user menu. `active` replaces the per-page `Layout.XActive = "active"` setters. */
 export function AuthLayout({ active, children }: { active?: NavKey | null; children: ReactNode }) {
   const { userName } = useSession();
   return (
     <AppShell
-      sections={SECTIONS} active={active} brandTo="/dashboard" rootLabel="Refunzo" storageKey="ux.sidebar.collapsed.customer" crumbFor={crumbFor}
+      sections={SECTIONS} active={active} brandTo="/dashboard" titleFor={titleFor} supportTo="/tickets"
       onPrefetch={(to) => prefetchOne(appLoaders, to)}
       user={{ name: userName }}
-      userMenu={[{ to: '/profile', icon: 'fa-user', label: 'Profile' }, { to: '/help', icon: 'fa-question-circle', label: 'Get Help' }, { to: '/logout', icon: 'fa-sign-out-alt', label: 'Log out' }]}
-      topbarExtra={<Link to="/notifications" className="btn ux-bell" aria-label="Notifications"><i className="fa fa-bell" aria-hidden="true" /></Link>}
+      userMenu={[{ to: '/profile', icon: 'ki-profile-circle', label: 'Profile' }, { to: '/help', icon: 'ki-question-2', label: 'Get Help' }, { to: '/logout', icon: 'ki-exit-right', label: 'Log out' }]}
+      headerActions={[
+        { to: '/notifications', label: 'Notifications', icon: <BellOutlined style={{ fontSize: 16 }} /> },
+        { to: '/profile', label: 'Profile', icon: <UserOutlined style={{ fontSize: 16 }} /> },
+      ]}
     >
       {children}
     </AppShell>

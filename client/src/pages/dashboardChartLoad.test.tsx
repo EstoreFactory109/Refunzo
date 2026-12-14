@@ -1,4 +1,4 @@
-/** Chart.js is fetched on demand: the cards and toolbar paint (and fill) before the chart code arrives, and a placeholder covers the empty chart meanwhile. */
+/** Highcharts is fetched on demand: the cards and toolbar paint (and fill) before the chart code arrives, and a placeholder covers the empty chart meanwhile. */
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -11,16 +11,10 @@ const h = vi.hoisted(() => {
   const made: { labels: unknown }[] = [];
   return { gate, release: () => release(), made };
 });
-vi.mock('chart.js', async () => {
+vi.mock('highcharts', async () => {
   await h.gate; // the module "downloads" until the test lets it through
-  class Chart {
-    static register = vi.fn();
-    data: { labels?: unknown; datasets?: unknown };
-    update = vi.fn();
-    destroy = vi.fn();
-    constructor(_canvas: unknown, config: { data: { labels: unknown } }) { this.data = config.data; h.made.push({ labels: config.data.labels }); }
-  }
-  return { Chart, registerables: [] };
+  const chart = (_el: unknown, config: { xAxis: { categories: unknown } }) => { h.made.push({ labels: config.xAxis.categories }); return { update: vi.fn(), destroy: vi.fn() }; };
+  return { default: { chart } };
 });
 import Dashboard from './Dashboard';
 

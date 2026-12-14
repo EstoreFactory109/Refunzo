@@ -1,3 +1,4 @@
+import { NotFoundBlock } from '../ui/NotFoundBlock';
 import { Suspense, lazy, useEffect } from 'react';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { BootFallback } from '../ui/BootFallback';
@@ -70,7 +71,7 @@ export default function AdminApp() {
         <Route path="/profile" element={<Profile />} />
         <Route path="/logout" element={<LogOut />} />
       </Route>
-      <Route path="*" element={<p role="alert">Sorry, there's nothing at this address.</p>} />
+      <Route path="*" element={<NotFoundBlock to="/dashboard" />} />
     </Routes>
     </Suspense>
     </>
