@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Menu, Tooltip, type MenuProps } from 'antd';
 import { useDropdown } from '../lib/bootstrapBehaviour';
 import { Logo } from './Logo';
+import { PoweredBy } from './PoweredBy';
 import { SidebarWrapper } from './shell/ShellStyle';
 import { Footer } from './shell/Footer';
 
@@ -71,10 +72,10 @@ export function AppShell({ sections, active, brandTo, titleFor, user, userMenu, 
         <aside id="kt_aside" className="aside pb-9" aria-label="Main navigation" style={{ backgroundColor: 'var(--color-sidebar-bg)', borderRight: '1px solid var(--color-border)' }}>
           <div
             id="kt_aside_logo"
-            className="aside-logo flex-column-auto px-9 mb-9 py-5 text-center justify-content-center d-block mx-6"
-            style={{ background: 'var(--color-surface)', borderRadius: '0px 0px 30px 30px', border: '1px solid var(--color-border)', boxShadow: '0 0 40px rgba(0,0,0,0.4)' }}
+            className="aside-logo flex-column-auto px-9 mb-7 pt-7 pb-2 text-center justify-content-center d-block mx-6"
           >
             <Link to={brandTo} aria-label="Refunzo home" className="d-inline-block jello-horizontal"><Logo width="146px" /></Link>
+            <PoweredBy className="rf-aside-powered" />
           </div>
 
           <div id="kt_aside_menu" className="aside-menu flex-column-fluid px-3 mb-9" style={{ overflowY: 'auto', height: 'calc(100vh - 260px)' }}>

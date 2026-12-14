@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from 'react';
-import { ESF_LOGO_PATHS, ESF_LOGO_VIEWBOX, REFUNZO_LOGO_PATHS, REFUNZO_LOGO_VIEWBOX } from './logoPaths';
+import { REFUNZO_LOGO_PATHS, REFUNZO_LOGO_VIEWBOX } from './logoPaths';
+import { PoweredBy } from './PoweredBy';
 
 declare global {
   interface Window { __splashT0?: number }
@@ -38,12 +39,7 @@ export function BrandSplash({ caption, fullScreen = true }: { caption?: string; 
       >
         {REFUNZO_LOGO_PATHS.map((d, i) => <path key={i} d={d} pathLength={1} fillRule="evenodd" />)}
       </svg>
-      <div className="rf-splash-powered">
-        <span>Powered by</span>
-        <svg viewBox={ESF_LOGO_VIEWBOX} preserveAspectRatio="xMidYMid meet">
-          {ESF_LOGO_PATHS.map((d, i) => <path key={i} d={d} fillRule="evenodd" />)}
-        </svg>
-      </div>
+      <PoweredBy className="rf-splash-powered" />
       {caption && <p className="rf-splash-caption">{caption}</p>}
     </div>
   );

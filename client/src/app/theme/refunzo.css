@@ -55,10 +55,11 @@ a { text-decoration: none; }
   stroke-dasharray: 1; paint-order: stroke fill; stroke: #E5484D; stroke-width: 12;
   animation: rf-logo-draw 3s infinite; animation-delay: var(--rf-splash-delay, 0ms);
 }
-.rf-splash-powered { display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--muted); font: 500 12px/1 Inter, Helvetica, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
-.rf-splash-powered svg { width: 170px; height: auto; }
-.rf-splash-powered path:nth-child(1) { fill: #E43028; }
-.rf-splash-powered path:nth-child(2) { fill: #005090; }
+/* "Powered by" + eStore Factory logo (PoweredBy): loading splash and sidebar */
+.rf-powered { display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--muted); font: 500 12px/1 Inter, Helvetica, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+.rf-powered svg { display: block; width: 170px; height: auto; }
+.rf-aside-powered { gap: 6px; margin-top: 12px; font-size: 10px; }
+.rf-aside-powered svg { width: 112px; }
 .rf-startup { position: fixed; inset: 0; z-index: 3000; background: var(--bg); transition: opacity .4s ease; }
 .rf-startup.is-fading { opacity: 0; pointer-events: none; }
 .rf-startup .rf-splash { min-height: 100%; height: 100%; }
