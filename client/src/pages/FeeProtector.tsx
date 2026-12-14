@@ -326,11 +326,11 @@ export default function FeeProtector() {
       {/* kept mounted while the other tab is open: the grid keeps its filters, sort and page */}
       <TabPanel idPrefix="fees" tab="fee-protector" value={tab} keepMounted>
         <SummaryStrip summary={grid.data?.summary} loading={grid.data === null} />
-        <div className="ui-card ui-toolbar"><TokenSelect tokens={personTokens} value={currentToken} onChange={setCurrentToken} loading={grid.loading && personTokens.length === 0} /></div>
         <Notice tone="info" static className="ui-fee-help">
           Money lost = (Amazon fee - your actual fee) x units sold. Click <b>Edit</b> on a product to enter its real dimensions, or use the <b>Bulk Upload</b> tab for many products at once.
         </Notice>
         <DataGrid columns={columns} data={gridData} rowKey={(r) => r.feeProtectorId} rowTone={(r) => highlightTone(r.highlightColor)}
+          toolbar={<TokenSelect tokens={personTokens} value={currentToken} onChange={setCurrentToken} loading={grid.loading && personTokens.length === 0} />}
           loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
       </TabPanel>
 

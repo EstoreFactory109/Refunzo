@@ -736,3 +736,24 @@ input[type='date'] { color-scheme: dark; }
 .rf-navsearch-pop li.is-active, .rf-navsearch-pop li:hover { background: var(--color-border); color: var(--color-text-primary); }
 .rf-navsearch-hint { font-size: 12px; color: var(--color-text-muted); }
 .rf-navsearch-empty { padding: 8px 12px; font-size: 14px; color: var(--color-text-muted); }
+
+/* ---- Bid-Bison layout: one card per list page, panels with a header row ---- */
+/* the page's filters live in the table card's top row (DataGrid `toolbar`); the card must not clip their dropdowns */
+.ui-grid { overflow: visible; }
+.ui-grid-bar.card-header { padding: 0.75rem 2.25rem; gap: 12px; }
+.ui-grid-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ui-grid-tools .ui-field { flex-direction: row; align-items: center; gap: 8px; flex: 0 0 auto; min-width: 0; max-width: none; }
+.ui-grid-tools .ui-field > .ui-label { margin: 0; font-size: 13px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.ui-grid-tools .ui-select { width: 200px; }
+.ui-grid-tools .ui-select-btn { min-height: 40px; }
+.ui-grid-tools > p[role='status'] { font-size: 13px; }
+/* table and pagination inset from the card edges, as Bid-Bison's card-body (0 2.25rem) */
+.ui-grid-scroll { padding: 1rem 0 0; margin: 0 2.25rem; } /* margin, not padding: a wide table scrolls inside the inset instead of running to the card edge */
+.ui-grid-foot { padding: 1rem 2.25rem 1.5rem; }
+
+/* a panel's title is its header row: 70px, full card width, dashed line under it (Bid-Bison card-header + separator-dashed) */
+.ui-card-pad:has(> .ui-card-title:first-child) { padding-top: 0; }
+.ui-card-pad > .ui-card-title:first-child { display: flex; align-items: center; min-height: 70px; margin: 0 -2.25rem 1.5rem; padding: 0 2.25rem; border-bottom: 1px dashed var(--border); font-size: 1.275rem; font-weight: 600; }
+/* the loading bar takes no room (Bid-Bison has none between the header and the first card): it floats in the gap above the next block */
+.ui-progress-slot { position: relative; height: 0; margin: 0; }
+.ui-progress-slot > .ui-progress { position: absolute; left: 0; right: 0; top: -12px; }

@@ -69,7 +69,7 @@ export function useClientMerchant(enabled = true) {
 }
 
 /**
- * The two pick lists as searchable dropdowns (client, merchant), laid out as labelled fields; put them inside a `.ui-toolbar` card (the page may add more fields, e.g. dates).
+ * The two pick lists as searchable dropdowns (client, merchant), laid out as labelled fields; pass them to the page's DataGrid as `toolbar`, or put them in a `.ui-toolbar` card (the dashboard, with its dates).
  * With no client assigned (a user without IsAdmin and without any grant) the server sends no data at all: say why.
  */
 export function ClientMerchantSelects({ pick }: { pick: ReturnType<typeof useClientMerchant> }) {

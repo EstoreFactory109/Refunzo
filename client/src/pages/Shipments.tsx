@@ -301,10 +301,10 @@ export default function Shipments() {
   return (
     <>
       <PageHeader title="All Shipments (CLOSED)" subtitle="Last 12 months" />
-      <div className="ui-card ui-toolbar"><TokenSelect tokens={personTokens} value={currentToken} onChange={setCurrentToken} loading={grid.loading && personTokens.length === 0} /></div>
       <ErrorBanner message={error || grid.error} />
       <TopProgress active={grid.loading} />
       <DataGrid columns={columns} data={grid.rows} rowKey={(r) => r.allShipmentId} rowTone={(r) => highlightTone(r.highlightColor)}
+        toolbar={<TokenSelect tokens={personTokens} value={currentToken} onChange={setCurrentToken} loading={grid.loading && personTokens.length === 0} />}
         loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
 
       <Modal open={modalOpen} size="xl" title="Adjust shipment" onClose={() => void close()}>

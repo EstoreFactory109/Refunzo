@@ -216,10 +216,10 @@ export default function ReconciliationPage({ config }: { config: ReconConfig }) 
   return (
     <>
       <PageHeader title={config.title} subtitle="Filter by client and merchant, then edit the case details or colour-mark a row." />
-      <div className="ui-card ui-toolbar"><ClientMerchantSelects pick={pick} /></div>
       <ErrorBanner message={error || grid.error || pick.error} onClose={() => { setError(''); grid.setError(''); }} />
       <TopProgress active={isLoading || grid.loading || !pick.loaded} />
       <DataGrid columns={columns} data={grid.rows} rowKey={keyOf} rowImportantStyle={(r) => ROW_COLORS[r.highlightColor]}
+        toolbar={<ClientMerchantSelects pick={pick} />}
         loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
       <Modal open={deleteRow !== null} title="Confirmation" size="sm" onClose={() => setDeleteRow(null)}
         footer={(

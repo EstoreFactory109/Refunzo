@@ -68,6 +68,13 @@ describe('Cases', () => {
     expect(screen.getByText('01-Mar-2026')).toBeInTheDocument();
   });
 
+  it('the seller account picker sits in the table card top row, with no separate filter box (Bid-Bison layout)', async () => {
+    const { container } = renderPage();
+    await ready();
+    expect(container.querySelector('.ui-grid .ui-grid-bar')).toContainElement(screen.getByRole('combobox', { name: 'Seller account' }));
+    expect(container.querySelector('.ui-toolbar')).toBeNull();
+  });
+
   it('builds the View Case link from the domain and case id', async () => {
     renderPage();
     await ready();
