@@ -63,6 +63,8 @@ export const SidebarWrapper = styled.div`
     background: var(--color-primary-soft); color: var(--color-primary); font-weight: 700; font-size: 1.35rem;
   }
   .rf-user-menu {
+    /* shown whenever it is rendered: it carries Metronic's .menu-sub class, which is display: none until Metronic's own JS adds .show (we don't load that JS) */
+    display: flex; flex-direction: column;
     position: absolute; bottom: calc(100% + 10px); left: 16px; z-index: 1060; width: 275px;
     background: var(--color-surface-raised); border-radius: 12px; box-shadow: 0px 0px 30px rgba(0, 0, 0, 0.3);
     border: 1px solid var(--color-border);
