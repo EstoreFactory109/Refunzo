@@ -1,4 +1,9 @@
 import '@testing-library/jest-dom/vitest';
+import { configure } from '@testing-library/react';
+
+// findBy*/waitFor wait up to 5 s (Testing Library's default is 1 s). Pages are lazy-loaded chunks: on a cold run, as on CI, the first
+// one can take longer than 1 s to load, and a test then fails although nothing is wrong (src/lib/esfLogin.test.tsx did, which skipped the deploy).
+configure({ asyncUtilTimeout: 5000 });
 
 // jsdom has no matchMedia or ResizeObserver; antd (and the desktop-only MobileGate) need both.
 // matchMedia answers "no match", so the app behaves as on a wide desktop screen.
