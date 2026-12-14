@@ -45,12 +45,28 @@ a { text-decoration: none; }
 .ui-logo img { position: absolute; max-width: none; width: calc(var(--w) * 1.1618); left: calc(var(--w) * -0.1011); top: calc(var(--w) * -0.2408); }
 .rf-header-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--muted); font-size: 18px; transition: background-color .15s ease, color .15s ease; }
 .rf-header-btn:hover, .rf-header-btn:focus-visible { background: var(--color-hover-bg, rgba(255,255,255,.06)); color: var(--text); }
-.rf-splash { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: var(--bg); padding: 24px; }
+/* Loading splash (BrandSplash + index.html #boot-loader), SellerQI's model: the Refunzo wordmark is traced in red,
+   fills white, holds, fades, repeats every 3 s; "Powered by" + the eStore Factory logo sit still underneath. */
+.rf-splash { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg); padding: 24px 16px; box-sizing: border-box; }
 .rf-splash.is-inline { min-height: 60vh; background: transparent; }
-.rf-splash svg { width: min(100%, 680px); height: auto; }
-.rf-splash text { font: 800 96px Inter, Helvetica, sans-serif; fill: transparent; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 600; stroke-dashoffset: 600; animation: rf-draw 2.4s ease-in-out infinite alternate; }
-.rf-splash-caption { color: var(--muted); font-size: 14px; text-align: center; }
-@keyframes rf-draw { 0% { stroke-dashoffset: 600; fill: transparent; } 70% { stroke-dashoffset: 0; fill: transparent; } 100% { stroke-dashoffset: 0; fill: var(--accent); } }
+.rf-splash-logo { width: min(100%, 460px); height: auto; overflow: visible; }
+.rf-splash-logo path {
+  /* pathLength="1": the dash runs 0..1 whatever the letter's size; paint-order: the fill covers the inner half of the stroke */
+  stroke-dasharray: 1; paint-order: stroke fill; stroke: #E5484D; stroke-width: 12;
+  animation: rf-logo-draw 3s infinite; animation-delay: var(--rf-splash-delay, 0ms);
+}
+.rf-splash-powered { display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--muted); font: 500 12px/1 Inter, Helvetica, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
+.rf-splash-powered svg { width: 170px; height: auto; }
+.rf-splash-powered path:nth-child(1) { fill: #E43028; }
+.rf-splash-powered path:nth-child(2) { fill: #005090; }
+.rf-splash-caption { margin: 0; color: var(--muted); font-size: 14px; text-align: center; }
+@keyframes rf-logo-draw {
+  0% { fill: #0E1116; stroke: #E5484D; stroke-dashoffset: 1; animation-timing-function: cubic-bezier(0.45, 0, 0.25, 1); }
+  50% { fill: #0E1116; stroke: #E5484D; stroke-dashoffset: 0; animation-timing-function: ease-in-out; }
+  70% { fill: #FFFFFF; stroke: rgba(229, 72, 77, 0); stroke-dashoffset: 0; }
+  88% { fill: #FFFFFF; stroke: rgba(229, 72, 77, 0); stroke-dashoffset: 0; animation-timing-function: ease-in; }
+  100% { fill: #0E1116; stroke: rgba(229, 72, 77, 0); stroke-dashoffset: 0; }
+}
 
 /* Metronic content area: Refunzo pages are not max-width bound (Bid-Bison) */
 .ux-page { max-width: none; }
@@ -612,7 +628,7 @@ input[type='date'] { color-scheme: dark; }
 /* Bid-Bison page animation */
 .fadeInLeftAllPage { animation: rf-fade-left .35s ease both; }
 @keyframes rf-fade-left { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .fadeInLeftAllPage, .ui-skel, .rf-splash text { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .fadeInLeftAllPage, .ui-skel { animation: none !important; } .rf-splash-logo path { animation: none !important; fill: #FFFFFF; stroke: none; } }
 
 /* auth = Bid-Bison AuthShell: one glass card on the photo, corner blocks behind it */
 .ui-auth { position: relative; min-height: calc(100vh / 0.9); background: url('/assets/media/bg.jpg') center / cover fixed no-repeat, var(--bg); padding: 48px 24px; }
