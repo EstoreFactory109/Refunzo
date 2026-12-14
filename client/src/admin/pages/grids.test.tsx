@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Dashboard from './Dashboard';
@@ -177,6 +177,45 @@ describe('Persons', () => {
     expect(await screen.findByText(/Changing the status failed/)).toBeInTheDocument();
     expect(screen.getByText('alpha').closest('tr')).toHaveTextContent('Active');
     expect(screen.getByText('alpha').closest('tr')).not.toHaveTextContent('Inactive');
+  });
+});
+
+describe('Persons: reset a client password', () => {
+  const row = { id: A, name: 'alpha', email: 'alpha@c.test', isClient: 1, modifiedBy: Z, modifiedOn: '2026-03-04T10:00:00', last4Digits: '' };
+
+  it('an administrator sets a new password for the client through a dialog', async () => {
+    const calls = mockFetch((c) => (c.url === 'Person/persons' ? { body: [row] } : c.method === 'POST' ? { body: '' } : undefined));
+    renderAt(<Persons />, '/persons', SIGNED_IN);
+    await screen.findByText('alpha');
+    await chooseAction('Reset Password');
+    fireEvent.change(document.getElementById('client-new-pw')!, { target: { value: 'Newpass#1' } });
+    fireEvent.change(document.getElementById('client-new-pw2')!, { target: { value: 'Newpass#1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Change Password' }));
+    expect(await screen.findByText(/The password of alpha was changed/)).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'POST')).toMatchObject({ url: 'Person/reset/client/password', body: { personId: A, newPassword: 'Newpass#1' } });
+  });
+
+  it('a weak or mismatching password is refused in the dialog without calling the server', async () => {
+    const calls = mockFetch((c) => (c.url === 'Person/persons' ? { body: [row] } : undefined));
+    renderAt(<Persons />, '/persons', SIGNED_IN);
+    await screen.findByText('alpha');
+    await chooseAction('Reset Password');
+    fireEvent.change(document.getElementById('client-new-pw')!, { target: { value: 'weak' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Change Password' }));
+    expect(await screen.findByText(/1 uppercase, 1 lowercase/, { selector: '[role="alert"]' })).toBeInTheDocument();
+    fireEvent.change(document.getElementById('client-new-pw')!, { target: { value: 'Newpass#1' } });
+    fireEvent.change(document.getElementById('client-new-pw2')!, { target: { value: 'Other#123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Change Password' }));
+    expect(await screen.findByText('Passwords do not match!')).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('is not offered to a non-administrator', async () => {
+    mockFetch((c) => (c.url === 'Person/persons' ? { body: [row] } : undefined));
+    renderAt(<Persons />, '/persons', { ...SIGNED_IN, isAdmin: false });
+    await screen.findByText('alpha');
+    fireEvent.click(screen.getByRole('button', { name: /Actions for alpha/ }));
+    expect(screen.queryByText('Reset Password')).not.toBeInTheDocument();
   });
 });
 

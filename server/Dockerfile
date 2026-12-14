@@ -28,6 +28,8 @@ COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
 
 COPY --from=build /app/dist ./dist
+# fonts and logo of the monthly report PDF (src/services/monthlyReport/brand.ts reads them from /app/assets)
+COPY assets ./assets
 
 # listing pictures + reimbursement files (FILE_STORAGE_ROOT); the compose file mounts a volume here
 RUN mkdir -p /app/storage/imageupload && chown -R node:node /app/storage

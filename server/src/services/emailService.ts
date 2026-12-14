@@ -6,6 +6,8 @@ import type { Persons, PersonTokens, Tickets } from '../db/schema/entities.js';
 import type { NoSellerPartnerPersonViewModel } from '../models/viewModels.js';
 import { s as escapeHtml, templates as T } from './emailTemplates.generated.js';
 import { adminTicketMailBody } from '../admin/services/adminTicketMail.js';
+import { nowNaive } from '../common/dates.js';
+import { prepareMonthlyReport, type ReportPeriod } from './monthlyReport/index.js';
 
 /** string.Replace(old, new) for the [[...]] placeholders; the value is HTML-escaped (PARITY-QUIRK 29 fixed). */
 const rep = (s: string, token: string, value: string | null | undefined): string => s.replaceAll(token, () => escapeHtml(value ?? ''));
@@ -132,6 +134,24 @@ export class EmailService {
         await this.send([per.name], [per.email as string], '[UPDATE] Weekly Work Update - Refunzo', eBody);
       }
     }
+  }
+
+  /**
+   * The monthly report of one client: a short summary in the e-mail, the full report as a PDF attachment. Goes to the client, or to
+   * MONTHLY_REPORT_TEST_RECIPIENT when that is set. `to` overrides both (manual test sends). Never throws for a send error: the outcome says what happened.
+   */
+  async sendClientMonthlyReportEmail(personId: string, period: ReportPeriod, o: { to?: string } = {}): Promise<{ status: 'sent' | 'disabled' | 'no-person' | 'failed'; error?: string }> {
+    if (!this.on('SendClientMonthlyReportEmail')) return { status: 'disabled' };
+    const env = this.deps.env;
+    const report = await prepareMonthlyReport(this.deps.repos, personId, period, { now: nowNaive(), portalUrl: env.APP_PUBLIC_URL });
+    if (!report || !report.data.person.email) return { status: 'no-person' };
+    const to = o.to || env.MONTHLY_REPORT_TEST_RECIPIENT || report.data.person.email;
+    const error = await this.deps.common.trySendingEmail([report.data.person.name], [to], report.subject, report.html, {
+      text: report.text,
+      attachments: [{ filename: report.filename, contentType: 'application/pdf', content: report.pdf }],
+      from: env.MONTHLY_REPORT_FROM,
+    });
+    return error ? { status: 'failed', error } : { status: 'sent' };
   }
 
   private async personMail(toggle: EmailToggleName, personId: string, template: string, subject: string): Promise<void> {

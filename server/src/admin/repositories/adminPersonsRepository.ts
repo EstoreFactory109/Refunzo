@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { compareCulture, isNullOrWhiteSpace } from '../../common/dotnetString.js';
 import { guidEq } from '../../common/guid.js';
+import { argon2Hasher } from '../../common/passwordHash.js';
 import { backendPersonsTokensAccess, personCreditCards, personTokens, persons } from '../../db/schema/tables.js';
 import type { Repositories } from '../../repositories/index.js';
 import type { RepoDeps } from '../../repositories/support.js';
@@ -112,6 +113,19 @@ export class AdminPersonsRepository {
     const existing = (await this.repos.persons.get((s) => guidEq(s.id, personId), eq(persons.id, personId.toLowerCase()))).find((p) => inScope(scope, p.id));
     if (!existing) return false;
     existing.isClient = isClient;
+    await this.repos.persons.update(existing, adminId);
+    return true;
+  }
+
+  /**
+   * Admin sets a new password for a client: stores the argon2 hash and empties the old AES blob, exactly like the customer's own reset does.
+   * Returns false for an unknown person or one the user may not see.
+   */
+  async setClientPassword(personId: string, newPassword: string, adminId: string, scope: AdminScope = SCOPE_ALL): Promise<boolean> {
+    const existing = (await this.repos.persons.get((s) => guidEq(s.id, personId), eq(persons.id, personId.toLowerCase()))).find((p) => inScope(scope, p.id));
+    if (!existing) return false;
+    existing.passwordHash = await (this.deps.passwords ?? argon2Hasher).hash(newPassword);
+    existing.password = Buffer.alloc(0);
     await this.repos.persons.update(existing, adminId);
     return true;
   }

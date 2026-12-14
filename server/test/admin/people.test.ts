@@ -121,6 +121,22 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: persons, merchants, cards (real MyS
     expect((await k.repos.persons.get((p) => p.id === id))[0]!.isClient).toBe(2);
   });
 
+  it('reset/client/password: IsAdmin only, strong password only, stores an argon2 hash the client can log in with', async () => {
+    const id = await person('A Co');
+    await x.adminAgent().post(`${P}/reset/client/password`).send({ personId: id, newPassword: 'Newpass#1' }).expect(401);
+    const staff = await x.loginAdmin({ isAdmin: false });
+    await staff.agent.post(`${P}/reset/client/password`).send({ personId: id, newPassword: 'Newpass#1' }).expect(403);
+    const boss = await x.loginAdmin({ isAdmin: true });
+    await boss.agent.post(`${P}/reset/client/password`).send({ personId: id, newPassword: 'weak' }).expect(400);
+    await boss.agent.post(`${P}/reset/client/password`).send({ personId: 'nope', newPassword: 'Newpass#1' }).expect(400);
+    await boss.agent.post(`${P}/reset/client/password`).send({ personId: uid(), newPassword: 'Newpass#1' }).expect(404);
+    await boss.agent.post(`${P}/reset/client/password`).send({ personId: id, newPassword: 'Newpass#1' }).expect(200);
+    const row = (await k.repos.persons.get((p) => p.id === id))[0]!;
+    expect(row.passwordHash).toMatch(/^\$argon2/);
+    expect(row.modifiedBy).toBe(boss.id);
+    expect(await k.repos.persons.checkPasswordIsCorrect(row.email!, 'Newpass#1')).toBe(true);
+  });
+
   it('credit/cards: real cards only (blank hidden) with client name, brand / country defaulting to "", ordered by client name', async () => {
     const a = await person('b Co'), b = await person('A Co');
     await card(a, '4242'); await card(b, '1111'); await card(b, '   '); await card(b, '');

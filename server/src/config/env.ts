@@ -22,6 +22,7 @@ export const EMAIL_TOGGLE_NAMES = [
   'SendAdminWeeklyNoSellerDetailsSummaryEmail',
   'SendAccountConfirmationEmailToClient',
   'SendClientWeeklySummaryEmail',
+  'SendClientMonthlyReportEmail',
   'SendWeeklyEmailForNonAmazonClients',
   'SendWeeklyEmailForNonCCClients',
   'SendEmailAfterDataArrived',
@@ -97,6 +98,13 @@ const schema = z.object({
   // The SES v1 client in EmailCommon.cs uses its own IAM key pair; empty = the default AWS credential chain
   SES_ACCESS_KEY_ID: z.string().default(''),
   SES_SECRET_ACCESS_KEY: z.string().default(''),
+  // Monthly client report (PDF by e-mail, src/services/monthlyReport). Needs EMAIL_TOGGLE_SendClientMonthlyReportEmail=true too.
+  /** When it goes out, in APP_TZ. The 6th: Amazon's report of the month before is requested from the 4th and takes a day or two. */
+  MONTHLY_REPORT_CRON: orDefault('0 8 6 * *'),
+  /** Testing only: every monthly report goes to this address instead of the client. */
+  MONTHLY_REPORT_TEST_RECIPIENT: z.string().default(''),
+  /** Sender of the monthly report, e.g. "eStore Factory <reports@estorefactory.com>" (the domain must be verified in SES); empty = EMAIL_FROM. */
+  MONTHLY_REPORT_FROM: z.string().default(''),
 
   NEW_SELLER_NAME_METHOD: bool.default(true),
   ORDER_METRICS_INTERVAL_MS: z.coerce.number().int().min(0).default(2000),
