@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm';
-import { guidEq, newGuid } from '../common/guid.js';
+import { newGuid } from '../common/guid.js';
 import { CommonRepository } from '../db/commonRepository.js';
 import { shipmentUploads } from '../db/schema/tables.js';
 import { tableMeta } from '../db/schema/meta.js';
@@ -30,7 +30,9 @@ export class ShipmentUploadsRepository extends CommonRepository<ShipmentUploads>
   }
 
   async getUploadedFiles(allShipmentId: string): Promise<ShipmentUploadViewViewModel[]> {
-    const rows = await this.get((s) => s.isActive === true && guidEq(s.allShipmentId, allShipmentId), and(eq(shipmentUploads.allShipmentId, allShipmentId.toLowerCase()), eq(shipmentUploads.isActive, true)));
+    // only the three columns the list shows (the old `get` loaded every document's bytes just to list the names); same WHERE, same rows
+    const rows = await this.db.select({ id: shipmentUploads.id, originalFileName: shipmentUploads.originalFileName, documentType: shipmentUploads.documentType })
+      .from(shipmentUploads).where(and(eq(shipmentUploads.allShipmentId, allShipmentId.toLowerCase()), eq(shipmentUploads.isActive, true)));
     return rows.map((s) => newShipmentUploadViewViewModel({ shipmentUploadId: s.id, originalFileName: s.originalFileName, documentType: s.documentType }));
   }
 

@@ -40,8 +40,9 @@ Upload a CSV, then read the back-office Fees grid without running the worker; Sa
 
 ## 3. Index migration for the cold first page of All Shipments
 
-**Status:** not done. The first page after a cache miss still takes about 1.3 s (local data) because the SQL scans whole tables: every table has only its primary key (`sql/schema.mysql.sql`).
-**Idea:** `sql/migrations/003_grid_indexes.sql` with `(PersonId, IsActive)` on `AllShipments`, `ShipmentItems`, `FeeProtector`, `ListingItems`, `Reports` and the `Backend*` tables, plus `ShipmentId` where joined. Apply only after a row-for-row comparison of every list endpoint before and after (`scripts/grid-baseline.ts`, `scripts/grid-parity.ts`). Data does not change.
+**Status:** DONE in code - `sql/migrations/008_page_indexes.sql` (41 indexes, online, re-runnable; also in `sql/schema.mysql.sql` via `scripts/gen-schema.ts`). It still has to be
+**run by hand on production** (the docker command is at the top of the file; no cache flush needed). Checked locally before/after with `scripts/grid-baseline.ts`,
+`scripts/grid-parity.ts` (30,033 paged queries) and `scripts/dashboard-baseline.ts` (144 dashboard answers): byte-identical. Local cold All Shipments list: 1.6 s -> 0.2 s.
 
 ## 4. Production Redis checks (the list cache)
 

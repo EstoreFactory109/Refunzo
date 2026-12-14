@@ -30,7 +30,8 @@ CREATE TABLE `AllShipments` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `ix_person_active_shipment` (`PersonId`, `IsActive`, `ShipmentId`(64))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `AmazonRegions` (
@@ -74,7 +75,10 @@ CREATE TABLE `BackendDamagedInventory` (
   `ModifiedOn` DATETIME NULL,
   `CaseLastSavedOn` DATETIME(3) NULL,
   PRIMARY KEY (`Id`),
-  KEY `index_casestatus` (`CaseStatus`)
+  KEY `index_casestatus` (`CaseStatus`),
+  KEY `ix_person_active_saved` (`PersonId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_token_active_saved` (`PersonTokenId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_active_saved` (`IsActive`, `CaseLastSavedOn`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `BackendDisposedInventory` (
@@ -102,7 +106,10 @@ CREATE TABLE `BackendDisposedInventory` (
   `ModifiedOn` DATETIME NULL,
   `CaseLastSavedOn` DATETIME(3) NULL,
   PRIMARY KEY (`Id`),
-  KEY `index_casestatus` (`CaseStatus`)
+  KEY `index_casestatus` (`CaseStatus`),
+  KEY `ix_person_active_saved` (`PersonId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_token_active_saved` (`PersonTokenId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_active_saved` (`IsActive`, `CaseLastSavedOn`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `BackendFees` (
@@ -129,7 +136,10 @@ CREATE TABLE `BackendFees` (
   `ModifiedOn` DATETIME NULL,
   `CaseLastSavedOn` DATETIME(3) NULL,
   PRIMARY KEY (`Id`),
-  KEY `index_casestatus` (`CaseStatus`)
+  KEY `index_casestatus` (`CaseStatus`),
+  KEY `ix_person_active_saved` (`PersonId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_token_active_saved` (`PersonTokenId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_active_saved` (`IsActive`, `CaseLastSavedOn`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `BackendLostInventory` (
@@ -157,7 +167,10 @@ CREATE TABLE `BackendLostInventory` (
   `ModifiedOn` DATETIME NULL,
   `CaseLastSavedOn` DATETIME(3) NULL,
   PRIMARY KEY (`Id`),
-  KEY `index_casestatus` (`CaseStatus`)
+  KEY `index_casestatus` (`CaseStatus`),
+  KEY `ix_person_active_saved` (`PersonId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_token_active_saved` (`PersonTokenId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_active_saved` (`IsActive`, `CaseLastSavedOn`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `BackendMissingInventory` (
@@ -185,7 +198,10 @@ CREATE TABLE `BackendMissingInventory` (
   `ModifiedOn` DATETIME NULL,
   `CaseLastSavedOn` DATETIME(3) NULL,
   PRIMARY KEY (`Id`),
-  KEY `index_casestatus` (`CaseStatus`)
+  KEY `index_casestatus` (`CaseStatus`),
+  KEY `ix_person_active_saved` (`PersonId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_token_active_saved` (`PersonTokenId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_active_saved` (`IsActive`, `CaseLastSavedOn`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `BackendNotifications` (
@@ -203,7 +219,8 @@ CREATE TABLE `BackendNotifications` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `ix_active_dismissed_date` (`IsActive`, `IsDismissed`, `NotificationDate`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `BackendPersons` (
@@ -232,7 +249,8 @@ CREATE TABLE `BackendPersonsTokensAccess` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `ix_backend_active` (`BackendPersonId`, `IsActive`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `BackendShipmentItems` (
@@ -278,7 +296,11 @@ CREATE TABLE `BackendShipments` (
   `ModifiedOn` DATETIME NULL,
   `CaseLastSavedOn` DATETIME(3) NULL,
   PRIMARY KEY (`Id`),
-  KEY `index_casestatus` (`CaseStatus`)
+  KEY `index_casestatus` (`CaseStatus`),
+  KEY `ix_person_active_saved` (`PersonId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_token_active_saved` (`PersonTokenId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_active_saved` (`IsActive`, `CaseLastSavedOn`),
+  KEY `ix_person_shipment` (`PersonId`, `ShipmentId`(64))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `BackendUnderpaid` (
@@ -308,7 +330,10 @@ CREATE TABLE `BackendUnderpaid` (
   `ModifiedOn` DATETIME NULL,
   `CaseLastSavedOn` DATETIME(3) NULL,
   PRIMARY KEY (`Id`),
-  KEY `index_casestatus` (`CaseStatus`)
+  KEY `index_casestatus` (`CaseStatus`),
+  KEY `ix_person_active_saved` (`PersonId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_token_active_saved` (`PersonTokenId`, `IsActive`, `CaseLastSavedOn`),
+  KEY `ix_active_saved` (`IsActive`, `CaseLastSavedOn`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `FeeProtector` (
@@ -337,7 +362,8 @@ CREATE TABLE `FeeProtector` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `idx_fee_person_asin` (`PersonId`, `ASIN`(100))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `ListingItems` (
@@ -364,7 +390,9 @@ CREATE TABLE `ListingItems` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `ix_person_fnsku_asin` (`PersonId`, `FnSKU`(64), `ASIN`(16)),
+  KEY `ix_person_shipment` (`PersonId`, `ShipmentId`(64))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `Notifications` (
@@ -383,7 +411,8 @@ CREATE TABLE `Notifications` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `ix_person_active_dismissed` (`PersonId`, `IsActive`, `IsDismissed`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 -- PersonCreditCards: CardCountry stored as TEXT (MySQL 65,535-byte row limit); the repository still enforces the original nvarchar length.
@@ -402,7 +431,8 @@ CREATE TABLE `PersonCreditCards` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `ix_person_active` (`PersonId`, `IsActive`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `PersonTokens` (
@@ -419,7 +449,8 @@ CREATE TABLE `PersonTokens` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `ix_person_active` (`PersonId`, `IsActive`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `Persons` (
@@ -438,7 +469,8 @@ CREATE TABLE `Persons` (
   `PasswordHash` VARCHAR(255) NULL,
   `SfUserId` VARCHAR(36) NULL,
   PRIMARY KEY (`Id`),
-  UNIQUE KEY `UX_Persons_SfUserId` (`SfUserId`)
+  UNIQUE KEY `UX_Persons_SfUserId` (`SfUserId`),
+  KEY `ix_email` (`Email`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `Reports` (
@@ -457,7 +489,9 @@ CREATE TABLE `Reports` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `ix_person_active` (`PersonId`, `IsActive`),
+  KEY `ix_token_active` (`PersonTokenId`, `IsActive`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `ShipmentAdjustments` (
@@ -476,7 +510,8 @@ CREATE TABLE `ShipmentAdjustments` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `ix_item_active_modified` (`ShipmentItemId`, `IsActive`, `ModifiedOn`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `ShipmentItems` (
@@ -495,7 +530,8 @@ CREATE TABLE `ShipmentItems` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `ix_person_shipment_active` (`PersonId`, `ShipmentId`(64), `IsActive`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `ShipmentUploads` (
@@ -513,7 +549,9 @@ CREATE TABLE `ShipmentUploads` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `ix_allshipment_active` (`AllShipmentId`, `IsActive`),
+  KEY `ix_shipment_active` (`ShipmentId`(64), `IsActive`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `TicketDetails` (
@@ -529,7 +567,8 @@ CREATE TABLE `TicketDetails` (
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
   `FileName` VARCHAR(255) NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `ix_ticket_active_created` (`TicketId`, `IsActive`, `CreatedOn`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `Tickets` (
@@ -547,6 +586,8 @@ CREATE TABLE `Tickets` (
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
   PRIMARY KEY (`Id`),
-  UNIQUE KEY `UX_Tickets_ReadableTicketId` (`ReadableTicketId`)
+  UNIQUE KEY `UX_Tickets_ReadableTicketId` (`ReadableTicketId`),
+  KEY `ix_person_active` (`PersonId`, `IsActive`),
+  KEY `ix_active_archived_created` (`IsActive`, `IsArchivedByAdmin`, `CreatedOn`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 

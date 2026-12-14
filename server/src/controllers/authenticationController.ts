@@ -127,9 +127,9 @@ export function authenticationRoutes(d: AppDeps): Router {
    */
   r.get('/session', action(async (ctx) => {
     const personId = requirePerson(ctx.session);
-    const person = await d.repos.persons.getPersonById(personId);
+    // both reads at once (the tokens are only used once the person is known to be active)
+    const [person, tokens] = await Promise.all([d.repos.persons.getPersonById(personId), d.repos.personTokens.getTokensForPerson(personId)]);
     if (!person || person.isActive !== true) throw new HttpError(401, 'Unauthorized');
-    const tokens = await d.repos.personTokens.getTokensForPerson(personId);
     // people eStore Factory bills: where their card and invoices are, and whether a commission payment failed
     const esf = d.esf && person.sfUserId ? {
       accountUrl: d.esf.platform.accountUrl,

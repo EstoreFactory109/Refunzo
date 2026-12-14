@@ -33,11 +33,19 @@ export class AdminShipmentsRepository {
     const files = ids.length === 0 ? [] : await this.deps.db.select({
       id: shipmentUploads.id, personId: shipmentUploads.personId, shipmentId: shipmentUploads.shipmentId, documentType: shipmentUploads.documentType, name: shipmentUploads.originalFileName,
     }).from(shipmentUploads).where(and(eq(shipmentUploads.isActive, true), inArray(shipmentUploads.shipmentId, ids))).orderBy(shipmentUploads.id);
-    const filesOf = (s: BackendShipments, type: string) => files
-      .filter((f) => f.shipmentId === s.shipmentId && guidEq(f.personId, s.personId) && f.documentType === type)
+    // the files grouped by their exact ShipmentId (in Id order) and the regions by name (first one wins, like find): one lookup per row instead of a scan
+    const filesByShipment = new Map<string, typeof files>();
+    for (const f of files) {
+      const g = filesByShipment.get(f.shipmentId);
+      if (g) g.push(f); else filesByShipment.set(f.shipmentId, [f]);
+    }
+    const urlByRegion = new Map<string, string>();
+    for (const r of regions) if (!urlByRegion.has(r.region)) urlByRegion.set(r.region, r.sellerCentralUrl ?? '');
+    const filesOf = (s: BackendShipments, type: string) => (filesByShipment.get(s.shipmentId) ?? [])
+      .filter((f) => guidEq(f.personId, s.personId) && f.documentType === type)
       .map((f) => newAdminShipmentGridFileViewModel({ fileName: f.name, fileGuid: f.id }));
     return rows.map((s) => newAdminShipmentGridViewModel({
-      personId: s.personId, personTokenId: s.personTokenId, sellerCentralUrl: regions.find((r) => r.region === s.region)?.sellerCentralUrl ?? '',
+      personId: s.personId, personTokenId: s.personTokenId, sellerCentralUrl: urlByRegion.get(s.region) ?? '',
       shipmentId: s.shipmentId, shipmentName: s.shipmentName, shippedQuantity: s.shippedQuantity, locatedQuantity: s.locatedQuantity, discrepancyQuantity: s.discrepancyQuantity,
       expectedAmount: roundAwayFromZero(s.expectedAmount ?? 0, 2), currency: s.currency, highlightColor: s.highlightColor,
       reimbursedAmount: s.reimbursedAmount === null ? null : roundAwayFromZero(s.reimbursedAmount, 2), caseId: s.caseId, caseStatus: s.caseStatus,

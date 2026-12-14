@@ -53,6 +53,8 @@ const schema = z.object({
   REDIS_URL: nonEmpty,
   SESSION_SECRET: nonEmpty,
   SESSION_IDLE_MINUTES: z.coerce.number().int().positive().default(20),
+  // API requests at least this slow are logged ("slow request GET /app/api/... 200 812 ms"); 0 turns the log off
+  SLOW_REQUEST_MS: z.coerce.number().int().min(0).default(300),
 
   // Only needed until every password is re-hashed (fix #21, scripts/rehash-passwords.ts); leave empty afterwards.
   AES_KEY: z.string().refine((v) => v === '' || v.length >= 24, 'AES_KEY needs >= 24 bytes').default(''),
