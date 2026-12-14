@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Menu, Tooltip, type MenuProps } from 'antd';
 import { useDropdown } from '../lib/bootstrapBehaviour';
@@ -6,6 +6,7 @@ import { Logo } from './Logo';
 import { PoweredBy } from './PoweredBy';
 import { SidebarWrapper } from './shell/ShellStyle';
 import { Footer } from './shell/Footer';
+import { NavSearch, type SearchEntry } from './shell/NavSearch';
 
 export interface NavItem { key: string; to: string; /** Keenicons name, e.g. "ki-element-11" */ icon: string; label: string }
 /**
@@ -19,6 +20,8 @@ export interface HeaderAction { to: string; label: string; icon: ReactNode }
 
 export interface AppShellProps {
   sections: NavSection[];
+  /** what the sidebar search can find (SellerQI's page search); none: no search box */
+  searchEntries?: readonly SearchEntry[];
   /** key of the open page's menu item (null / undefined: none) */
   active?: string | null;
   /** where the logo links to */
@@ -39,14 +42,25 @@ export interface AppShellProps {
 const menuIcon = (icon: string) => <span className="menu-icon"><i className={`ki-outline ${icon} fs-1`} aria-hidden="true" /></span>;
 const bullet = <span className="menu-bullet"><span className="bullet bullet-dot" /></span>;
 
+/** the sidebar's open / folded state, remembered per browser (SellerQI: sellerqi_sidebar_collapsed) */
+const FOLDED_KEY = 'refunzo_sidebar_collapsed';
+const readFolded = () => { try { return window.localStorage.getItem(FOLDED_KEY) === '1'; } catch { return false; } };
+
 /**
  * The page frame of both apps, built like Bid-Bison's (modules/pages/index.tsx + modules/layout): a fixed 300px sidebar (logo block, menu, user block with its menu),
  * a floating 70px header with the page title and round icon buttons, the page, and the footer. See docs/BIDBISON_UI_SPEC.md section 5.
  * It knows nothing about who is signed in or what the menu contains: the admin and the customer layout pass that in.
  */
-export function AppShell({ sections, active, brandTo, titleFor, user, userMenu, headerActions = [], supportTo, onPrefetch, children }: AppShellProps) {
+export function AppShell({ sections, searchEntries, active, brandTo, titleFor, user, userMenu, headerActions = [], supportTo, onPrefetch, children }: AppShellProps) {
   const { pathname } = useLocation();
   const menu = useDropdown<HTMLDivElement>();
+  const [folded, setFolded] = useState(readFolded);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [focusSearch, setFocusSearch] = useState(false);
+
+  useEffect(() => { try { window.localStorage.setItem(FOLDED_KEY, folded ? '1' : '0'); } catch { /* storage blocked: just not remembered */ } }, [folded]);
+  // the folded sidebar's search icon opens the sidebar, then puts the cursor in the search box
+  useEffect(() => { if (focusSearch && !folded) { searchRef.current?.focus(); setFocusSearch(false); } }, [focusSearch, folded]);
 
   const current = sections.flatMap((s) => s.items).find((i) => i.key === active);
   const title = titleFor?.(pathname) ?? current?.label ?? '';
@@ -67,20 +81,41 @@ export function AppShell({ sections, active, brandTo, titleFor, user, userMenu, 
   const openKeys = sections.filter((s) => s.group && s.items.length > 0).map((s) => `group:${s.title}`);
 
   return (
-    <div className="page d-flex flex-row flex-column-fluid">
+    <div className={`page d-flex flex-row flex-column-fluid${folded ? ' rf-aside-folded' : ''}`}>
       <SidebarWrapper>
         <aside id="kt_aside" className="aside pb-9" aria-label="Main navigation" style={{ backgroundColor: 'var(--color-sidebar-bg)', borderRight: '1px solid var(--color-border)' }}>
-          <div
-            id="kt_aside_logo"
-            className="aside-logo flex-column-auto px-9 mb-7 pt-7 pb-2 text-center justify-content-center d-block mx-6"
-          >
-            <Link to={brandTo} aria-label="Refunzo home" className="d-inline-block jello-horizontal"><Logo width="146px" /></Link>
-            <PoweredBy className="rf-aside-powered" />
+          <div id="kt_aside_logo" className="aside-logo rf-aside-logo flex-column-auto">
+            {folded ? (
+              <Link to={brandTo} aria-label="Refunzo home" className="d-inline-block jello-horizontal"><img src="/app/images/refunzo_icon.png" alt="" className="rf-aside-mark" /></Link>
+            ) : (
+              <div className="rf-aside-brand">
+                <Link to={brandTo} aria-label="Refunzo home" className="d-inline-block jello-horizontal"><Logo width="146px" /></Link>
+                <PoweredBy className="rf-aside-powered" />
+              </div>
+            )}
+            <Tooltip title={folded ? 'Expand sidebar' : 'Collapse sidebar'} placement="right">
+              <button type="button" className="rf-fold-btn" aria-label={folded ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!folded} aria-controls="kt_aside_menu" onClick={() => setFolded((f) => !f)}>
+                <i className={`ki-outline ${folded ? 'ki-right-square' : 'ki-left-square'} fs-2`} aria-hidden="true" />
+              </button>
+            </Tooltip>
           </div>
 
-          <div id="kt_aside_menu" className="aside-menu flex-column-fluid px-3 mb-9" style={{ overflowY: 'auto', height: 'calc(100vh - 260px)' }}>
+          {searchEntries && (folded ? (
+            <div className="rf-aside-search-folded">
+              <Tooltip title="Search" placement="right">
+                <button type="button" className="rf-fold-search" aria-label="Search pages" onClick={() => { setFolded(false); setFocusSearch(true); }}>
+                  <i className="ki-outline ki-magnifier fs-2" aria-hidden="true" />
+                </button>
+              </Tooltip>
+            </div>
+          ) : (
+            <NavSearch ref={searchRef} entries={searchEntries} />
+          ))}
+
+          <div id="kt_aside_menu" className="aside-menu flex-column-fluid px-3 mb-9" style={{ overflowY: 'auto', minHeight: 0, flex: '1 1 0' }}>
             <nav className="w-100" aria-label="Menu">
-              <Menu mode="inline" selectedKeys={active ? [active] : []} defaultOpenKeys={openKeys} items={items} />
+              {/* remounted on fold / unfold: folded, no group fly-out opens by itself; unfolded, the groups are open again */}
+              <Menu key={folded ? 'folded' : 'open'} mode="inline" inlineCollapsed={folded} selectedKeys={active ? [active] : []} defaultOpenKeys={folded ? [] : openKeys} items={items} />
             </nav>
           </div>
 
@@ -93,7 +128,7 @@ export function AppShell({ sections, active, brandTo, titleFor, user, userMenu, 
                   {user.email && <span className="fw-semibold text-gray-500 fs-7">{user.email}</span>}
                 </span>
               </span>
-              <span className="btn btn-sm btn-icon btn-active-color-primary me-n2" aria-hidden="true"><i className="ki-outline ki-setting-2 fs-1 text-white" /></span>
+              <span className="btn btn-sm btn-icon btn-active-color-primary me-n2 rf-user-gear" aria-hidden="true"><i className="ki-outline ki-setting-2 fs-1 text-white" /></span>
             </button>
             {menu.open && (
               <div className="rf-user-menu menu menu-sub menu-column menu-rounded fw-semibold py-4 fs-6" role="menu" aria-label="User menu" onClick={menu.close}>
@@ -127,7 +162,7 @@ export function AppShell({ sections, active, brandTo, titleFor, user, userMenu, 
         <header
           id="kt_header"
           className="header"
-          style={{ zIndex: 100, position: 'fixed', left: '320px', right: '20px', top: 0, borderRadius: '0px 0px 20px 20px', background: 'var(--color-app-bg)', alignItems: 'center', border: '1px solid var(--color-border)' }}
+          style={{ zIndex: 100, position: 'fixed', left: folded ? '100px' : '320px', transition: 'left .2s ease', right: '20px', top: 0, borderRadius: '0px 0px 20px 20px', background: 'var(--color-app-bg)', alignItems: 'center', border: '1px solid var(--color-border)' }}
         >
           <div id="kt_header_container" className="container-fluid d-flex flex-stack flex-wrap gap-4">
             <div className="page-title d-flex align-items-center flex-wrap me-lg-2">

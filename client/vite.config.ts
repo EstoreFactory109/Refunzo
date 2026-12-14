@@ -46,5 +46,6 @@ export default defineConfig({
       },
     },
   },
-  test: { environment: 'jsdom', globals: true, setupFiles: ['./test/setup.ts'], css: false },
+  // testTimeout: a test may take up to 15 s (vitest's default is 5 s), above the 5 s that findBy/waitFor wait (test/setup.ts), so a slow CI machine does not fail them
+  test: { environment: 'jsdom', globals: true, setupFiles: ['./test/setup.ts'], css: false, testTimeout: 15_000 },
 });

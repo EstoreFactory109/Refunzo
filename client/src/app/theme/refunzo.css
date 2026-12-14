@@ -58,7 +58,7 @@ a { text-decoration: none; }
 /* "Powered by" + eStore Factory logo (PoweredBy): loading splash and sidebar */
 .rf-powered { display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--muted); font: 500 12px/1 Inter, Helvetica, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
 .rf-powered svg { display: block; width: 170px; height: auto; }
-.rf-aside-powered { gap: 6px; margin-top: 12px; font-size: 10px; }
+.rf-aside-powered { gap: 6px; margin-top: 10px; font-size: 10px; }
 .rf-aside-powered svg { width: 112px; }
 .rf-startup { position: fixed; inset: 0; z-index: 3000; background: var(--bg); transition: opacity .4s ease; }
 .rf-startup.is-fading { opacity: 0; pointer-events: none; }
@@ -711,3 +711,28 @@ input[type='date'] { color-scheme: dark; }
 .ui-grid-bar .ui-search input { height: 40px; }
 .ui-grid-bar .ui-filter-btn { display: inline-flex; align-items: center; gap: 6px; height: 40px; }
 .rf-profile-icon i { color: #fff; font-size: 22px; }
+
+/* the page moves with the sidebar when it is folded (Metronic's .wrapper padding-left: 300px, style.bundle.css) */
+.wrapper { transition: padding-left .2s ease; }
+@media (min-width: 992px) { .rf-aside-folded .wrapper { padding-left: 80px; } }
+
+/* sidebar page search (NavSearch, SellerQI's): box + results under it */
+.rf-navsearch { position: relative; padding: 0 16px 12px; }
+.rf-navsearch-box { position: relative; }
+.rf-navsearch-box input {
+  width: 100%; height: 36px; padding: 0 12px 0 34px; border-radius: 8px; font-size: 14px;
+  background: var(--color-surface-raised); border: 1px solid var(--color-border); color: var(--color-text-primary); outline: none; transition: border-color .15s;
+}
+.rf-navsearch-box input::placeholder { color: var(--color-text-muted); }
+.rf-navsearch-box input:focus { border-color: var(--color-primary); }
+.rf-navsearch-icon { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border: 0; background: transparent; padding: 0; cursor: pointer; color: var(--color-text-muted); }
+.rf-navsearch-icon i { font-size: 15px; color: inherit; }
+.rf-navsearch-pop {
+  position: absolute; left: 16px; right: 16px; top: calc(100% - 6px); z-index: 1070; max-height: 288px; overflow-y: auto;
+  background: var(--color-surface-raised); border: 1px solid var(--color-border); border-radius: 16px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); padding: 4px 0;
+}
+.rf-navsearch-pop ul { list-style: none; margin: 0; padding: 0; }
+.rf-navsearch-pop li { padding: 8px 12px; font-size: 14px; color: var(--color-text-secondary); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rf-navsearch-pop li.is-active, .rf-navsearch-pop li:hover { background: var(--color-border); color: var(--color-text-primary); }
+.rf-navsearch-hint { font-size: 12px; color: var(--color-text-muted); }
+.rf-navsearch-empty { padding: 8px 12px; font-size: 14px; color: var(--color-text-muted); }

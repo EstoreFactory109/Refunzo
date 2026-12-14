@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useSession } from '../state/session';
 import { LogOff } from '../components/LogOff';
@@ -25,7 +25,11 @@ export default function Tickets() {
   const navigate = useNavigate();
   const ok = session.isUserLoggedIn === true && session.isUserAmazonConnected === true;
 
-  const [tab, setTab] = useState<'active' | 'archived'>('active');
+  // `?tab=archived` (from the sidebar search) opens that tab, also when this page is already open
+  const [params] = useSearchParams();
+  const wantedTab = params.get('tab') === 'archived' ? 'archived' : params.get('tab') === 'active' ? 'active' : null;
+  const [tab, setTab] = useState<'active' | 'archived'>(wantedTab ?? 'active');
+  useEffect(() => { if (wantedTab) setTab(wantedTab); }, [wantedTab]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   // both lists are asked for at once and the server pages them (a real-time table: read live, never cached); the first page is requested before either grid is on screen,
