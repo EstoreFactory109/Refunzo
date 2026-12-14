@@ -9,6 +9,8 @@ import { SearchableSelect } from '../ui/SearchableSelect';
 import { SegmentedTabs, TabPanel } from '../ui/SegmentedTabs';
 import { Steps } from '../ui/Steps';
 import { useSession } from '../state/session';
+import { exchangeEsfSession } from '../lib/esfLogin';
+import { navigateExternal } from '../lib/externalNav';
 import type { AmazonRegionViewModel, CommonBooleanResult, ConsentUrlViewModel, LoginResultViewModel } from '../types/wire';
 import { GENERIC_ERROR, errorMessage, messageForStatus, request } from '../lib/apiErrors';
 import { PASSWORD_RULE_MESSAGE, isSixDigitOtp, isStrongPassword } from '../lib/passwordRules';
@@ -30,6 +32,17 @@ const COUNTRY_CODES: [string, string][] = [
 ];
 
 type RegionOption = Pick<AmazonRegionViewModel, 'region' | 'visibleName'>;
+
+
+/** The eStore Factory sign-up page from a 403 SELF_SERVE_CLOSED answer, else null. */
+function selfServeClosedUrl(text: string): string | null {
+  try {
+    const body = JSON.parse(text) as { code?: unknown; url?: unknown };
+    return body.code === 'SELF_SERVE_CLOSED' && typeof body.url === 'string' && /^https?:\/\//.test(body.url) ? body.url : null;
+  } catch {
+    return null;
+  }
+}
 
 export default function Index() {
   usePageTitle();
@@ -194,6 +207,12 @@ export default function Index() {
     const rules: Rule[] = [['name', validateName], ['password', validatePass], ['confirm', validateConfPass], ['mobile', validateMobileNumber]];
     if (await validateAll(rules, storeV)) {
       const response = await api.send('POST', 'Authentication/account/create', vm);
+      // sign-up has moved to eStore Factory (server ESF_SELF_SERVE_CLOSED): go there instead
+      const closed = response.status === 403 ? selfServeClosedUrl(response.text) : null;
+      if (closed) {
+        navigateExternal(closed);
+        return;
+      }
       if (!response.ok) {
         setSubscribeErrorMessage(messageForStatus(response.status, response.text));
         return;
@@ -263,6 +282,26 @@ export default function Index() {
       .finally(() => setIsLoading(false));
   };
 
+  /** Common login: the eStore Factory session becomes the Refunzo session; without one, eStore Factory's sign-in page comes first. */
+  const [esfBusy, setEsfBusy] = useState(false);
+  const signInWithEsf = () => {
+    setEsfBusy(true);
+    setLoginErrorMessage('');
+    (async () => {
+      const x = await exchangeEsfSession(true);
+      if (x.ok) {
+        if (!(await session.load())) { setLoginErrorMessage(GENERIC_ERROR); return; }
+        if (!followReturnUrl(returnUrl.current, navigate)) navigate('/dashboard');
+        return;
+      }
+      const signInUrl = x.signInUrl ?? session.esfLogin?.signInUrl ?? null;
+      if ((x.code === 'ESF_NO_SESSION' || x.code === 'ESF_SIGNED_OUT') && signInUrl) { navigateExternal(signInUrl); return; }
+      setLoginErrorMessage(x.message);
+    })()
+      .catch((e: unknown) => { console.error(e); setLoginErrorMessage(errorMessage(e)); })
+      .finally(() => setEsfBusy(false));
+  };
+
   const performResetPassword = () => {
     setIsLoading(false);
     navigate('/forgot-password');
@@ -298,11 +337,17 @@ export default function Index() {
                 onChange={(e) => setLogin((p) => ({ ...p, password: e.target.value }))} />
               <ValidationError result={v.loginPass} />
             </div>
-            <BusyButton type="submit" className="btn btn-primary btn-block" busy={isLoading}>Sign In</BusyButton>
+            <BusyButton type="submit" className="btn btn-primary w-100" busy={isLoading}>Sign In</BusyButton>
             <div className="text-center mt-3">
               <a href="#" onClick={(e) => { e.preventDefault(); performResetPassword(); }} className="btn btn-link">Forgot Password?</a>
             </div>
           </form>
+          {session.esfLogin && (
+            <div className="text-center mt-2">
+              <p className="ui-auth-sub">or</p>
+              <BusyButton type="button" className="btn btn-outline-primary w-100" busy={esfBusy} onClick={signInWithEsf}>Continue with eStore Factory</BusyButton>
+            </div>
+          )}
         </TabPanel>
 
         <TabPanel idPrefix="auth" tab="signup" value={tab}>
@@ -319,7 +364,7 @@ export default function Index() {
                 {inputIcon('fa-envelope', <input id="signup-email" type="email" placeholder="Email Address" autoComplete="email" autoFocus className={`form-control${vClass(v.email)}`} value={vm.email} onChange={setVmField('email')} />)}
                 <ValidationError result={v.email} />
               </div>
-              <BusyButton type="submit" className="btn btn-primary btn-block" busy={isLoading}>Send OTP</BusyButton>
+              <BusyButton type="submit" className="btn btn-primary w-100" busy={isLoading}>Send OTP</BusyButton>
               <div className="text-center mt-3">
                 <a className="btn btn-link" href="#" onClick={(e) => { e.preventDefault(); switchTab(1); }}>Already have an account?</a>
               </div>
@@ -366,7 +411,7 @@ export default function Index() {
                 </div>
                 <ValidationError result={v.mobile} />
               </div>
-              <BusyButton type="submit" className="btn btn-primary btn-block" busy={isLoading}>Sign Up</BusyButton>
+              <BusyButton type="submit" className="btn btn-primary w-100" busy={isLoading}>Sign Up</BusyButton>
             </form>
           )}
 
@@ -379,8 +424,8 @@ export default function Index() {
                   options={regions.filter((r) => (r.region ?? '') !== '').map((r) => ({ value: r.region ?? '', label: r.visibleName ?? '' }))} />
                 <ValidationError result={v.region} />
               </div>
-              <BusyButton type="submit" className="btn btn-primary btn-block" busy={isLoading}>Connect Amazon</BusyButton>
-              <button type="button" className="btn btn-secondary btn-block mt-2" onClick={goToHome}>Go to Home</button>
+              <BusyButton type="submit" className="btn btn-primary w-100" busy={isLoading}>Connect Amazon</BusyButton>
+              <button type="button" className="btn btn-secondary w-100 mt-2" onClick={goToHome}>Go to Home</button>
             </form>
           )}
         </TabPanel>

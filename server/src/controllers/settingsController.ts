@@ -10,6 +10,7 @@ import {
   type PasswordChangeViewModel, type PasswordResetViewModel, type PaymentIntentCreateRequest, type StoreCreditCardRequest,
 } from '../models/viewModels.js';
 import type { AppDeps } from '../http/deps.js';
+import { esfCardGuard } from '../esf/sessionRoutes.js';
 
 /** Convert.FromBase64String: whitespace is ignored, padding is mandatory, anything else throws FormatException. */
 export function fromBase64Strict(s: string): Buffer {
@@ -55,6 +56,9 @@ export function settingsRoutes(d: AppDeps): Router {
   }));
 
   r.get('/person/cards', action((ctx) => d.repos.personCreditCards.getAllPersonCards(requirePerson(ctx.session))));
+
+  // people eStore Factory bills keep their card on eStore Factory (409 CARD_AT_ESF with the page to go to)
+  r.post(['/create/payment/intent', '/store/credit/card'], esfCardGuard(d));
 
   r.post('/create/payment/intent', action(async (ctx) => {
     bodyModel<PaymentIntentCreateRequest>(ctx.req, 'PaymentIntentCreateRequest'); // bound (and validated) but otherwise ignored

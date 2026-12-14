@@ -203,7 +203,12 @@ const PORT_ADDITIONS: { table: string; prop: Prop; col: Omit<Col, 'table' | 'id'
     col: { name: 'PasswordHash', type: 'nvarchar', maxLen: 510, scale: 0, nullable: true, identity: false } },
   { table: 'BackendPersons', prop: { name: 'PasswordHash', csType: 'string', nullable: true, computed: false },
     col: { name: 'PasswordHash', type: 'nvarchar', maxLen: 510, scale: 0, nullable: true, identity: false } },
+  // eStore Factory's id for the person (set when eStore Factory provisions the account; sql/migrations/007_sf_user_id.sql).
+  { table: 'Persons', prop: { name: 'SfUserId', csType: 'string', nullable: true, computed: false },
+    col: { name: 'SfUserId', type: 'nvarchar', maxLen: 72, scale: 0, nullable: true, identity: false } },
 ];
+/** Unique keys the port adds (besides PRIMARY KEY and the identity columns). */
+const PORT_UNIQUE_KEYS: Record<string, string[]> = { Persons: ['SfUserId'] };
 /**
  * Model properties the Refunds .NET model lacks although the live DB has the column (the admin tool's BackendPersons model declares them).
  * The admin tool needs IsAdmin to decide who may manage token access.
@@ -265,6 +270,7 @@ for (const m of models) {
   });
   lines.push('  PRIMARY KEY (`Id`)');
   for (const c of cols) if (c.identity) lines.push(`  UNIQUE KEY \`UX_${m.table}_${c.name}\` (\`${c.name}\`)`);
+  for (const name of PORT_UNIQUE_KEYS[m.table] ?? []) lines.push(`  UNIQUE KEY \`UX_${m.table}_${name}\` (\`${name}\`)`);
   if (caseStatusTables.has(m.table)) lines.push('  KEY `index_casestatus` (`CaseStatus`)');
   ddl += `CREATE TABLE \`${m.table}\` (\n${lines.join(',\n')}\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;\n\n`;
 }

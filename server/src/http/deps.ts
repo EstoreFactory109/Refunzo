@@ -6,6 +6,16 @@ import type { LwaClient } from '../integrations/lwa.js';
 import type { StripeApi } from '../integrations/stripeGateway.js';
 import type { Repositories } from '../repositories/index.js';
 import type { GridCache } from '../cache/gridCache.js';
+import type { EsfPlatform } from '../esf/platform.js';
+import type { EsfStore } from '../esf/store.js';
+
+/** eStore Factory (src/esf): present when ESF_BASE_URL is set. */
+export interface EsfDeps {
+  platform: EsfPlatform;
+  store: EsfStore;
+  /** Starts the new-client fetch now (adds the new-client-poll job). */
+  kickNewClients: () => Promise<void>;
+}
 
 /** Everything the controllers need; built once at start-up (src/server.ts) and by the tests. */
 export interface AppDeps {
@@ -21,4 +31,6 @@ export interface AppDeps {
   now: () => Date;
   /** 30-minute list cache (Redis); absent in tests that do not need it: lists are then always computed live */
   cache?: GridCache;
+  /** eStore Factory: internal API, common login, card on eStore Factory. Absent = Refunzo runs on its own as before. */
+  esf?: EsfDeps;
 }

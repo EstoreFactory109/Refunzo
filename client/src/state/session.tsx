@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { UNAUTHORIZED_EVENT, send, type ApiResponse } from '../api/client';
 import { takeBootSession } from '../lib/bootSession';
 import { setSignedInHint } from '../lib/signedInHint';
+import { exchangeEsfSession, type EsfInfo } from '../lib/esfLogin';
 
 /**
  * ISessionStorage: the client's view of the login. It is kept in memory like the Blazor singleton, but with `restore` (the app does this in main.tsx)
@@ -12,8 +13,14 @@ export interface SessionState {
   isUserAmazonConnected: boolean;
   userName: string;
   userId: string;
+  /** People eStore Factory bills: their card and invoices are on eStore Factory, and whether a commission payment failed. */
+  esf?: EsfInfo | null;
 }
 export interface SessionApi extends SessionState {
+  /** Sign-in with eStore Factory is on (shows "Continue with eStore Factory"); signInUrl = its sign-in page. */
+  esfLogin: { signInUrl: string | null } | null;
+  /** Reads the server session (GET Authentication/session) into this state; false = nobody is signed in. */
+  load(): Promise<boolean>;
   /** false while the start-up session check (restore) has not answered yet; always true without restore. */
   ready: boolean;
   set(patch: Partial<SessionState>): void;
@@ -26,9 +33,10 @@ export interface ServerSessionInfo {
   name: string | null;
   email: string;
   tokenCount: number;
+  esf?: EsfInfo | null;
 }
 
-const EMPTY: SessionState = { isUserLoggedIn: false, isUserAmazonConnected: false, userName: '', userId: '00000000-0000-0000-0000-000000000000' };
+const EMPTY: SessionState = { isUserLoggedIn: false, isUserAmazonConnected: false, userName: '', userId: '00000000-0000-0000-0000-000000000000', esf: null };
 const Ctx = createContext<SessionApi | null>(null);
 
 export function SessionProvider({ children, initial, restore = false }: { children: ReactNode; initial?: Partial<SessionState>; restore?: boolean }) {
@@ -40,6 +48,22 @@ export function SessionProvider({ children, initial, restore = false }: { childr
   }, []);
   const reset = useCallback(() => { setSignedInHint('app', false); setS(EMPTY); }, []);
   const restoring = useRef(false);
+  const [esfLogin, setEsfLogin] = useState<{ signInUrl: string | null } | null>(null);
+
+  const apply = useCallback((info: ServerSessionInfo | null) => {
+    const ok = !!info && typeof info.personId === 'string';
+    setSignedInHint('app', ok);
+    if (ok) {
+      setS((p) => ({
+        ...p, isUserLoggedIn: true, isUserAmazonConnected: (info.tokenCount ?? 0) > 0, userName: info.name ?? '', userId: info.personId, esf: info.esf ?? null,
+      }));
+    }
+    return ok;
+  }, []);
+  const load = useCallback(async () => {
+    const r = await send('GET', 'Authentication/session');
+    return apply(r.ok ? r.json<ServerSessionInfo>() : null);
+  }, [apply]);
 
   useEffect(() => {
     window.addEventListener(UNAUTHORIZED_EVENT, reset);
@@ -53,12 +77,12 @@ export function SessionProvider({ children, initial, restore = false }: { childr
       try {
         // main.tsx started this request together with the code and the stylesheet; without it the provider asks now
         const r = await (takeBootSession<ApiResponse>('app') ?? send('GET', 'Authentication/session'));
-        const info = r.ok ? r.json<ServerSessionInfo>() : null;
-        setSignedInHint('app', !!info && typeof info.personId === 'string');
-        if (info && typeof info.personId === 'string') {
-          setS((p) => ({
-            ...p, isUserLoggedIn: true, isUserAmazonConnected: (info.tokenCount ?? 0) > 0, userName: info.name ?? '', userId: info.personId,
-          }));
+        const signedIn = apply(r.ok ? r.json<ServerSessionInfo>() : null);
+        // no Refunzo session: the person may be signed in on eStore Factory (common login)
+        if (!signedIn && r.status === 401) {
+          const x = await exchangeEsfSession(false);
+          if (x.ok) await load();
+          else if (x.code !== 'ESF_DISABLED') setEsfLogin({ signInUrl: x.signInUrl });
         }
       } catch (e) {
         console.error(e); // network failure / non-JSON answer: carry on as logged out
@@ -66,9 +90,9 @@ export function SessionProvider({ children, initial, restore = false }: { childr
         setReady(true);
       }
     })();
-  }, [restore]);
+  }, [restore, apply, load]);
 
-  const value = useMemo<SessionApi>(() => ({ ...s, ready, set, reset }), [s, ready, set, reset]);
+  const value = useMemo<SessionApi>(() => ({ ...s, ready, set, reset, esfLogin, load }), [s, ready, set, reset, esfLogin, load]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

@@ -14,6 +14,7 @@ import {
   type AuthenticationViewModel, type GenerateTokenViewModel, type LoginViewModel, type ProfilePersonViewModel, type RedirectRequestViewModel, type RefreshTokenViewModel,
 } from '../models/viewModels.js';
 import type { AppDeps } from '../http/deps.js';
+import { esfSignUpGuard, markSignedOut } from '../esf/sessionRoutes.js';
 
 /** The fixed Guid the client treats as "App Store login in progress". */
 export const APP_STORE_LOGIN = '997e9c25-dbc7-4b2a-8117-7c3c80d579c0';
@@ -72,7 +73,8 @@ export function authenticationRoutes(d: AppDeps): Router {
     return false;
   }
 
-  r.post('/account/create', action(async (ctx) => {
+  // new people sign up on eStore Factory once ESF_SELF_SERVE_CLOSED is on (403 SELF_SERVE_CLOSED with the page to go to)
+  r.post('/account/create', esfSignUpGuard(d), action(async (ctx) => {
     const vm = bodyModel<AuthenticationViewModel>(ctx.req, 'AuthenticationViewModel');
     // fixes PARITY-QUIRK 25: the e-mail must have been verified with an OTP in this session, and the password must be strong
     if (typeof vm.email !== 'string' || getString(ctx.session, 'VerifiedEmail') !== vm.email.trim().toLowerCase()) {
@@ -128,11 +130,21 @@ export function authenticationRoutes(d: AppDeps): Router {
     const person = await d.repos.persons.getPersonById(personId);
     if (!person || person.isActive !== true) throw new HttpError(401, 'Unauthorized');
     const tokens = await d.repos.personTokens.getTokensForPerson(personId);
-    return { personId, name: person.name, email: person.email ?? '', tokenCount: tokens.length };
+    // people eStore Factory bills: where their card and invoices are, and whether a commission payment failed
+    const esf = d.esf && person.sfUserId ? {
+      accountUrl: d.esf.platform.accountUrl,
+      billing: await d.esf.store.billing(personId).then((b) => (b ? { status: b.status, unpaid: b.unpaid } : { status: 'active', unpaid: [] })),
+      loginSource: getString(ctx.session, 'LoginSource') ?? 'password',
+    } : null;
+    return { personId, name: person.name, email: person.email ?? '', tokenCount: tokens.length, esf };
   }));
 
   /** Ends the server session (new: the client only forgot its own state, the cookie session stayed valid for 20 minutes). */
-  r.post('/logout', action((ctx) => new Promise<void>((done) => ctx.req.session.destroy(() => done()))));
+  r.post('/logout', action((ctx) => {
+    // signed in through eStore Factory: remember the person left, or its cookie would sign them straight back in
+    if (ctx.req.res) markSignedOut(ctx.req, ctx.req.res);
+    return new Promise<void>((done) => ctx.req.session.destroy(() => done()));
+  }));
 
   r.get('/login/is/complete', action((ctx) => {
     const authToken = getString(ctx.session, 'AuthenticationToken') ?? '';

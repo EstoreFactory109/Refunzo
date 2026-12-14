@@ -1,3 +1,4 @@
+import { ProfileSection } from '../../ui/ProfileSection';
 import { useEffect, useState, type ReactNode } from 'react';
 import { adminApi as api } from '../api';
 import { TopProgress } from '../../ui/TopProgress';
@@ -145,9 +146,8 @@ export default function Password() {
     <>
       <PageHeader title="Profile" subtitle="Your name, e-mail and password for the back office." />
       <TopProgress active={isLoading} />
-      <div className="ui-two-col">
-        <section className="ui-card ui-card-pad">
-          <h3 className="ui-card-title">Profile Info</h3>
+      <div className="rf-profile">
+        <ProfileSection title="Profile Info" subtitle="Your name and e-mail address." icon="ki-profile-circle">
           <form onSubmit={(e) => { e.preventDefault(); updateProfile().catch(reportUnhandled); }}>
             <div className="mb-3">
               <label htmlFor="name" className="form-label">Name</label>
@@ -164,10 +164,9 @@ export default function Password() {
             <button type="submit" className="btn btn-primary" disabled={isLoading}>Update Profile</button>
             {profileMessage !== '' && <div className="ui-alert tone-green mt-3 mb-0" role="status"><i className="fa fa-check-circle" aria-hidden="true" /><span className="ui-alert-text">{profileMessage}</span></div>}
           </form>
-        </section>
+        </ProfileSection>
 
-        <section className="ui-card ui-card-pad">
-          <h3 className="ui-card-title">Change Password</h3>
+        <ProfileSection title="Change Password" subtitle="Use a strong password you do not use anywhere else." icon="ki-lock-2">
           <form onSubmit={(e) => e.preventDefault()}>
             {passwordField('Current Password', 'Current Password', 'existingPassword', showCurrent, () => setShowCurrent((s) => !s), existingR)}
             {passwordField('New Password', 'Password', 'newPassword', showNew, () => setShowNew((s) => !s), newR)}
@@ -179,7 +178,7 @@ export default function Password() {
               </div>
             )}
           </form>
-        </section>
+        </ProfileSection>
       </div>
     </>
   );

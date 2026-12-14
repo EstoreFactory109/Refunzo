@@ -25,11 +25,13 @@ export default function Settings() {
   useActiveNav('settings');
   const session = useSession();
   const ok = session.isUserLoggedIn === true && session.isUserAmazonConnected === true;
+  /** billed by eStore Factory: the card lives there (no Refunzo card form, no $0.50 check) */
+  const esf = session.esf ?? null;
 
   /** the Connect Amazon redirect is running */
   const [isLoading, setIsLoading] = useState(false);
   /** the saved cards are on their way (the Payments tab is the first thing shown) */
-  const [cardsLoading, setCardsLoading] = useState(ok);
+  const [cardsLoading, setCardsLoading] = useState(ok && !esf);
   /** the Amazon tab's data (regions, linked accounts) is fetched when that tab is first opened */
   const [amazonLoading, setAmazonLoading] = useState(false);
   const amazonStarted = useRef(false);
@@ -46,14 +48,14 @@ export default function Settings() {
 
   useEffect(() => {
     // The original requested everything also when logged out (the page was replaced by LogOff right away); nothing is requested then.
-    if (!ok) return;
+    if (!ok || esf) return;
     let cancelled = false;
     api.get<PersonCreditCardGridViewModel[]>('Settings/person/cards')
       .then((cards) => { if (!cancelled) setExistingCards(cards ?? []); })
       .catch((e) => { if (!cancelled) setError(errorText(e, 'Loading the settings')); })
       .finally(() => { if (!cancelled) setCardsLoading(false); });
     return () => { cancelled = true; };
-  }, [ok]);
+  }, [ok, esf]);
 
   // the regions and the linked accounts are only needed on the "Add Amazon Accounts" tab: they load (together) the first time it is opened
   useEffect(() => {
@@ -73,10 +75,10 @@ export default function Settings() {
   // checkout.js ran at load of the page: payment element, submit handler, payment status message. Stripe.js loads asynchronously:
   // wait for it a few seconds, then say that the payment form is not available.
   useEffect(() => {
-    if (!ok) return;
+    if (!ok || esf) return;
     setStripeError('');
     return startStripeCheckout({ onUnavailable: setStripeError });
-  }, [ok]);
+  }, [ok, esf]);
 
   /** ValidateRegion: the placeholder (an empty region) is an error */
   const validateRegion = (value: string): { status: Status; text: string } =>
@@ -123,6 +125,23 @@ export default function Settings() {
 
       {/* kept in the page while hidden: Stripe mounted its payment element into it */}
       <TabPanel idPrefix="settings" tab="creditcard" value={tab} keepMounted>
+        {esf ? (
+          <div className="ui-stack">
+            {esf.billing.status === 'payment_failed' && (
+              <Notice tone="error">
+                We could not charge your card for Refunzo's commission, so new data is paused until it is paid.
+                {esf.billing.unpaid.map((u) => (
+                  <span key={u.invoiceId}> {u.period}: {u.amount.toFixed(2)} {u.currency}{u.hostedUrl ? <> (<a href={u.hostedUrl} target="_blank" rel="noreferrer">pay now</a>)</> : null}.</span>
+                ))}
+              </Notice>
+            )}
+            <section className="ui-card ui-card-pad">
+              <h3 className="ui-card-title">Your card is on eStore Factory</h3>
+              <p>Refunzo's commission is charged to the card you saved on eStore Factory, and your invoices are there too.</p>
+              <button type="button" className="btn btn-primary" onClick={() => navigateExternal(esf.accountUrl)}>Manage card and invoices</button>
+            </section>
+          </div>
+        ) : (
         <div className="ui-two-col">
           {cardsLoading && (
             <section className="ui-card ui-card-pad" aria-busy="true">
@@ -156,7 +175,7 @@ export default function Settings() {
               <div id="payment-element">
                 {/* Stripe.js injects the Payment Element */}
               </div>
-              <button id="submit" className="btn btn-primary btn-block" disabled={stripeError !== ''}>
+              <button id="submit" className="btn btn-primary w-100" disabled={stripeError !== ''}>
                 <div className="spinner hidden" id="spinner"></div>
                 <span id="button-text">Pay now</span>
               </button>
@@ -164,6 +183,7 @@ export default function Settings() {
             </form>
           </section>
         </div>
+        )}
       </TabPanel>
 
       <TabPanel idPrefix="settings" tab="amazonaccount" value={tab}>
@@ -181,7 +201,7 @@ export default function Settings() {
                         <td>{token.sellerName}</td>
                         <td>{token.sellerPartnerId}</td>
                         <td>{token.isInError ? <Chip tone="red">Needs reconnecting</Chip> : <Chip tone="green">Connected</Chip>}</td>
-                        <td className="text-right">
+                        <td className="text-end">
                           {token.isInError && <button type="button" className="btn btn-sm btn-primary" onClick={() => { void connectAmazonRegenerate(token); }}>Regenerate Token</button>}
                         </td>
                       </tr>
@@ -210,7 +230,7 @@ export default function Settings() {
                   options={regions.map((reg) => ({ value: reg.region ?? '', label: reg.visibleName ?? '' }))} />
                 {regionStatus === 'error' && <div className="invalid-feedback">{regionError}</div>}
               </div>
-              <button type="submit" className="btn btn-primary btn-block">Connect Amazon</button>
+              <button type="submit" className="btn btn-primary w-100">Connect Amazon</button>
             </form>
           </section>
         </div>

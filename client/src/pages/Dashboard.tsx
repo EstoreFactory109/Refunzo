@@ -1,3 +1,4 @@
+import { DateRangeField } from '../ui/DateRangeField';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
@@ -91,7 +92,8 @@ export default function Dashboard() {
   };
 
   const loadCreditCards = async () => {
-    if (session.isUserLoggedIn === true && session.isUserAmazonConnected === true) {
+    // people eStore Factory bills keep their card there: no "add a card" prompt here
+    if (session.isUserLoggedIn === true && session.isUserAmazonConnected === true && !session.esf) {
       const existingCards = (await api.get<PersonCreditCardGridViewModel[]>('Settings/person/cards')) ?? [];
       if (existingCards.length === 0) setShowhide('block');
     }
@@ -114,7 +116,7 @@ export default function Dashboard() {
   }, [gated]);
 
   // The Blazorise LineChart (aspect ratio 5), cleared and refilled whenever the data was loaded; its code loads in the background.
-  const { canvasRef, ready: chartReady } = useEarningsChart(gated, viewModel.chartLables, viewModel.chartDataPoints);
+  const { chartEl, ready: chartReady } = useEarningsChart(gated, viewModel.chartLables, viewModel.chartDataPoints);
   /** nothing is known yet: placeholders instead of zeros */
   const waiting = !dataReady && isLoading;
 
@@ -133,6 +135,12 @@ export default function Dashboard() {
     if (v === '') return;
     setEndDate(v);
     filterRef.current.end = v;
+    run(loadData(), 'Loading the dashboard data');
+  };
+
+  const onRangeChanged = (s: string, e: string) => {
+    setStartDate(s); setEndDate(e);
+    filterRef.current.start = s; filterRef.current.end = e;
     run(loadData(), 'Loading the dashboard data');
   };
 
@@ -156,14 +164,7 @@ export default function Dashboard() {
       <PageHeader title="Dashboard" subtitle="Expected refunds and reimbursements for the selected seller account and period." />
 
       <div className="ui-card ui-toolbar">
-        <div className="ui-field ui-field-sm">
-          <label className="ui-label" htmlFor="dash-start">Start</label>
-          <input id="dash-start" type="date" className="form-control" value={startDate} onChange={(e) => onStartDateChanged(e.target.value)} />
-        </div>
-        <div className="ui-field ui-field-sm">
-          <label className="ui-label" htmlFor="dash-end">End</label>
-          <input id="dash-end" type="date" className="form-control" value={endDate} onChange={(e) => onEndDateChanged(e.target.value)} />
-        </div>
+        <DateRangeField start={startDate} end={endDate} onStart={onStartDateChanged} onEnd={onEndDateChanged} onRange={onRangeChanged} />
         <TokenSelect label="Merchant" tokens={personTokens} value={currentToken} onChange={onTokenChange} loading={isLoading && personTokens.length === 0} />
       </div>
 
@@ -192,7 +193,7 @@ export default function Dashboard() {
 
       <div className="ui-card ui-card-pad">
         <h3 className="ui-card-title">Earnings Overview</h3>
-        <div className="ui-chart"><canvas ref={canvasRef} aria-label="Reimbursements per month" role="img" />{(waiting || !chartReady) && <div className="ui-chart-over"><ChartSkeleton /></div>}</div>
+        <div className="ui-chart"><div ref={chartEl} className="ui-chart-box" aria-label="Reimbursements per month" role="img" />{(waiting || !chartReady) && <div className="ui-chart-over"><ChartSkeleton /></div>}</div>
       </div>
 
       <Modal open={showhide === 'block'} title="Do you want us to work on your refund claims?" onClose={() => setShowhide('none')}

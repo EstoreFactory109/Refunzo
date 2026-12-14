@@ -436,7 +436,9 @@ CREATE TABLE `Persons` (
   `CountryCode` VARCHAR(10) NULL,
   `MobileNumber` VARCHAR(20) NULL,
   `PasswordHash` VARCHAR(255) NULL,
-  PRIMARY KEY (`Id`)
+  `SfUserId` VARCHAR(36) NULL,
+  PRIMARY KEY (`Id`),
+  UNIQUE KEY `UX_Persons_SfUserId` (`SfUserId`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `Reports` (

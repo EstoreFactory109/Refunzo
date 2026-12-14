@@ -108,6 +108,41 @@ export class PersonsRepository extends CommonRepository<Persons> {
     return this.getById(id);
   }
 
+  // ---- eStore Factory (src/esf): people eStore Factory signs up and bills are linked by Persons.SfUserId ----
+
+  /** The person eStore Factory knows by this id, or null. */
+  async getBySfUserId(sfUserId: string): Promise<Persons | null> {
+    const wanted = sfUserId.toLowerCase();
+    return (await this.get((p) => (p.sfUserId ?? '').toLowerCase() === wanted, eq(persons.sfUserId, wanted)))[0] ?? null;
+  }
+
+  /** Every person with this e-mail (case-insensitive), active or not. */
+  async getByEmail(email: string): Promise<Persons[]> {
+    return this.byEmail(email);
+  }
+
+  /** A person created by eStore Factory: no Refunzo password (they sign in through eStore Factory), a client from the start. */
+  async createFromEsf(input: { sfUserId: string; name: string; email: string; mobileNumber: string }): Promise<Persons> {
+    const p = newPersons({
+      id: newGuid(), name: toTitleCase(toLowerNet(input.name)).slice(0, 200), email: input.email, password: Buffer.alloc(0), passwordHash: null,
+      countryCode: '', mobileNumber: input.mobileNumber.slice(0, 20), sfUserId: input.sfUserId.toLowerCase(), isClient: 1,
+    });
+    await this.insert(p, ZERO_GUID);
+    return p;
+  }
+
+  /** Links a person who signed up on Refunzo before to their eStore Factory account. */
+  async linkSfUser(p: Persons, sfUserId: string): Promise<void> {
+    p.sfUserId = sfUserId.toLowerCase();
+    await this.update(p, ZERO_GUID);
+  }
+
+  /** PersonsStatus: 1 Active, 2 PartiallyInactive, 3 Inactive. */
+  async setClientStatus(p: Persons, isClient: number, userId: string): Promise<void> {
+    p.isClient = isClient;
+    await this.update(p, userId);
+  }
+
   /** Clients (IsClient = 1) with no PersonTokens row at all (inactive tokens count as tokens). */
   async getPersonsWithoutAnyToken(): Promise<Persons[]> {
     return this.deps.db

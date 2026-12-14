@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { Modal as AntModal } from 'antd';
 
 export interface ModalProps {
   open: boolean;
@@ -12,62 +12,53 @@ export interface ModalProps {
 }
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+const WIDTH = { sm: 480, lg: 800, xl: 1140 } as const;
 
 /**
- * Dialog (admin look): dimmed backdrop, scale + fade in, focus moves in and is trapped (Tab / Shift+Tab cycle), Escape or a click on the backdrop closes,
- * the page behind does not scroll, focus returns to what opened it. Rendered into <body> so no scrolling parent can clip it.
+ * Dialog in Bid-Bison's way: antd Modal (radius 12, surface background, dimmed mask, Escape / mask click / the X close it, focus kept inside, page does not scroll),
+ * footer buttons Metronic `btn-light` / `btn-primary` (the pages pass them). The content mounts only while open, like before.
  */
 export function Modal({ open, title, onClose, children, footer, size }: ModalProps) {
-  const dialog = useRef<HTMLDivElement>(null);
-  const titleId = useId();
+  const wrapId = useId().replace(/:/g, '');
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-
+  // focus goes into the dialog at once (antd waits for its opening animation): the first footer button or field, like the old dialog
   useEffect(() => {
-    if (!open) return;
-    const before = document.activeElement as HTMLElement | null;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const el = dialog.current;
-    // first focusable inside the body/footer, else the dialog itself
-    const target = el?.querySelector<HTMLElement>('.ui-modal-foot button, .ui-modal-body input, .ui-modal-body select, .ui-modal-body textarea') ?? el;
-    target?.focus();
+    if (!open) return undefined;
+    const t = setTimeout(() => {
+      const root = document.querySelector<HTMLElement>(`.rf-modal-${wrapId} .ant-modal-content`);
+      const target = root?.querySelector<HTMLElement>('.ui-modal-foot button, .ui-modal-body input, .ui-modal-body select, .ui-modal-body textarea') ?? root;
+      if (target && !root?.contains(document.activeElement)) { if (target === root) root.tabIndex = -1; target.focus(); }
+    }, 0);
+    // Tab / Shift+Tab cycle inside the dialog (it never reaches the page behind)
     const onKey = (e: KeyboardEvent) => {
-      // Escape inside an open dropdown list closes that list only (it handles the key itself)
-      if (e.key === 'Escape' && (e.target as HTMLElement | null)?.closest?.('.ui-select-pop')) return;
-      if (e.key === 'Escape') { e.stopPropagation(); onCloseRef.current(); return; }
-      if (e.key !== 'Tab' || !el) return;
-      const items = Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE));
+      const root = document.querySelector<HTMLElement>(`.rf-modal-${wrapId} .ant-modal-content`);
+      if (!root) return;
+      // Escape closes; inside an open dropdown list it closes that list only (the list handles the key itself)
+      if (e.key === 'Escape') {
+        if ((e.target as HTMLElement | null)?.closest?.('.ui-select-pop')) return;
+        e.stopPropagation(); onCloseRef.current(); return;
+      }
+      if (e.key !== 'Tab') return;
+      const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE));
       if (items.length === 0) { e.preventDefault(); return; }
       const first = items[0]!, last = items[items.length - 1]!;
-      if (e.shiftKey && (document.activeElement === first || document.activeElement === el)) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      const inside = root.contains(document.activeElement);
+      if (e.shiftKey && (!inside || document.activeElement === first || document.activeElement === root)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (!inside || document.activeElement === last)) { e.preventDefault(); first.focus(); }
     };
     document.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('keydown', onKey, true);
-      document.body.style.overflow = prevOverflow;
-      before?.focus?.();
-    };
-  }, [open]);
-
-  if (!open) return null;
-  return createPortal(
-    <>
-      <div className="ui-modal-backdrop" aria-hidden="true" />
-      <div className="ui-modal-wrap" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-        <div ref={dialog} className={`ui-modal${size === 'lg' ? ' is-lg' : size === 'xl' ? ' is-xl' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
-          <div className="ui-modal-head">
-            <h3 className="ui-modal-title" id={titleId}>{title}</h3>
-            <button type="button" className="btn ui-modal-x" aria-label="Close" onClick={onClose}><i className="fa fa-times" aria-hidden="true" /></button>
-          </div>
-          <div className="ui-modal-body">{children}</div>
-          <div className="ui-modal-foot">
-            {footer ?? <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>}
-          </div>
-        </div>
-      </div>
-    </>,
-    document.body,
+    return () => { clearTimeout(t); document.removeEventListener('keydown', onKey, true); };
+  }, [open, wrapId]);
+  return (
+    <AntModal
+      open={open} onCancel={onClose} keyboard={false} centered destroyOnClose wrapClassName={`rf-modal-${wrapId}`} width={WIDTH[size ?? 'sm']} zIndex={1050}
+      title={<span className="ui-modal-title">{title}</span>}
+      closeIcon={<i className="ki-outline ki-cross fs-1" aria-hidden="true" />}
+      classNames={{ body: 'ui-modal-body', footer: 'ui-modal-foot' }}
+      footer={footer ?? <button type="button" className="btn btn-light" onClick={onClose}>Close</button>}
+    >
+      {children}
+    </AntModal>
   );
 }

@@ -1,3 +1,4 @@
+import { ProfileSection } from '../ui/ProfileSection';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
 import { useSession } from '../state/session';
@@ -153,9 +154,8 @@ export default function Password() {
     <>
       <PageHeader title="Profile" subtitle="Your name, e-mail and password." />
       <TopProgress active={isLoading || loadingProfile} />
-      <div className="ui-two-col">
-        <section className="ui-card ui-card-pad">
-          <h3 className="ui-card-title">Profile Info</h3>
+      <div className="rf-profile">
+        <ProfileSection title="Profile Info" subtitle="Your name and e-mail address." icon="ki-profile-circle">
           <form onSubmit={(e) => { e.preventDefault(); updateProfile().catch(reportUnhandled); }} noValidate>
             <div className="ui-fieldrow">
               <label className="ui-label" htmlFor="name">Name</label>
@@ -172,10 +172,9 @@ export default function Password() {
             <BusyButton type="submit" className="btn btn-primary" busy={isLoading} disabled={loadingProfile}>Update Profile</BusyButton>
             {profileMessage !== '' && <Notice tone={profileMessage === 'Profile updated successfully.' ? 'success' : 'error'} className="mt-3 mb-0">{profileMessage}</Notice>}
           </form>
-        </section>
+        </ProfileSection>
 
-        <section className="ui-card ui-card-pad">
-          <h3 className="ui-card-title">Change Password</h3>
+        <ProfileSection title="Change Password" subtitle="Use a strong password you do not use anywhere else." icon="ki-lock-2">
           <form onSubmit={(e) => e.preventDefault()} noValidate>
             {passwordField('Current Password', 'Current Password', 'existingPassword', showCurrent, () => setShowCurrent((s) => !s), existingR, 'pw-current')}
             {passwordField('New Password', 'Password', 'newPassword', showNew, () => setShowNew((s) => !s), newR, 'pw-new')}
@@ -184,7 +183,7 @@ export default function Password() {
             <button type="submit" className="btn btn-primary" onClick={() => { changePassword().catch(reportUnhandled); }}>Change Password</button>
             {passwordMessage.text !== '' && <Notice tone={passwordMessage.ok ? 'success' : 'error'} className="mt-3 mb-0">{passwordMessage.text}</Notice>}
           </form>
-        </section>
+        </ProfileSection>
       </div>
     </>
   );

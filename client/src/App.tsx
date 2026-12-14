@@ -1,10 +1,10 @@
+import { NotFoundBlock } from './ui/NotFoundBlock';
 import { Suspense, lazy, useEffect } from 'react';
-import { Link, Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router-dom';
 import { appLoaders } from './routeLoaders';
 import { prefetchAll } from './lib/prefetch';
 import { AuthShell } from './components/AuthLayout';
 import { BootFallback } from './ui/BootFallback';
-import { StatusCard } from './ui/StatusCard';
 import { useSession } from './state/session';
 import Index from './pages/Index';
 
@@ -32,11 +32,7 @@ const LogOut = lazy(appLoaders['logout']);
 
 /** The page for an address that does not exist. */
 function NotFound() {
-  return (
-    <StatusCard tone="info" title="Page not found" actions={<Link to="/" className="btn btn-primary">Go to the start page</Link>}>
-      <p role="alert">Sorry, there's nothing at this address.</p>
-    </StatusCard>
-  );
+  return <NotFoundBlock to="/" />;
 }
 
 /** Routes.razor. Pages without a layout in the original sit at the top; every `@layout AuthLayout` page sits inside the shared shell. */

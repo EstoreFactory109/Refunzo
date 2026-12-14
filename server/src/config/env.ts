@@ -72,6 +72,18 @@ const schema = z.object({
 
   STRIPE_SECRET_KEY: z.string().default(''),
 
+  // eStore Factory (src/esf, docs/ESF_INTEGRATION.md). Empty ESF_BASE_URL = not connected: no /internal/v1 API, no common login,
+  // no commission usage sent. ESF_CLIENT_ID/SECRET come from `pnpm service:create-client refunzo` on eStore Factory.
+  ESF_BASE_URL: z.string().default(''),
+  ESF_CLIENT_ID: z.string().default(''),
+  ESF_CLIENT_SECRET: z.string().default(''),
+  /** eStore Factory's web app (sign-in, account and card pages); empty = ESF_BASE_URL. */
+  ESF_APP_URL: z.string().default(''),
+  /** true: a person signed in on eStore Factory (cookie esf_at on the shared parent domain) is signed in here too. */
+  ESF_SHARED_LOGIN: bool.default(false),
+  /** true (with ESF_BASE_URL set): new accounts are created on eStore Factory; account/create answers 403 SELF_SERVE_CLOSED. */
+  ESF_SELF_SERVE_CLOSED: bool.default(false),
+
   SES_REGION: z.string().default('us-west-2'),
   EMAIL_FROM: z.string().default('Refunzo Support <support@refunzo.com>'),
   EMAIL_REPLY_TO: z.string().default('info@refunzo.com'),

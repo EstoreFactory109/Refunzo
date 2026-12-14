@@ -138,7 +138,7 @@ export const tableMeta = {
     computed: [],
     smallDateTime: ["createdOn", "modifiedOn"],
     guid: ["id", "createdBy", "modifiedBy"],
-    limits: { name: 200, email: 200, password: 2000, countryCode: 10, mobileNumber: 20, passwordHash: 255 },
+    limits: { name: 200, email: 200, password: 2000, countryCode: 10, mobileNumber: 20, passwordHash: 255, sfUserId: 36 },
   },
   reports: {
     table: "Reports",

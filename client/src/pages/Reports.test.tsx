@@ -51,7 +51,7 @@ describe('Reports', () => {
     expect(calls[0]).toMatchObject({ method: 'GET' });
     expect(calls[0]!.url).toMatch(/^\/app\/api\/Reports\/grid\?page=1&pageSize=10&/);
     expect(depts()).toEqual(['Dept1', 'Dept2', 'Dept3', 'Dept4', 'Dept5']);
-    expect(screen.getByText('1–5 of 6')).toBeInTheDocument();
+    expect(screen.getByText('Showing Rows 1 to 5 of 6')).toBeInTheDocument();
     expect(screen.getByText('Jan, 2026')).toBeInTheDocument();
     expect(screen.getByText('10-Jan-2026')).toBeInTheDocument();
     await openActions(0);

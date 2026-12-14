@@ -1,0 +1,149 @@
+/**
+ * What eStore Factory pushes to Refunzo (POST /internal/v1/accounts and /billing-state, src/esf/internalRoutes.ts).
+ * Both are safe to receive twice: eStore Factory delivers at least once and retries.
+ */
+import { z } from 'zod';
+import type { Persons } from '../db/schema/entities.js';
+import { HttpError } from '../http/httpError.js';
+import type { Repositories } from '../repositories/index.js';
+import type { EmailService } from '../services/emailService.js';
+import { ESF_SYSTEM_ID } from './platform.js';
+import type { EsfStore } from './store.js';
+
+export interface EsfAccountDeps {
+  repos: Repositories;
+  store: EsfStore;
+  /** Starts the first data fetch for new connections now, instead of at the next 30-minute new-client poll. */
+  kickNewClients: () => Promise<void>;
+  email?: Pick<EmailService, 'sendAccountConfirmationEmailToClient' | 'sendInternalEmail' | 'sendInternalAdminEmail'>;
+  log: (message: string) => void;
+}
+
+const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'not a uuid');
+
+const provisionSchema = z.object({
+  user: z.object({
+    sfUserId: uuid,
+    email: z.string().trim().email().max(200),
+    firstName: z.string().trim().max(100).default(''),
+    lastName: z.string().trim().max(100).default(''),
+    phone: z.string().trim().max(40).nullable().optional(),
+  }),
+  amazon: z.object({
+    spApi: z.array(z.object({
+      marketplaceId: z.string().trim().min(1).max(32),
+      country: z.string().max(8).nullable().optional(),
+      region: z.string().max(8).nullable().optional(),
+      sellingPartnerId: z.string().trim().min(1).max(64),
+      refreshToken: z.string().min(1).max(2000),
+      sellerName: z.string().max(200).nullable().optional(),
+    }).passthrough()).max(50).default([]),
+  }).passthrough().default({ spApi: [] }),
+}).passthrough();
+
+const billingSchema = z.object({
+  sfUserId: uuid,
+  seq: z.number().int().nonnegative(),
+  status: z.enum(['active', 'payment_failed']),
+  unpaid: z.array(z.object({
+    invoiceId: z.string().max(64), period: z.string().max(7), currency: z.string().max(3), amount: z.number(),
+    hostedUrl: z.string().max(512).nullable(), lastError: z.string().max(255).nullable(),
+  })).max(100).default([]),
+}).passthrough();
+
+const parse = <T>(schema: z.ZodType<T>, body: unknown): T => {
+  const r = schema.safeParse(body);
+  if (!r.success) throw new HttpError(400, `Invalid request: ${r.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
+  return r.data;
+};
+
+/** The person eStore Factory means: linked by SfUserId, else the Refunzo account with the same e-mail (linked now), else a new one. */
+async function personFor(d: EsfAccountDeps, user: z.infer<typeof provisionSchema>['user']): Promise<{ person: Persons; created: boolean; linked: boolean }> {
+  const linked = await d.repos.persons.getBySfUserId(user.sfUserId);
+  if (linked) return { person: linked, created: false, linked: false };
+  const sameEmail = await d.repos.persons.getByEmail(user.email);
+  if (sameEmail.length > 1) throw new HttpError(409, 'Several Refunzo accounts use this e-mail; link one by hand.');
+  const existing = sameEmail[0];
+  if (existing) {
+    if (existing.sfUserId) throw new HttpError(409, 'This e-mail belongs to a Refunzo account linked to another eStore Factory person.');
+    if (existing.isActive !== true) throw new HttpError(409, 'The Refunzo account with this e-mail is deactivated.');
+    await d.repos.persons.linkSfUser(existing, user.sfUserId);
+    d.log(`eStore Factory: linked Refunzo person ${existing.id} to ${user.sfUserId}`);
+    return { person: existing, created: false, linked: true };
+  }
+  const name = `${user.firstName} ${user.lastName}`.trim() || user.email.split('@')[0]!;
+  try {
+    const person = await d.repos.persons.createFromEsf({ sfUserId: user.sfUserId, name, email: user.email, mobileNumber: user.phone ?? '' });
+    d.log(`eStore Factory: created Refunzo person ${person.id} for ${user.sfUserId}`);
+    return { person, created: true, linked: false };
+  } catch (error) {
+    // the same person sent twice at once: the other request created them
+    const again = await d.repos.persons.getBySfUserId(user.sfUserId);
+    if (again) return { person: again, created: false, linked: false };
+    throw error;
+  }
+}
+
+export async function provisionAccount(d: EsfAccountDeps, body: unknown) {
+  const { user, amazon } = parse(provisionSchema, body);
+  const { person, created, linked } = await personFor(d, user);
+
+  // A token per marketplace, under Refunzo's region code for it (AmazonRegions.MarketPlaceId); the refresh token works for every
+  // marketplace of its Amazon region because all products use the same Amazon app.
+  const regions = await d.repos.amazonRegions.getAllRegions();
+  const before = await d.repos.personTokens.getTokensForPerson(person.id);
+  const stored: string[] = [];
+  const skipped: string[] = [];
+  const added: string[] = [];
+  for (const sp of amazon.spApi) {
+    const region = regions.find((r) => r.marketPlaceId === sp.marketplaceId);
+    if (!region) { skipped.push(sp.marketplaceId); continue; }
+    const isNew = !before.some((t) => t.region === region.region && t.sellerPartnerId === sp.sellingPartnerId);
+    await d.repos.personTokens.storeToken(person.id, region.region, sp.refreshToken, '', sp.sellingPartnerId);
+    stored.push(region.region);
+    if (isNew) added.push(`${region.region}:${sp.sellingPartnerId}`);
+  }
+  if (skipped.length) d.log(`eStore Factory: no Refunzo region for marketplaces ${skipped.join(', ')} (person ${person.id})`);
+
+  if (added.length) {
+    await d.kickNewClients();
+    // the same notices the Amazon connect page sends (best effort: a mail problem must not undo the provisioning)
+    for (const entry of added) {
+      const spId = entry.split(':')[1]!;
+      try {
+        await d.email?.sendAccountConfirmationEmailToClient(person.name, person.email ?? '', spId);
+        await d.email?.sendInternalEmail(person.name, person.email ?? '', spId);
+        await d.email?.sendInternalAdminEmail(person.name, person.email ?? '', spId);
+      } catch (error) {
+        d.log(`eStore Factory: connection e-mails for ${person.id} failed: ${(error as Error).message}`);
+      }
+    }
+  }
+  return { appUserRef: person.id, created, linked, regions: [...new Set(stored)], skipped };
+}
+
+/**
+ * The person's commission payments. `payment_failed`: an active client (IsClient 1) is paused (2, PartiallyInactive: the daily
+ * fetch skips them). `active`: resumed, but only if eStore Factory paused them; an admin's own status change is never undone.
+ */
+export async function applyBillingState(d: EsfAccountDeps, body: unknown, receivedAt: Date) {
+  const state = parse(billingSchema, body);
+  const person = await d.repos.persons.getBySfUserId(state.sfUserId);
+  if (!person) throw new HttpError(404, 'Unknown person.');
+  const last = await d.store.billing(person.id);
+  if (last && last.seq >= state.seq) return { applied: false, isClient: person.isClient };
+  await d.store.saveBilling(person.id, { seq: state.seq, status: state.status, unpaid: state.unpaid, receivedAt: receivedAt.toISOString() });
+
+  if (state.status === 'payment_failed' && person.isClient === 1) {
+    await d.store.hold(person.id);
+    await d.repos.persons.setClientStatus(person, 2, ESF_SYSTEM_ID);
+    d.log(`eStore Factory: commission unpaid, Refunzo person ${person.id} paused`);
+  } else if (state.status === 'active' && (await d.store.release(person.id))) {
+    // still PartiallyInactive = nobody changed it since eStore Factory paused them (an admin's 3, Inactive, stays)
+    if (person.isClient === 2) {
+      await d.repos.persons.setClientStatus(person, 1, ESF_SYSTEM_ID);
+      d.log(`eStore Factory: commission paid, Refunzo person ${person.id} resumed`);
+    }
+  }
+  return { applied: true, isClient: person.isClient };
+}

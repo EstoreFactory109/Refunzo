@@ -1,3 +1,4 @@
+import { DateRangeField } from '../../ui/DateRangeField';
 import { useEffect, useRef, useState } from 'react';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { TopProgress } from '../../ui/TopProgress';
@@ -81,7 +82,7 @@ export default function Dashboard() {
   }, [pick.loaded, pick.clientId, pick.merchantId, startDate, endDate]);
 
   // The Blazorise LineChart (aspect ratio 5), cleared and refilled whenever the data was loaded; its code loads in the background.
-  const { canvasRef, ready: chartReady } = useEarningsChart(true, viewModel.chartLables, viewModel.chartDataPoints);
+  const { chartEl, ready: chartReady } = useEarningsChart(true, viewModel.chartLables, viewModel.chartDataPoints);
   /** nothing is known yet: placeholders instead of zeros */
   const waiting = !dataReady && (isLoading || !pick.loaded);
 
@@ -99,14 +100,7 @@ export default function Dashboard() {
       <PageHeader title="Client Dashboard" subtitle="Expected refunds and reimbursements for the selected client, merchant and period." />
 
       <div className="ui-card ui-toolbar">
-        <div className="ui-field ui-field-sm">
-          <label className="ui-label" htmlFor="dash-start">Start</label>
-          <input id="dash-start" type="date" className="form-control" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-        </div>
-        <div className="ui-field ui-field-sm">
-          <label className="ui-label" htmlFor="dash-end">End</label>
-          <input id="dash-end" type="date" className="form-control" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
-        </div>
+        <DateRangeField start={startDate} end={endDate} onStart={setStartDate} onEnd={setEndDate} onRange={(a, b) => { setStartDate(a); setEndDate(b); }} />
         <ClientMerchantSelects pick={pick} />
       </div>
 
@@ -135,7 +129,7 @@ export default function Dashboard() {
 
       <div className="ui-card ui-card-pad">
         <h3 className="ui-card-title">Earnings Overview</h3>
-        <div className="ui-chart"><canvas ref={canvasRef} aria-label="Reimbursements per month" role="img" />{(waiting || !chartReady) && <div className="ui-chart-over"><ChartSkeleton /></div>}</div>
+        <div className="ui-chart"><div ref={chartEl} className="ui-chart-box" aria-label="Reimbursements per month" role="img" />{(waiting || !chartReady) && <div className="ui-chart-over"><ChartSkeleton /></div>}</div>
       </div>
     </>
   );

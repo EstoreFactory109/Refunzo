@@ -22,6 +22,8 @@ export const DISPATCH_EVERY_MS = 60_000;
 export const MAINTENANCE_EVERY_MS = 15 * 60_000;
 export const DAILY_CRON = '0 0 * * *';
 export const WEEKLY_CRON = '0 0 * * 1';
+/** eStore Factory commission usage (src/esf/usage.ts) */
+export const ESF_USAGE_EVERY_MS = 15 * 60_000;
 /** a task "running" this long belongs to a worker that died: it is retried */
 const STALE_MS = 3 * 3_600_000;
 
@@ -53,7 +55,7 @@ export function createQueues(connection: ConnectionOptions, prefix = 'refunds'):
 }
 
 /** upsertJobScheduler keeps exactly one repeatable definition per id across restarts. */
-export async function registerSchedulers(q: Queues, tz: string): Promise<void> {
+export async function registerSchedulers(q: Queues, tz: string, o: { esfUsage?: boolean } = {}): Promise<void> {
   await q.scheduler.removeJobScheduler('daily-fanout'); // the per-seller pipeline it fed is gone
   await q.scheduler.upsertJobScheduler('daily-plan', { pattern: DAILY_CRON, tz }, { name: 'daily-plan' });
   await q.scheduler.upsertJobScheduler('dispatch', { every: DISPATCH_EVERY_MS }, { name: 'dispatch' });
@@ -61,6 +63,8 @@ export async function registerSchedulers(q: Queues, tz: string): Promise<void> {
   // the original slept 30 minutes BEFORE its first search, so the first run is 30 minutes after start-up
   await q.scheduler.upsertJobScheduler('new-client-poll', { every: NEW_CLIENT_POLL_MS, startDate: new Date(Date.now() + NEW_CLIENT_POLL_MS) }, { name: 'new-client-poll' });
   await q.scheduler.upsertJobScheduler('weekly-status', { pattern: WEEKLY_CRON, tz }, { name: 'weekly-status' });
+  if (o.esfUsage) await q.scheduler.upsertJobScheduler('esf-usage-push', { every: ESF_USAGE_EVERY_MS }, { name: 'esf-usage-push' });
+  else await q.scheduler.removeJobScheduler('esf-usage-push');
 }
 
 /** Plan the day at start-up too (planDay does nothing when today is already planned), and tidy up after an unclean stop. */
@@ -118,6 +122,8 @@ export interface WorkerOptions {
   engine: EngineDeps;
   /** concurrency until the day's plan says otherwise */
   concurrency: Record<StageGroup, number>;
+  /** eStore Factory commission usage push; absent = the job does nothing */
+  esfUsage?: () => Promise<unknown>;
 }
 
 export function startWorkers(o: WorkerOptions): { close(): Promise<void>; stages: Record<StageGroup, Worker<TaskJobData>>; scheduler: Worker; applyPlan(plan: DayPlan): void } {
@@ -144,6 +150,7 @@ export function startWorkers(o: WorkerOptions): { close(): Promise<void>; stages
       case 'maintenance': { const r = await maintenance(o.queues, o.engine); await rebalance(); return r; }
       case 'new-client-poll': return newClientPoll(o.jobs);
       case 'weekly-status': return weeklyStatus(o.jobs);
+      case 'esf-usage-push': return o.esfUsage ? o.esfUsage() : 0;
       default: throw new Error(`Unknown scheduler job ${job.name}`);
     }
   }, { connection: o.connection, prefix, concurrency: 3, lockDuration: 10 * 60_000 });

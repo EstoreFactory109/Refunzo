@@ -6,14 +6,7 @@ import AdminApp from './AdminApp';
 import { AdminSessionProvider } from './state/session';
 import { SIGNED_IN, mockFetch } from './testUtils';
 
-vi.mock('chart.js', () => {
-  class Chart {
-    static register = vi.fn();
-    data: any; update = vi.fn(); destroy = vi.fn();
-    constructor(public canvas: unknown, public config: any) { this.data = config.data; }
-  }
-  return { Chart, registerables: [] };
-});
+vi.mock('highcharts', () => ({ default: { chart: () => ({ update: vi.fn(), destroy: vi.fn() }) } }));
 
 afterEach(() => vi.unstubAllGlobals());
 

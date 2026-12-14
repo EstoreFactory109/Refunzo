@@ -57,6 +57,19 @@ export class ReportsRepository extends CommonRepository<Reports> {
    * never cleaned up on failure. PARITY-QUIRK(16): `ReportData` holds the relative path (forward slash), and the API later returns the path text
    * itself as the "report data" (see GetReportsData).
    */
+  /**
+   * eStore Factory commission (src/esf/usage.ts): the monthly 'FBA Reimbursements' rows of people eStore Factory bills (Persons.SfUserId
+   * set), created since `since`. TotalReimbursedAmount already counts only the cases Refunzo filed.
+   */
+  async reimbursementReportsForEsf(since: Date): Promise<{ id: string; region: string; startDate: Date; amount: number; sfUserId: string }[]> {
+    const rows = await rawRows<{ Id: string; Region: string; StartDate: Date | string; Amount: number | string | null; SfUserId: string }>(this.deps.db, sql`
+      SELECT r.Id, r.Region, r.StartDate, r.TotalReimbursedAmount AS Amount, p.SfUserId
+      FROM Reports r INNER JOIN Persons p ON p.Id = r.PersonId
+      WHERE r.ReportName = 'FBA Reimbursements' AND r.IsActive = 1 AND p.SfUserId IS NOT NULL AND r.CreatedOn >= ${toMySqlDateTime(since)}
+      ORDER BY r.CreatedOn, r.Id`);
+    return rows.map((r) => ({ id: r.Id.toLowerCase(), region: r.Region, startDate: dbDate(r.StartDate), amount: Number(r.Amount ?? 0), sfUserId: r.SfUserId }));
+  }
+
   async storeFBAReimbursementsReportData(tabData: string, startDate: Date, endDate: Date, token: PersonTokens): Promise<void> {
     let dbTabData = '';
     const tabLines = splitLines(tabData);

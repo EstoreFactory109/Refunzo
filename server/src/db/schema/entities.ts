@@ -870,6 +870,7 @@ export interface Persons {
   countryCode: string | null;
   mobileNumber: string | null;
   passwordHash: string | null;
+  sfUserId: string | null;
 }
 /** new Persons() with the C# property initialisers / default(T) values. */
 export function newPersons(init: Partial<Persons> = {}): Persons {
@@ -887,6 +888,7 @@ export function newPersons(init: Partial<Persons> = {}): Persons {
     countryCode: '',
     mobileNumber: '',
     passwordHash: null,
+    sfUserId: null,
     ...init,
   };
 }

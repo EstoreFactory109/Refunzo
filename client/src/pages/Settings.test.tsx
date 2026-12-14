@@ -286,3 +286,22 @@ describe('Settings', () => {
     });
   });
 });
+
+describe('people billed by eStore Factory', () => {
+  const esf = {
+    accountUrl: 'https://app.esf.test/account/', loginSource: 'esf',
+    billing: { status: 'payment_failed' as const, unpaid: [{ invoiceId: 'i1', period: '2026-02', currency: 'USD', amount: 185.18, hostedUrl: 'https://pay.test/i1', lastError: 'declined' }] },
+  };
+
+  it('shows the card on eStore Factory instead of the $0.50 card form, and the unpaid commission', async () => {
+    renderPage({ ...OK, esf });
+    expect(await screen.findByRole('heading', { name: 'Your card is on eStore Factory' })).toBeInTheDocument();
+    expect(screen.queryByText(/50 US Cents/)).not.toBeInTheDocument();
+    expect(screen.getByText(/could not charge your card/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'pay now' })).toHaveAttribute('href', 'https://pay.test/i1');
+    await userEvent.click(screen.getByRole('button', { name: 'Manage card and invoices' }));
+    expect(navigateExternal).toHaveBeenCalledWith('https://app.esf.test/account/');
+    expect(calls.map((c) => c.url)).not.toContain('Settings/person/cards');
+    expect(stripeCtor).not.toHaveBeenCalled();
+  });
+});

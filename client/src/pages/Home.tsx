@@ -70,6 +70,7 @@ export default function Home() {
       <div className="ui-auth-card is-onboard">
         <Link to="/logout" className="btn btn-link ui-auth-corner">Log out</Link>
         <Logo width="150px" className="ui-auth-logo" />
+        <span className="rf-oauth-icon" aria-hidden="true"><i className="fab fa-amazon" /></span>
         <h1 className="ui-auth-title">Connect your Amazon account</h1>
         <p className="ui-auth-sub">One last step: link your seller account so we can start looking for your refunds.</p>
         <ol className="ui-howto">
@@ -88,7 +89,7 @@ export default function Home() {
             <ValidationError result={v} />
           </div>
           {errorText !== '' && <Notice tone="error">{errorText}</Notice>}
-          <BusyButton type="submit" className="btn btn-primary btn-block" busy={isLoading} disabled={loadingRegions}>Connect Amazon</BusyButton>
+          <BusyButton type="submit" className="btn btn-primary w-100 rf-amazon-btn" busy={isLoading} disabled={loadingRegions}>Connect Amazon</BusyButton>
         </form>
       </div>
     </div>
