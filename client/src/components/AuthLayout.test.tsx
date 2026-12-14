@@ -89,3 +89,33 @@ describe('AuthShell / AuthLayout (customer frame)', () => {
     expect(screen.getByRole('contentinfo')).toHaveTextContent(/Copyright ©.*Refunzo/);
   });
 });
+
+describe('AuthLayout: sidebar search and open/close (SellerQI)', () => {
+  it('has the page search under the logo', async () => {
+    renderShell();
+    const box = within(sidebar()).getByRole('combobox', { name: 'Search pages' });
+    await userEvent.type(box, 'notifications');
+    await userEvent.keyboard('{Enter}');
+    expect(await screen.findByText('notifications page')).toBeInTheDocument();
+  });
+
+  it('folds to icons and opens again; the choice is remembered; links keep their names while folded', async () => {
+    const first = renderShell();
+    const fold = within(sidebar()).getByRole('button', { name: 'Collapse sidebar' });
+    expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(fold);
+    expect(within(sidebar()).getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute('aria-expanded', 'false');
+    expect(sidebar().closest('.page')).toHaveClass('rf-aside-folded');
+    expect(within(sidebar()).queryByRole('combobox')).not.toBeInTheDocument();
+    expect(within(sidebar()).getByRole('link', { name: 'Fee Protector' })).toHaveAttribute('aria-current', 'page');
+    expect(window.localStorage.getItem('refunzo_sidebar_collapsed')).toBe('1');
+
+    first.unmount();
+    renderShell();
+    expect(within(sidebar()).getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument();
+    // the folded search icon opens the sidebar and puts the cursor in the search box
+    await userEvent.click(within(sidebar()).getByRole('button', { name: 'Search pages' }));
+    expect(within(sidebar()).getByRole('combobox', { name: 'Search pages' })).toHaveFocus();
+    expect(sidebar().closest('.page')).not.toHaveClass('rf-aside-folded');
+  });
+});

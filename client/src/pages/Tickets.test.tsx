@@ -35,9 +35,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function renderPage(initial: Record<string, unknown> | undefined = { isUserLoggedIn: true, isUserAmazonConnected: true }) {
+function renderPage(initial: Record<string, unknown> | undefined = { isUserLoggedIn: true, isUserAmazonConnected: true }, url = '/tickets') {
   return render(
-    <MemoryRouter initialEntries={['/tickets']}>
+    <MemoryRouter initialEntries={[url]}>
       <SessionProvider initial={initial}>
         <UiVariantContext.Provider value="modern">
           <Routes>
@@ -207,5 +207,12 @@ describe('Tickets', () => {
     await userEvent.type(screen.getByLabelText('Filter Status'), 'open');
     await waitFor(() => expect(screen.queryByText('Subject 1')).not.toBeInTheDocument());
     expect(screen.getByRole('tab', { name: /Active/ })).toHaveTextContent('2');
+  });
+});
+
+describe('Tickets: opened from the sidebar search', () => {
+  it('?tab=archived opens the Archived tab', async () => {
+    renderPage(undefined, '/tickets?tab=archived');
+    expect(await screen.findByRole('tab', { name: /Archived/ })).toHaveAttribute('aria-selected', 'true');
   });
 });

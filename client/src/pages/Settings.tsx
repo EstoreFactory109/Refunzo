@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useSession } from '../state/session';
 import { LogOff } from '../components/LogOff';
@@ -35,7 +36,11 @@ export default function Settings() {
   /** the Amazon tab's data (regions, linked accounts) is fetched when that tab is first opened */
   const [amazonLoading, setAmazonLoading] = useState(false);
   const amazonStarted = useRef(false);
-  const [tab, setTab] = useState<'creditcard' | 'amazonaccount'>('creditcard');
+  // `?tab=amazonaccount` (from the sidebar search) opens that tab, also when this page is already open
+  const [params] = useSearchParams();
+  const wantedTab = params.get('tab') === 'amazonaccount' ? 'amazonaccount' : params.get('tab') === 'creditcard' ? 'creditcard' : null;
+  const [tab, setTab] = useState<'creditcard' | 'amazonaccount'>(wantedTab ?? 'creditcard');
+  useEffect(() => { if (wantedTab) setTab(wantedTab); }, [wantedTab]);
   const [personTokens, setPersonTokens] = useState<PersonTokenViewModel[]>([]);
   const [existingCards, setExistingCards] = useState<PersonCreditCardGridViewModel[]>([]);
   const [regions, setRegions] = useState<AmazonRegionViewModel[]>([]);

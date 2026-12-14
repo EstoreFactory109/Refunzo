@@ -2,6 +2,7 @@ import { Suspense, createContext, useContext, useEffect, useState, type ReactNod
 import { Navigate, Outlet } from 'react-router-dom';
 import { useAdminSession } from './state/session';
 import { AppShell, type NavSection } from '../ui/AppShell';
+import { ADMIN_SEARCH } from './searchablePages';
 import { UiVariantContext } from '../ui/variant';
 import { RouteSpinner } from '../ui/RouteSpinner';
 import { UserOutlined } from '@ant-design/icons';
@@ -70,6 +71,7 @@ export function AdminLayout({ active, children }: { active?: AdminNavKey | null;
   return (
     <AppShell
       sections={sections} active={active} brandTo="/dashboard"
+      searchEntries={ADMIN_SEARCH.filter((e) => !e.adminOnly || isAdmin)}
       onPrefetch={(to) => prefetchOne(adminLoaders, to)}
       titleFor={(pathname) => (/^\/profile(\/|$)/.test(pathname) ? 'Profile' : /^\/edittickets(\/|$)/i.test(pathname) ? 'Ticket' : undefined)}
       user={{ name: userName, email: userEmail, role: { label: isAdmin ? 'Admin' : 'Staff', tone: isAdmin ? 'red' : 'blue' } }}

@@ -56,9 +56,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); delete (window as unknown as { Stripe?: unknown }).Stripe; window.history.pushState({}, '', '/'); });
 
-function renderPage(initial: Record<string, unknown> = OK) {
+function renderPage(initial: Record<string, unknown> = OK, url = '/settings') {
   return render(
-    <MemoryRouter initialEntries={['/settings']}>
+    <MemoryRouter initialEntries={[url]}>
       <SessionProvider initial={initial}>
         <UiVariantContext.Provider value="modern">
           <Routes>
@@ -303,5 +303,12 @@ describe('people billed by eStore Factory', () => {
     expect(navigateExternal).toHaveBeenCalledWith('https://app.esf.test/account/');
     expect(calls.map((c) => c.url)).not.toContain('Settings/person/cards');
     expect(stripeCtor).not.toHaveBeenCalled();
+  });
+});
+
+describe('Settings: opened from the sidebar search', () => {
+  it('?tab=amazonaccount opens the Add Amazon Accounts tab', async () => {
+    renderPage(OK, '/settings?tab=amazonaccount');
+    expect(await screen.findByRole('tab', { name: 'Add Amazon Accounts' })).toHaveAttribute('aria-selected', 'true');
   });
 });

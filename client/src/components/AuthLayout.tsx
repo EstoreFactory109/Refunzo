@@ -3,6 +3,7 @@ import { Navigate, Outlet } from 'react-router-dom';
 import { BellOutlined, UserOutlined } from '@ant-design/icons';
 import { useSession } from '../state/session';
 import { AppShell, type NavSection } from '../ui/AppShell';
+import { CUSTOMER_SEARCH } from '../searchablePages';
 import { UiVariantContext } from '../ui/variant';
 import { RouteSpinner } from '../ui/RouteSpinner';
 import { appLoaders } from '../routeLoaders';
@@ -61,7 +62,7 @@ export function AuthLayout({ active, children }: { active?: NavKey | null; child
   const { userName } = useSession();
   return (
     <AppShell
-      sections={SECTIONS} active={active} brandTo="/dashboard" titleFor={titleFor} supportTo="/tickets"
+      sections={SECTIONS} searchEntries={CUSTOMER_SEARCH} active={active} brandTo="/dashboard" titleFor={titleFor} supportTo="/tickets"
       onPrefetch={(to) => prefetchOne(appLoaders, to)}
       user={{ name: userName }}
       userMenu={[{ to: '/profile', icon: 'ki-profile-circle', label: 'Profile' }, { to: '/help', icon: 'ki-question-2', label: 'Get Help' }, { to: '/logout', icon: 'ki-exit-right', label: 'Log out' }]}

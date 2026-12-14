@@ -77,4 +77,38 @@ export const SidebarWrapper = styled.div`
     color: var(--color-text-primary) !important; transition: border-color 0.16s ease, color 0.16s ease;
   }
   .rf-user-menu .sidebar-sign-out:hover { border-color: var(--color-primary); }
+
+  /* logo block + fold button (SellerQI: the button beside the logo; under the mark when folded) */
+  .rf-aside-logo { position: relative; display: flex; flex-direction: column; align-items: center; padding: 22px 16px 14px; }
+  .rf-aside-brand { display: flex; flex-direction: column; align-items: center; }
+  .rf-aside-mark { width: 40px; height: 40px; object-fit: contain; }
+  .rf-fold-btn, .rf-fold-search {
+    width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; flex: none;
+    border: 0; border-radius: 8px; background: transparent; color: var(--color-text-muted); cursor: pointer; transition: background .15s, color .15s;
+  }
+  .rf-fold-btn:hover, .rf-fold-search:hover { background: rgba(255, 255, 255, 0.1); color: var(--color-text-primary); }
+  .rf-fold-btn:focus-visible, .rf-fold-search:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+  .rf-fold-btn i, .rf-fold-search i { color: inherit; }
+  .rf-aside-logo .rf-fold-btn { position: absolute; top: 14px; right: 10px; }
+
+  /* folded: an 80px icon rail */
+  #kt_aside { transition: width .2s ease; }
+  .rf-aside-folded & #kt_aside { width: 80px; }
+  .rf-aside-folded & .rf-aside-logo { padding: 18px 8px 10px; gap: 14px; }
+  .rf-aside-folded & .rf-aside-logo .rf-fold-btn { position: static; }
+  .rf-aside-search-folded { display: flex; justify-content: center; padding: 0 8px 10px; }
+  .rf-aside-folded & .ant-menu-inline-collapsed { width: 100%; }
+  .rf-aside-folded & .ant-menu-inline-collapsed > .ant-menu-item,
+  .rf-aside-folded & .ant-menu-inline-collapsed > .ant-menu-submenu > .ant-menu-submenu-title {
+    padding-inline: 0 !important; padding-left: 0 !important; display: flex; justify-content: center; align-items: center; height: 40px; line-height: 40px; margin-inline: 0; width: 100%;
+  }
+  .rf-aside-folded & .ant-menu-inline-collapsed .ant-menu-title-content,
+  .rf-aside-folded & .ant-menu-inline-collapsed .ant-menu-submenu-arrow { display: none !important; }
+  .rf-aside-folded & .ant-menu-inline-collapsed .menu-icon { margin: 0 !important; position: static !important; transform: none !important; min-width: 0 !important; width: auto !important; }
+  .rf-aside-folded & .ant-menu-inline-collapsed > .ant-menu-submenu > .ant-menu-submenu-title { justify-content: center !important; padding-inline-end: 0 !important; }
+  .rf-aside-folded & #kt_aside_menu { padding-left: 8px !important; padding-right: 8px !important; }
+  .rf-aside-folded & #kt_aside_footer { padding-left: 0 !important; padding-right: 0 !important; display: flex; justify-content: center; }
+  .rf-aside-folded & .rf-user-trigger { width: auto; justify-content: center; }
+  .rf-aside-folded & .rf-user-text, .rf-aside-folded & .rf-user-gear { display: none !important; }
+  .rf-aside-folded & .rf-user-menu { position: fixed; left: 90px; bottom: 24px; }
 `;

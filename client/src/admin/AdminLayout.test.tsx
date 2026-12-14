@@ -79,3 +79,16 @@ describe('AdminLayout', () => {
     expect(screen.getByRole('contentinfo')).toHaveTextContent(/Copyright ©.*Refunzo/);
   });
 });
+
+describe('AdminLayout: sidebar search', () => {
+  it('offers Access Configuration to an admin only, as the menu does', async () => {
+    renderShell('/dashboard', false);
+    await userEvent.type(within(sidebar()).getByRole('combobox', { name: 'Search pages' }), 'access');
+    expect(await screen.findByText('Nothing matches that. Try another word.')).toBeInTheDocument();
+  });
+  it('an admin finds it', async () => {
+    renderShell('/dashboard', true);
+    await userEvent.type(within(sidebar()).getByRole('combobox', { name: 'Search pages' }), 'access');
+    expect(await screen.findByRole('option', { name: /Access Configuration/ })).toBeInTheDocument();
+  });
+});
