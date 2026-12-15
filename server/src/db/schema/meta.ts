@@ -131,7 +131,7 @@ export const tableMeta = {
     computed: [],
     smallDateTime: ["createdOn", "modifiedOn"],
     guid: ["id", "personId", "createdBy", "modifiedBy"],
-    limits: { region: 50, refreshToken: 2000, lastAccessToken: 2000, sellerPartnerId: 1000, sellerName: 1000 },
+    limits: { region: 50, refreshToken: 2000, lastAccessToken: 2000, sellerPartnerId: 1000, sellerName: 1000, credentialSet: 16 },
   },
   persons: {
     table: "Persons",

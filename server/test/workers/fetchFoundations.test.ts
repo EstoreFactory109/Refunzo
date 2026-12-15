@@ -110,6 +110,23 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch foundations (real MySQL + Redis db
       expect(calls).toBe(1);
       expect((await raw(`SELECT IsInError e FROM PersonTokens`))[0].e).toBe(1);
     });
+
+    it('renews a token with the client that made it: SellerQI\'s original client for sellerqi-old, Refunzo\'s otherwise', async () => {
+      await k.repos.personTokens.insert(newPersonTokens({ ...token(), credentialSet: 'sellerqi-old' }), P);
+      expect((await raw(`SELECT CredentialSet s FROM PersonTokens`))[0].s).toBe('sellerqi-old');
+      const used: string[] = [];
+      const lwa = { getAccessToken: async (c: { clientId: string; clientSecret: string }) => { used.push(`${c.clientId}/${c.clientSecret}`); return { accessToken: 'AT', refreshToken: 'RT' }; } };
+      const creds = { clientId: 'c', clientSecret: 's', sellerQiOld: { clientId: 'sqi', clientSecret: 'sqi-s' } };
+      const stored = (await k.repos.personTokens.getTokenById(TOK))!;
+      expect(stored.credentialSet).toBe('sellerqi-old');
+      await new TokenCache({ redis, lwa, lwaCredentials: creds, repos: k.repos }).accessToken(stored);
+      expect(used).toEqual(['sqi/sqi-s']);
+
+      // without SellerQI's client the token cannot be renewed: it fails like a refused one, never with Refunzo's client
+      await redis.flushall();
+      await expect(new TokenCache({ redis, lwa, lwaCredentials: { clientId: 'c', clientSecret: 's' }, repos: k.repos }).accessToken(stored)).rejects.toBeInstanceOf(TokenRevokedError);
+      expect(used).toEqual(['sqi/sqi-s']);
+    });
   });
 
   describe('Pacer', () => {

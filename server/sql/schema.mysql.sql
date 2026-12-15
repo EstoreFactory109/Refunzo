@@ -449,6 +449,7 @@ CREATE TABLE `PersonTokens` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
+  `CredentialSet` VARCHAR(16) NOT NULL DEFAULT 'refunzo',
   PRIMARY KEY (`Id`),
   KEY `ix_person_active` (`PersonId`, `IsActive`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;

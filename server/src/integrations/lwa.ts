@@ -1,6 +1,7 @@
 import { SecretsManagerClient, GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
 import { isNullOrWhiteSpace } from '../common/dotnetString.js';
 import type { Env } from '../config/env.js';
+import type { CredentialSet } from '../db/schema/entities.js';
 
 export const LWA_ENDPOINT = 'https://api.amazon.com/auth/o2/token';
 
@@ -58,7 +59,31 @@ export class HttpLwaClient implements LwaClient {
 }
 
 /** SPConfigurationManager.LoadCredentialsAsync: use the configured client id/secret, else read the JSON secret {ClientId, ClientSecret}. */
-export async function loadLwaCredentials(env: Pick<Env, 'LWA_CLIENT_ID' | 'LWA_CLIENT_SECRET' | 'SPAPI_SECRET_NAME' | 'SPAPI_SECRET_REGION'>,
+/** Refunzo's SP-API client, plus SellerQI's original client when it is set (only for tokens eStore Factory pushes marked old). */
+export interface AppLwaCredentials {
+  clientId: string;
+  clientSecret: string;
+  sellerQiOld?: { clientId: string; clientSecret: string };
+}
+
+/** The client a token must be renewed with: the one that made it. A 'sellerqi-old' token without that client set throws. */
+export function lwaCredentialsFor(token: { credentialSet?: CredentialSet | null }, creds: AppLwaCredentials): { clientId: string; clientSecret: string } {
+  if (token.credentialSet === 'sellerqi-old') {
+    if (!creds.sellerQiOld) throw new Error('This token was made with SellerQI\'s original SP-API client: set SELLERQI_OLD_LWA_CLIENT_ID and SELLERQI_OLD_LWA_CLIENT_SECRET.');
+    return creds.sellerQiOld;
+  }
+  return { clientId: creds.clientId, clientSecret: creds.clientSecret };
+}
+
+export async function loadLwaCredentials(env: Pick<Env, 'LWA_CLIENT_ID' | 'LWA_CLIENT_SECRET' | 'SPAPI_SECRET_NAME' | 'SPAPI_SECRET_REGION'> & Partial<Pick<Env, 'SELLERQI_OLD_LWA_CLIENT_ID' | 'SELLERQI_OLD_LWA_CLIENT_SECRET'>>,
+  secretsFetch?: (name: string, region: string) => Promise<string | undefined>): Promise<AppLwaCredentials> {
+  const base = await loadOwnLwaCredentials(env, secretsFetch);
+  return env.SELLERQI_OLD_LWA_CLIENT_ID && env.SELLERQI_OLD_LWA_CLIENT_SECRET
+    ? { ...base, sellerQiOld: { clientId: env.SELLERQI_OLD_LWA_CLIENT_ID, clientSecret: env.SELLERQI_OLD_LWA_CLIENT_SECRET } }
+    : base;
+}
+
+async function loadOwnLwaCredentials(env: Pick<Env, 'LWA_CLIENT_ID' | 'LWA_CLIENT_SECRET' | 'SPAPI_SECRET_NAME' | 'SPAPI_SECRET_REGION'>,
   secretsFetch?: (name: string, region: string) => Promise<string | undefined>): Promise<{ clientId: string; clientSecret: string }> {
   if (env.LWA_CLIENT_ID && env.LWA_CLIENT_SECRET) return { clientId: env.LWA_CLIENT_ID, clientSecret: env.LWA_CLIENT_SECRET };
   if (!env.SPAPI_SECRET_NAME || !env.SPAPI_SECRET_REGION) throw new Error('SecretName or Region is missing in configuration.');

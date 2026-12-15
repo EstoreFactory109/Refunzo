@@ -17,6 +17,8 @@ export interface EsfAccountDeps {
   kickNewClients: () => Promise<void>;
   email?: Pick<EmailService, 'sendAccountConfirmationEmailToClient' | 'sendInternalEmail' | 'sendInternalAdminEmail'>;
   log: (message: string) => void;
+  /** SellerQI's original SP-API client is set (SELLERQI_OLD_LWA_CLIENT_ID/SECRET): needed to store tokens pushed marked old. */
+  sellerQiOldConfigured?: boolean;
 }
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'not a uuid');
@@ -37,6 +39,8 @@ const provisionSchema = z.object({
       sellingPartnerId: z.string().trim().min(1).max(64),
       refreshToken: z.string().min(1).max(2000),
       sellerName: z.string().max(200).nullable().optional(),
+      /** Which SellerQI client made the token: 'old' = SellerQI's original, 'new' = Refunzo's own (missing = old). */
+      credentials: z.enum(['old', 'new']).default('old'),
     }).passthrough()).max(50).default([]),
   }).passthrough().default({ spApi: [] }),
 }).passthrough();
@@ -86,6 +90,10 @@ async function personFor(d: EsfAccountDeps, user: z.infer<typeof provisionSchema
 
 export async function provisionAccount(d: EsfAccountDeps, body: unknown) {
   const { user, amazon } = parse(provisionSchema, body);
+  // a token can only be renewed with the client that made it: refuse before anything is written
+  if (amazon.spApi.some((sp) => sp.credentials === 'old') && !d.sellerQiOldConfigured) {
+    throw new HttpError(503, 'Tokens made with SellerQI\'s original SP-API client cannot be stored: SELLERQI_OLD_LWA_CLIENT_ID/SECRET are not set.');
+  }
   const { person, created, linked } = await personFor(d, user);
 
   // A token per marketplace, under Refunzo's region code for it (AmazonRegions.MarketPlaceId); the refresh token works for every
@@ -99,7 +107,7 @@ export async function provisionAccount(d: EsfAccountDeps, body: unknown) {
     const region = regions.find((r) => r.marketPlaceId === sp.marketplaceId);
     if (!region) { skipped.push(sp.marketplaceId); continue; }
     const isNew = !before.some((t) => t.region === region.region && t.sellerPartnerId === sp.sellingPartnerId);
-    await d.repos.personTokens.storeToken(person.id, region.region, sp.refreshToken, '', sp.sellingPartnerId);
+    await d.repos.personTokens.storeToken(person.id, region.region, sp.refreshToken, '', sp.sellingPartnerId, sp.credentials === 'new' ? 'refunzo' : 'sellerqi-old');
     stored.push(region.region);
     if (isNew) added.push(`${region.region}:${sp.sellingPartnerId}`);
   }

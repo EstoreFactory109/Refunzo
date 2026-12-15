@@ -834,7 +834,11 @@ export interface PersonTokens {
   createdOn: Date;
   modifiedBy: string;
   modifiedOn: Date;
+  /** Which Amazon client made the refresh token: renewals must use the same one (integrations/lwa.ts lwaCredentialsFor). */
+  credentialSet: CredentialSet;
 }
+/** 'refunzo' = Refunzo's own SP-API client (every token made here); 'sellerqi-old' = SellerQI's original client (tokens eStore Factory pushes marked old). */
+export type CredentialSet = 'refunzo' | 'sellerqi-old';
 /** new PersonTokens() with the C# property initialisers / default(T) values. */
 export function newPersonTokens(init: Partial<PersonTokens> = {}): PersonTokens {
   return {
@@ -851,6 +855,7 @@ export function newPersonTokens(init: Partial<PersonTokens> = {}): PersonTokens 
     createdOn: minDateTime(),
     modifiedBy: ZERO_GUID,
     modifiedOn: minDateTime(),
+    credentialSet: 'refunzo',
     ...init,
   };
 }

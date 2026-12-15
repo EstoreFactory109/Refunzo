@@ -63,6 +63,9 @@ const schema = z.object({
 
   LWA_CLIENT_ID: z.string().default(''),
   LWA_CLIENT_SECRET: z.string().default(''),
+  // SellerQI's original SP-API client (SellerQI's SPAPI_CLIENT_ID/SECRET): only for tokens eStore Factory pushes marked `credentials: 'old'`
+  SELLERQI_OLD_LWA_CLIENT_ID: z.string().default(''),
+  SELLERQI_OLD_LWA_CLIENT_SECRET: z.string().default(''),
   SPAPI_SECRET_NAME: z.string().default(''),
   SPAPI_SECRET_REGION: z.string().default(''),
   SPAPI_SIGV4_ENABLED: bool.default(false), // fix #54: Amazon no longer requires SigV4; turn on only if a region still needs it

@@ -61,7 +61,7 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory integration (real MySQL)', () =
     transport = new FakeTransport();
     const platform = createEsfPlatform(env, esf.fetchImpl)!;
     app = createApp({
-      env, repos: k.repos, otp: new MemoryOtpStore(), lwa, stripe, limiter: new MemoryRateLimiter(), now: () => k.clock.now, lwaCredentials: { clientId: 'c', clientSecret: 's' },
+      env, repos: k.repos, otp: new MemoryOtpStore(), lwa, stripe, limiter: new MemoryRateLimiter(), now: () => k.clock.now, lwaCredentials: { clientId: 'c', clientSecret: 's', sellerQiOld: { clientId: 'sqi', clientSecret: 'sqi-s' } },
       email: new EmailService({ repos: k.repos, env, common: new EmailCommon(transport, env) }),
       esf: { platform, store, kickNewClients: async () => { kicks++; } },
     }, { sessionSecret: 's' });
@@ -111,6 +111,36 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory integration (real MySQL)', () =
     expect(again.body.data).toMatchObject({ appUserRef: p.id, created: false, regions: ['USA'] });
     expect((await k.repos.personTokens.getTokensForPerson(p.id)).find((t) => t.region === 'USA')!.refreshToken).toBe('Atzr|new');
     expect(kicks).toBe(1);
+  });
+
+  it('stores which client made each token: old = SellerQI\'s original, new = Refunzo\'s own; a reconnect moves it', async () => {
+    await provision(body({ amazon: { spApi: [
+      { marketplaceId: 'ATVPDKIKX0DER', sellingPartnerId: 'A1SELLER', refreshToken: 'Atzr|na', credentials: 'old' },
+      { marketplaceId: 'A1F83G8C2ARO7P', sellingPartnerId: 'A1SELLER', refreshToken: 'Atzr|eu', credentials: 'new' },
+    ] } })).expect(200);
+    const p = await person();
+    const sets = async () => Object.fromEntries((await k.repos.personTokens.getTokensForPerson(p.id)).map((t) => [t.region, t.credentialSet]));
+    expect(await sets()).toEqual({ USA: 'sellerqi-old', GBR: 'refunzo' });
+    // no mark = old (SellerQI's connections made before the marks)
+    await provision(body({ amazon: { spApi: [{ marketplaceId: 'A1F83G8C2ARO7P', sellingPartnerId: 'A1SELLER', refreshToken: 'Atzr|eu2' }] } })).expect(200);
+    expect(await sets()).toEqual({ USA: 'sellerqi-old', GBR: 'sellerqi-old' });
+    // the person reconnects in SellerQI with the new client
+    await provision(body({ amazon: { spApi: [{ marketplaceId: 'ATVPDKIKX0DER', sellingPartnerId: 'A1SELLER', refreshToken: 'Atzr|na2', credentials: 'new' }] } })).expect(200);
+    expect(await sets()).toEqual({ USA: 'refunzo', GBR: 'sellerqi-old' });
+  });
+
+  it('refuses old tokens with 503, writing nothing, when SellerQI\'s original client is not set', async () => {
+    const platform = createEsfPlatform(env, esf.fetchImpl)!;
+    app = createApp({
+      env, repos: k.repos, otp: new MemoryOtpStore(), lwa, stripe, limiter: new MemoryRateLimiter(), now: () => k.clock.now, lwaCredentials: { clientId: 'c', clientSecret: 's' },
+      email: new EmailService({ repos: k.repos, env, common: new EmailCommon(transport, env) }),
+      esf: { platform, store, kickNewClients: async () => { kicks++; } },
+    }, { sessionSecret: 's' });
+    const res = await provision().expect(503);
+    expect(res.body.error ?? res.body.message ?? JSON.stringify(res.body)).toMatch(/SELLERQI_OLD_LWA_CLIENT_ID/);
+    expect(await k.repos.persons.getBySfUserId(SF)).toBeNull();
+    // new tokens alone are fine
+    await provision(body({ amazon: { spApi: [{ marketplaceId: 'ATVPDKIKX0DER', sellingPartnerId: 'A1SELLER', refreshToken: 'Atzr|na', credentials: 'new' }] } })).expect(200);
   });
 
   it('links a Refunzo account with the same e-mail instead of creating a second one, and refuses the ambiguous cases', async () => {
