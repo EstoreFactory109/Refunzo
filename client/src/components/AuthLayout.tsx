@@ -1,4 +1,5 @@
 import { Suspense, createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { OtherAppsMenu } from './OtherAppsMenu';
 import { Navigate, Outlet } from 'react-router-dom';
 import { BellOutlined, UserOutlined } from '@ant-design/icons';
 import { useSession } from '../state/session';
@@ -70,6 +71,7 @@ export function AuthLayout({ active, children }: { active?: NavKey | null; child
         { to: '/notifications', label: 'Notifications', icon: <BellOutlined style={{ fontSize: 16 }} /> },
         { to: '/profile', label: 'Profile', icon: <UserOutlined style={{ fontSize: 16 }} /> },
       ]}
+      headerExtra={<OtherAppsMenu />}
     >
       {children}
     </AppShell>

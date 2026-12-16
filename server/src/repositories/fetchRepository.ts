@@ -230,6 +230,19 @@ export class FetchRepository {
       FROM FetchTasks WHERE Status = 'done' AND RunDate >= ${sinceRunDate} AND StartedAt IS NOT NULL AND FinishedAt IS NOT NULL GROUP BY g`);
     return Object.fromEntries(rows.map((r) => [r.g, { seconds: dbNum(r.s), sellers: dbNum(r.n) }]));
   }
+  /**
+   * The seller's first fetch: the earliest run that has tasks for this token, with its task counts (eStore Factory keeps "Open tool"
+   * locked until it is finished). null = no task yet.
+   */
+  async firstRunOfToken(personTokenId: string): Promise<{ runDate: string; total: number; open: number; done: number } | null> {
+    const tok = personTokenId.toLowerCase();
+    const r = (await this.rows<{ RunDate: unknown; total: unknown; open: unknown; done: unknown }>(sql`
+      SELECT t.RunDate, COUNT(*) AS total, SUM(t.Status IN ('pending', 'queued', 'running')) AS open, SUM(t.Status = 'done') AS done
+      FROM FetchTasks t WHERE t.PersonTokenId = ${tok}
+        AND t.RunDate = (SELECT MIN(f.RunDate) FROM FetchTasks f WHERE f.PersonTokenId = ${tok})
+      GROUP BY t.RunDate`))[0];
+    return r ? { runDate: ymd(r.RunDate), total: dbNum(r.total), open: dbNum(r.open), done: dbNum(r.done) } : null;
+  }
   async counts(runDate: string): Promise<{ stage: string; status: TaskStatus; n: number }[]> {
     return (await this.rows<{ Stage: string; Status: TaskStatus; n: unknown }>(sql`SELECT Stage, Status, COUNT(*) AS n FROM FetchTasks WHERE RunDate = ${runDate} GROUP BY Stage, Status`))
       .map((r) => ({ stage: r.Stage, status: r.Status, n: dbNum(r.n) }));

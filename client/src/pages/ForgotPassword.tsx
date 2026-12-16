@@ -1,14 +1,24 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { errorMessage as apiErrorMessage, request } from '../lib/apiErrors';
 import { BusyButton } from '../ui/BusyButton';
 import { AuthCard } from '../ui/AuthCard';
 import { Notice } from '../ui/Notice';
 import { EMAIL_REGEX } from './authHelpers';
+import { wantsDirect } from '../lib/esfLogin';
+import { navigateExternal } from '../lib/externalNav';
+import { useSession } from '../state/session';
 
 /** ForgotPassword.razor ("/forgot-password"): asks the server to e-mail a PIN, then goes to the reset page. */
 export default function ForgotPassword() {
   const navigate = useNavigate();
+  const { search } = useLocation();
+  const session = useSession();
+  // With eStore Factory's sign-in on, passwords are reset there (?direct=1 keeps this page)
+  const forgotUrl = session.esfLogin?.forgotUrl ?? null;
+  useEffect(() => {
+    if (forgotUrl && !wantsDirect(search)) navigateExternal(forgotUrl);
+  }, [forgotUrl, search]);
   const [email, setEmail] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);

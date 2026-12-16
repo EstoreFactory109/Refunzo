@@ -44,6 +44,7 @@ a { text-decoration: none; }
 .ui-logo { --w: 130px; position: relative; display: block; flex: none; width: var(--w); height: calc(var(--w) * 0.2316); overflow: hidden; margin: 0 auto; }
 .ui-logo img { position: absolute; max-width: none; width: calc(var(--w) * 1.1618); left: calc(var(--w) * -0.1011); top: calc(var(--w) * -0.2408); }
 .rf-header-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--muted); font-size: 18px; transition: background-color .15s ease, color .15s ease; }
+button.rf-header-btn { border: 0; background: transparent; padding: 0; cursor: pointer; }
 .rf-header-btn:hover, .rf-header-btn:focus-visible { background: var(--color-hover-bg, rgba(255,255,255,.06)); color: var(--text); }
 /* Loading splash (BrandSplash + index.html #boot-loader), SellerQI's model: the Refunzo wordmark is traced in red,
    fills white, holds, fades, repeats every 3 s; "Powered by" + the eStore Factory logo sit still underneath. */

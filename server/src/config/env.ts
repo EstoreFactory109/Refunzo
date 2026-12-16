@@ -42,7 +42,7 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().default(5000),
   API_BASE_PATH: z.string().default('/app/api'),
-  APP_PUBLIC_URL: z.string().default('https://members.refunzo.com/app'),
+  APP_PUBLIC_URL: z.string().default('https://refunzo.estorefactory.com/app'),
   APP_TZ: z.string().default('UTC'),
 
   DB_HOST: nonEmpty,
@@ -63,6 +63,9 @@ const schema = z.object({
 
   LWA_CLIENT_ID: z.string().default(''),
   LWA_CLIENT_SECRET: z.string().default(''),
+  // SellerQI's original SP-API client (SellerQI's SPAPI_CLIENT_ID/SECRET): only for tokens eStore Factory pushes marked `credentials: 'old'`
+  SELLERQI_OLD_LWA_CLIENT_ID: z.string().default(''),
+  SELLERQI_OLD_LWA_CLIENT_SECRET: z.string().default(''),
   SPAPI_SECRET_NAME: z.string().default(''),
   SPAPI_SECRET_REGION: z.string().default(''),
   SPAPI_SIGV4_ENABLED: bool.default(false), // fix #54: Amazon no longer requires SigV4; turn on only if a region still needs it
@@ -86,6 +89,8 @@ const schema = z.object({
   ESF_SHARED_LOGIN: bool.default(false),
   /** true (with ESF_BASE_URL set): new accounts are created on eStore Factory; account/create answers 403 SELF_SERVE_CLOSED. */
   ESF_SELF_SERVE_CLOSED: bool.default(false),
+  /** Optional: the Refunzo admin (BackendPersons.Id, IsAdmin = 1) that eStore Factory's admin opens when the e-mails differ; empty = same e-mail. */
+  ESF_ADMIN_PERSON_ID: z.string().default(''),
 
   SES_REGION: z.string().default('us-west-2'),
   EMAIL_FROM: z.string().default('Refunzo Support <support@refunzo.com>'),

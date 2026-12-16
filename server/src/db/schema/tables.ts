@@ -391,6 +391,8 @@ export const personTokens = mysqlTable("PersonTokens", {
   createdOn: datetime("CreatedOn", { mode: 'date' }),
   modifiedBy: char("ModifiedBy", { length: 36 }),
   modifiedOn: datetime("ModifiedOn", { mode: 'date' }),
+  /** Which Amazon client made RefreshToken (migration 009): 'refunzo' (ours) or 'sellerqi-old' (SellerQI's original, pushed by eStore Factory). */
+  credentialSet: varchar("CredentialSet", { length: 16 }).notNull(),
 });
 
 export const persons = mysqlTable("Persons", {
@@ -408,6 +410,7 @@ export const persons = mysqlTable("Persons", {
   mobileNumber: varchar("MobileNumber", { length: 20 }),
   passwordHash: varchar("PasswordHash", { length: 255 }),
   sfUserId: varchar("SfUserId", { length: 36 }),
+  sfLinkedAt: datetime("SfLinkedAt", { mode: 'date' }),
 });
 
 export const reports = mysqlTable("Reports", {

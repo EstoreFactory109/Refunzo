@@ -207,7 +207,9 @@ export default function Settings() {
                         <td>{token.sellerPartnerId}</td>
                         <td>{token.isInError ? <Chip tone="red">Needs reconnecting</Chip> : <Chip tone="green">Connected</Chip>}</td>
                         <td className="text-end">
-                          {token.isInError && <button type="button" className="btn btn-sm btn-primary" onClick={() => { void connectAmazonRegenerate(token); }}>Regenerate Token</button>}
+                          {token.isInError && (esf
+                            ? <button type="button" className="btn btn-sm btn-primary" onClick={() => navigateExternal(`${esf.accountUrl}#amazon`)}>Reconnect on eStore Factory</button>
+                            : <button type="button" className="btn btn-sm btn-primary" onClick={() => { void connectAmazonRegenerate(token); }}>Regenerate Token</button>)}
                         </td>
                       </tr>
                     ))}
@@ -216,6 +218,13 @@ export default function Settings() {
               </div>
             )}
           </section>
+          {esf ? (
+            <section className="ui-card ui-card-pad" style={{ maxWidth: 560 }}>
+              <h3 className="ui-card-title">Connect another account</h3>
+              <p>Your Amazon accounts are connected on eStore Factory, once for every tool. Add or reconnect a marketplace there and Refunzo gets it too.</p>
+              <button type="button" className="btn btn-primary" onClick={() => navigateExternal(`${esf.accountUrl}#amazon`)}>Manage Amazon accounts</button>
+            </section>
+          ) : (
           <section className="ui-card ui-card-pad" style={{ maxWidth: 560 }}>
             <h3 className="ui-card-title">Connect another account</h3>
             <Notice tone="info" static>
@@ -238,6 +247,7 @@ export default function Settings() {
               <button type="submit" className="btn btn-primary w-100">Connect Amazon</button>
             </form>
           </section>
+          )}
         </div>
       </TabPanel>
     </>

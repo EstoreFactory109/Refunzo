@@ -5,6 +5,7 @@ import type { RateLimiter } from '../http/rateLimit.js';
 import type { Repositories } from '../repositories/index.js';
 import type { AdminRepositories } from './repositories/index.js';
 import type { GridCache } from '../cache/gridCache.js';
+import type { EsfPlatform } from '../esf/platform.js';
 
 /** Everything the admin controllers need (a subset of the customer AppDeps plus the admin repositories). */
 export interface AdminDeps {
@@ -17,4 +18,6 @@ export interface AdminDeps {
   /** DateTime.Now in APP_TZ (naive) */
   now: () => Date;
   cache?: GridCache;
+  /** eStore Factory's admin opens this back office (src/esf/adminSessionRoutes.ts); absent = not connected. */
+  esf?: { platform: EsfPlatform; adminPersonId: string } | null;
 }

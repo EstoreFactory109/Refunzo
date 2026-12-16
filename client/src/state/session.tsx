@@ -17,8 +17,11 @@ export interface SessionState {
   esf?: EsfInfo | null;
 }
 export interface SessionApi extends SessionState {
-  /** Sign-in with eStore Factory is on (shows "Continue with eStore Factory"); signInUrl = its sign-in page. */
-  esfLogin: { signInUrl: string | null } | null;
+  /**
+   * Sign-in with eStore Factory is on (shows "Continue with eStore Factory"); signInUrl / forgotUrl = its pages; code = why the automatic
+   * sign-in did not work (ESF_NO_SESSION: not signed in there, so the sign-in page sends the person there).
+   */
+  esfLogin: { signInUrl: string | null; forgotUrl?: string | null; code?: string } | null;
   /** Reads the server session (GET Authentication/session) into this state; false = nobody is signed in. */
   load(): Promise<boolean>;
   /** false while the start-up session check (restore) has not answered yet; always true without restore. */
@@ -48,7 +51,7 @@ export function SessionProvider({ children, initial, restore = false }: { childr
   }, []);
   const reset = useCallback(() => { setSignedInHint('app', false); setS(EMPTY); }, []);
   const restoring = useRef(false);
-  const [esfLogin, setEsfLogin] = useState<{ signInUrl: string | null } | null>(null);
+  const [esfLogin, setEsfLogin] = useState<SessionApi['esfLogin']>(null);
 
   const apply = useCallback((info: ServerSessionInfo | null) => {
     const ok = !!info && typeof info.personId === 'string';
@@ -82,7 +85,7 @@ export function SessionProvider({ children, initial, restore = false }: { childr
         if (!signedIn && r.status === 401) {
           const x = await exchangeEsfSession(false);
           if (x.ok) await load();
-          else if (x.code !== 'ESF_DISABLED') setEsfLogin({ signInUrl: x.signInUrl });
+          else if (x.code !== 'ESF_DISABLED') setEsfLogin({ signInUrl: x.signInUrl, forgotUrl: x.forgotUrl, code: x.code });
         }
       } catch (e) {
         console.error(e); // network failure / non-JSON answer: carry on as logged out

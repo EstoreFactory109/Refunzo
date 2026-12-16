@@ -449,6 +449,7 @@ CREATE TABLE `PersonTokens` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
+  `CredentialSet` VARCHAR(16) NOT NULL DEFAULT 'refunzo',
   PRIMARY KEY (`Id`),
   KEY `ix_person_active` (`PersonId`, `IsActive`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
@@ -468,6 +469,7 @@ CREATE TABLE `Persons` (
   `MobileNumber` VARCHAR(20) NULL,
   `PasswordHash` VARCHAR(255) NULL,
   `SfUserId` VARCHAR(36) NULL,
+  `SfLinkedAt` DATETIME NULL,
   PRIMARY KEY (`Id`),
   UNIQUE KEY `UX_Persons_SfUserId` (`SfUserId`),
   KEY `ix_email` (`Email`)

@@ -2,7 +2,7 @@ import type { Env } from '../config/env.js';
 import type { EmailService } from '../services/emailService.js';
 import type { OtpStore } from '../services/otpStore.js';
 import type { RateLimiter } from './rateLimit.js';
-import type { LwaClient } from '../integrations/lwa.js';
+import type { AppLwaCredentials, LwaClient } from '../integrations/lwa.js';
 import type { StripeApi } from '../integrations/stripeGateway.js';
 import type { Repositories } from '../repositories/index.js';
 import type { GridCache } from '../cache/gridCache.js';
@@ -25,7 +25,7 @@ export interface AppDeps {
   otp: OtpStore;
   limiter: RateLimiter;
   lwa: LwaClient;
-  lwaCredentials: { clientId: string; clientSecret: string };
+  lwaCredentials: AppLwaCredentials;
   stripe: StripeApi;
   /** DateTime.Now in APP_TZ (naive) */
   now: () => Date;

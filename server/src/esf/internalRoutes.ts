@@ -5,11 +5,15 @@
  *   GET  /ping            system:ping       the whole path works
  *   POST /accounts        accounts:write    create or link the person, store their Amazon tokens, start the first fetch
  *   POST /billing-state   billing:write     commission paid up or not: pause / resume the person
+ *   POST /accounts/data-status  accounts:read    first Amazon fetch in yet? (esf/dataStatus.ts)
+ *   POST /accounts/export       accounts:export  the move of existing customers (esf/move.ts), with /accounts/link and /accounts/connections
  */
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { HttpError } from '../http/httpError.js';
 import { applyBillingState, provisionAccount, type EsfAccountDeps } from './accounts.js';
+import { dataStatus } from './dataStatus.js';
 import { EsfAuthError } from './esfAuth.js';
+import { exportAccounts, exportConnections, linkAccount } from './move.js';
 import type { EsfPlatform } from './platform.js';
 
 const MAX_BODY = 256 * 1024;
@@ -60,6 +64,10 @@ export function esfInternalRoutes(platform: EsfPlatform, deps: EsfAccountDeps, n
   r.get('/ping', requireService(platform, 'system:ping'), ping);
   r.post('/ping', requireService(platform, 'system:ping'), ping);
   r.post('/accounts', requireService(platform, 'accounts:write'), handle((req) => provisionAccount(deps, jsonBody(req))));
+  r.post('/accounts/data-status', requireService(platform, 'accounts:read'), handle((req) => dataStatus(deps.repos, jsonBody(req), deps.clock)));
+  r.post('/accounts/export', requireService(platform, 'accounts:export'), handle((req) => exportAccounts(deps.repos, jsonBody(req))));
+  r.post('/accounts/link', requireService(platform, 'accounts:write'), handle((req) => linkAccount(deps.repos, jsonBody(req))));
+  r.post('/accounts/connections', requireService(platform, 'accounts:export'), handle((req) => exportConnections(deps.repos, jsonBody(req))));
   r.post('/billing-state', requireService(platform, 'billing:write'), handle((req) => applyBillingState(deps, jsonBody(req), now())));
   r.use((_req, res) => { res.status(404).json({ error: 'Not found' }); });
   return r;

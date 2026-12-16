@@ -6,7 +6,7 @@ import { ZERO_GUID } from '../db/csharpDefaults.js';
 import { InvalidOperationError } from '../db/errors.js';
 import { personTokens, persons } from '../db/schema/tables.js';
 import { tableMeta } from '../db/schema/meta.js';
-import { newPersonTokens, type PersonTokens } from '../db/schema/entities.js';
+import { newPersonTokens, type CredentialSet, type PersonTokens } from '../db/schema/entities.js';
 import { newNoSellerPartnerPersonViewModel, newPersonTokenViewModel, type NoSellerPartnerPersonViewModel, type PersonTokenViewModel } from '../models/viewModels.js';
 import type { RepoDeps } from './support.js';
 
@@ -29,16 +29,18 @@ export class PersonTokensRepository extends CommonRepository<PersonTokens> {
   }
 
   /** Upsert by (PersonId, Region, SellerPartnerId) (in-memory ordinal compare); an existing token is reset (IsInError = false). */
-  async storeToken(personId: string, region: string, refreshToken: string, authToken: string, sellerPartnerId: string): Promise<void> {
+  /** `credentialSet`: the Amazon client that made `refreshToken`; a reconnect through Refunzo (the default) moves the row to Refunzo's client. */
+  async storeToken(personId: string, region: string, refreshToken: string, authToken: string, sellerPartnerId: string, credentialSet: CredentialSet = 'refunzo'): Promise<void> {
     const existing = (await this.get((t) => guidEq(t.personId, personId) && t.region === region && t.sellerPartnerId === sellerPartnerId, eq(personTokens.personId, personId.toLowerCase())))[0];
     if (existing) {
       existing.refreshToken = refreshToken;
+      existing.credentialSet = credentialSet;
       existing.lastAccessToken = authToken;
       existing.isInError = false;
       existing.isActive = true; // reconnecting a seller revives its token: now explicit (the old update forced IsActive for every row, #4)
       await this.update(existing, personId);
     } else {
-      await this.insert(newPersonTokens({ id: newGuid(), personId, region, refreshToken, lastAccessToken: authToken, isInError: false, sellerPartnerId }), personId);
+      await this.insert(newPersonTokens({ id: newGuid(), personId, region, refreshToken, lastAccessToken: authToken, isInError: false, sellerPartnerId, credentialSet }), personId);
     }
   }
 

@@ -9,7 +9,7 @@ import { SearchableSelect } from '../ui/SearchableSelect';
 import { SegmentedTabs, TabPanel } from '../ui/SegmentedTabs';
 import { Steps } from '../ui/Steps';
 import { useSession } from '../state/session';
-import { exchangeEsfSession } from '../lib/esfLogin';
+import { exchangeEsfSession, wantsDirect } from '../lib/esfLogin';
 import { navigateExternal } from '../lib/externalNav';
 import type { AmazonRegionViewModel, CommonBooleanResult, ConsentUrlViewModel, LoginResultViewModel } from '../types/wire';
 import { GENERIC_ERROR, errorMessage, messageForStatus, request } from '../lib/apiErrors';
@@ -34,11 +34,11 @@ const COUNTRY_CODES: [string, string][] = [
 type RegionOption = Pick<AmazonRegionViewModel, 'region' | 'visibleName'>;
 
 
-/** The eStore Factory sign-up page from a 403 SELF_SERVE_CLOSED answer, else null. */
-function selfServeClosedUrl(text: string): string | null {
+/** The `url` of a `{ code, url }` answer with this code (an absolute http(s) address), else null. */
+function codeUrl(text: string, code: string): string | null {
   try {
     const body = JSON.parse(text) as { code?: unknown; url?: unknown };
-    return body.code === 'SELF_SERVE_CLOSED' && typeof body.url === 'string' && /^https?:\/\//.test(body.url) ? body.url : null;
+    return body.code === code && typeof body.url === 'string' && /^https?:\/\//.test(body.url) ? body.url : null;
   } catch {
     return null;
   }
@@ -208,7 +208,7 @@ export default function Index() {
     if (await validateAll(rules, storeV)) {
       const response = await api.send('POST', 'Authentication/account/create', vm);
       // sign-up has moved to eStore Factory (server ESF_SELF_SERVE_CLOSED): go there instead
-      const closed = response.status === 403 ? selfServeClosedUrl(response.text) : null;
+      const closed = response.status === 403 ? codeUrl(response.text, 'SELF_SERVE_CLOSED') : null;
       if (closed) {
         navigateExternal(closed);
         return;
@@ -253,6 +253,12 @@ export default function Index() {
     (async () => {
       if (!(await validateAll([['loginEmail', validateEmailLogin], ['loginPass', validatePassLogin]], storeV))) return;
       const response = await api.send('POST', 'Authentication/perform/login', { email: login.email, password: login.password, rememberMe: false });
+      // this account is now signed in on eStore Factory
+      const esfSignIn = response.status === 409 ? codeUrl(response.text, 'USE_ESF_SIGN_IN') : null;
+      if (esfSignIn) {
+        navigateExternal(esfSignIn);
+        return;
+      }
       if (!response.ok) {
         setLoginErrorMessage(messageForStatus(response.status, response.text));
         return;
@@ -281,6 +287,12 @@ export default function Index() {
       .catch((e: unknown) => { console.error(e); setLoginErrorMessage(errorMessage(e)); })
       .finally(() => setIsLoading(false));
   };
+
+  // Everyone signs in on eStore Factory now: not signed in there = go to its sign-in page (?direct=1 keeps this form, for people not moved yet)
+  const esfSignInUrl = session.esfLogin?.code === 'ESF_NO_SESSION' ? session.esfLogin.signInUrl : null;
+  useEffect(() => {
+    if (session.ready && !session.isUserLoggedIn && esfSignInUrl && !wantsDirect(search)) navigateExternal(esfSignInUrl);
+  }, [session.ready, session.isUserLoggedIn, esfSignInUrl, search]);
 
   /** Common login: the eStore Factory session becomes the Refunzo session; without one, eStore Factory's sign-in page comes first. */
   const [esfBusy, setEsfBusy] = useState(false);

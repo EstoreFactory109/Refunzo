@@ -33,9 +33,20 @@ export interface EsfPlatform {
   sharedLogin: boolean;
   /** eStore Factory's sign-up page (where new people go once sign-up here is closed). */
   signUpUrl: string;
+  /** eStore Factory's forgot-password page. */
+  forgotUrl: string;
+  /** eStore Factory's services page (every tool). */
+  servicesUrl: string;
+  /** Signs the person out of eStore Factory too (the browser POSTs it with credentials). */
+  logoutUrl: string;
   /** New accounts are created on eStore Factory only (ESF_SELF_SERVE_CLOSED). */
   selfServeClosed: boolean;
 }
+
+/** Every eStore Factory page the Refunzo client links to (session `esf` block and the esf/session error answers). */
+export const esfLinks = (p: EsfPlatform) => ({
+  accountUrl: p.accountUrl, signInUrl: p.signInUrl, refreshUrl: p.refreshUrl, forgotUrl: p.forgotUrl, servicesUrl: p.servicesUrl, logoutUrl: p.logoutUrl,
+});
 
 export function createEsfPlatform(env: Pick<Env, 'ESF_BASE_URL' | 'ESF_CLIENT_ID' | 'ESF_CLIENT_SECRET' | 'ESF_APP_URL' | 'ESF_SHARED_LOGIN'> & Partial<Pick<Env, 'ESF_SELF_SERVE_CLOSED'>>,
   fetchImpl: typeof globalThis.fetch = globalThis.fetch): EsfPlatform | null {
@@ -71,5 +82,6 @@ export function createEsfPlatform(env: Pick<Env, 'ESF_BASE_URL' | 'ESF_CLIENT_ID
     };
   }
   return { auth, call, accountUrl: `${app}/account/`, signInUrl: `${app}/sign-in/?service=refunzo`, refreshUrl: `${auth.baseUrl}/auth/refresh`, sharedLogin: env.ESF_SHARED_LOGIN,
-    signUpUrl: `${app}/sign-up/`, selfServeClosed: env.ESF_SELF_SERVE_CLOSED ?? false };
+    signUpUrl: `${app}/sign-up/`, forgotUrl: `${app}/forgot-password/`, servicesUrl: `${app}/service-selection/`, logoutUrl: `${auth.baseUrl}/auth/logout`,
+    selfServeClosed: env.ESF_SELF_SERVE_CLOSED ?? false };
 }

@@ -104,8 +104,8 @@ export function initStripeCheckout(factory: (publishableKey: string) => StripeLi
       const result = await stripe.confirmPayment({
         elements,
         confirmParams: {
-          // Make sure to change this to your payment completion page
-          return_url: 'https://members.refunzo.com/app/paymentconfirm',
+          // the payment completion page on the address this page was opened on (the app moves between addresses)
+          return_url: `${window.location.origin}/app/paymentconfirm`,
         },
       });
       // This point will only be reached if there is an immediate error when confirming the payment. Otherwise, your customer will be redirected

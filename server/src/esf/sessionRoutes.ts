@@ -6,7 +6,7 @@
  * Signing out of Refunzo sets rfz_signed_out, so the next page load does not sign the person straight back in; only an explicit
  * "Continue with eStore Factory" (explicit: true) does, and clears it.
  *
- * Errors (JSON { code, message, signInUrl, refreshUrl }): ESF_DISABLED 404, ESF_FORBIDDEN_ORIGIN 403, ESF_SIGNED_OUT 401, ESF_NO_SESSION 401 (no or expired
+ * Errors (JSON { code, message, signInUrl, refreshUrl, forgotUrl, servicesUrl, accountUrl, logoutUrl }): ESF_DISABLED 404, ESF_FORBIDDEN_ORIGIN 403, ESF_SIGNED_OUT 401, ESF_NO_SESSION 401 (no or expired
  * esf_at: the client may refresh it on eStore Factory and retry), ESF_UNAVAILABLE 503, ESF_NOT_PROVISIONED 404 (eStore Factory has not
  * created the person here yet), ESF_NOT_ALLOWED 403 (deactivated).
  */
@@ -14,6 +14,7 @@ import { Router, type Request, type RequestHandler, type Response } from 'expres
 import type { AppDeps } from '../http/deps.js';
 import { getString, sessionOf, setString } from '../http/session.js';
 import { EsfAuthError } from './esfAuth.js';
+import { esfLinks } from './platform.js';
 
 export const ESF_COOKIE = 'esf_at';
 export const ESF_SIGNED_OUT_COOKIE = 'rfz_signed_out';
@@ -47,7 +48,7 @@ export function esfSessionRoutes(d: AppDeps): Router {
     const platform = d.esf?.platform;
     if (!platform?.sharedLogin) return fail(res, 404, 'ESF_DISABLED', 'Signing in with eStore Factory is not enabled.');
     // every other answer says where eStore Factory's sign-in page is (the client sends the person there when they have no session)
-    res.locals.esfUrls = { signInUrl: platform.signInUrl, refreshUrl: platform.refreshUrl };
+    res.locals.esfUrls = esfLinks(platform);
     // another site on the shared parent domain could post here with the person's cookies: only Refunzo's own pages may
     const origin = req.get('origin');
     if (origin && origin !== new URL(d.env.APP_PUBLIC_URL).origin) return fail(res, 403, 'ESF_FORBIDDEN_ORIGIN', 'Not allowed from this page.');
@@ -76,7 +77,7 @@ export function esfSessionRoutes(d: AppDeps): Router {
     setString(s, LOGIN_SOURCE, 'esf');
     res.clearCookie(ESF_SIGNED_OUT_COOKIE, cookieOptions(req));
     const tokens = await d.repos.personTokens.getTokensForPerson(person.id);
-    res.json({ personId: person.id, name: person.name, email: person.email ?? '', tokenCount: tokens.length, loginSource: 'esf' });
+    res.json({ personId: person.id, name: person.name, email: person.email ?? '', tokenCount: tokens.length, loginSource: 'esf', esf: esfLinks(platform) });
   }) as RequestHandler);
 
   return r;

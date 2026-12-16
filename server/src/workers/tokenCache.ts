@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
 import { isNullOrWhiteSpace } from '../common/dotnetString.js';
 import type { PersonTokens } from '../db/schema/entities.js';
-import type { LwaClient } from '../integrations/lwa.js';
+import { lwaCredentialsFor, type AppLwaCredentials, type LwaClient } from '../integrations/lwa.js';
 import type { Repositories } from '../repositories/index.js';
 
 /** Amazon refused to renew the seller's access (refresh token revoked or invalid): nothing more can be fetched for this seller. */
@@ -19,7 +19,7 @@ const RELEASE = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call
 export interface TokenCacheDeps {
   redis: Redis;
   lwa: LwaClient;
-  lwaCredentials: { clientId: string; clientSecret: string };
+  lwaCredentials: AppLwaCredentials;
   repos: Repositories;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -69,7 +69,7 @@ export class TokenCache {
   private async renew(token: PersonTokens, id: string): Promise<string> {
     let accessToken: string;
     try {
-      accessToken = (await this.d.lwa.getAccessToken({ ...this.d.lwaCredentials, refreshToken: token.refreshToken, grantType: 'refresh_token' })).accessToken;
+      accessToken = (await this.d.lwa.getAccessToken({ ...lwaCredentialsFor(token, this.d.lwaCredentials), refreshToken: token.refreshToken, grantType: 'refresh_token' })).accessToken;
     } catch (e) {
       await this.d.redis.set(`refunds:token:revoked:${id}`, '1', 'PX', REVOKED_MS);
       await this.d.repos.personTokens.storeTokenInError(token, token.createdBy ?? token.personId);

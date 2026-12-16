@@ -10,7 +10,7 @@ import type { PersonTokens } from '../db/schema/entities.js';
 import type { EmailService } from '../services/emailService.js';
 import { newAmazonRegionViewModel, type AmazonRegionViewModel } from '../models/viewModels.js';
 import type { Repositories } from '../repositories/index.js';
-import type { LwaClient } from '../integrations/lwa.js';
+import { lwaCredentialsFor, type AppLwaCredentials, type LwaClient } from '../integrations/lwa.js';
 import { toLowerNet } from '../common/titleCase.js';
 import { initialTasks } from './stages.js';
 import { previousMonth, type ReportPeriod } from '../services/monthlyReport/index.js';
@@ -27,7 +27,7 @@ export interface JobDeps {
   repos: Repositories;
   email: EmailService;
   lwa: LwaClient;
-  lwaCredentials: { clientId: string; clientSecret: string };
+  lwaCredentials: AppLwaCredentials;
   state: JobState;
   today: () => Date;
   sleep: (ms: number) => Promise<void>;
@@ -98,9 +98,9 @@ export async function weeklyStatus(d: JobDeps): Promise<void> {
     for (const er of allErrorTokens) {
       log(`Generate Access Token via Refresh Token for: ${er.sellerName} - ${er.sellerPartnerId}`);
       try {
-        const t = await d.lwa.getAccessToken({ grantType: 'refresh_token', clientId: d.lwaCredentials.clientId, clientSecret: d.lwaCredentials.clientSecret, refreshToken: er.refreshToken });
+        const t = await d.lwa.getAccessToken({ grantType: 'refresh_token', ...lwaCredentialsFor(er, d.lwaCredentials), refreshToken: er.refreshToken });
         if (!guidEq(er.personId, '00000000-0000-0000-0000-000000000000')) {
-          await repos.personTokens.storeToken(er.personId, er.region, t.refreshToken, t.accessToken, er.sellerPartnerId);
+          await repos.personTokens.storeToken(er.personId, er.region, t.refreshToken, t.accessToken, er.sellerPartnerId, er.credentialSet);
           completed.push(er);
         }
       } catch (exc) {
