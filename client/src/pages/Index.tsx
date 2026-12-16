@@ -10,6 +10,7 @@ import { SegmentedTabs, TabPanel } from '../ui/SegmentedTabs';
 import { Steps } from '../ui/Steps';
 import { useSession } from '../state/session';
 import { exchangeEsfSession, wantsDirect } from '../lib/esfLogin';
+import { BootFallback } from '../ui/BootFallback';
 import { navigateExternal } from '../lib/externalNav';
 import type { AmazonRegionViewModel, CommonBooleanResult, ConsentUrlViewModel, LoginResultViewModel } from '../types/wire';
 import { GENERIC_ERROR, errorMessage, messageForStatus, request } from '../lib/apiErrors';
@@ -348,6 +349,16 @@ export default function Index() {
   const step = emailPage ? 0 : otpPage ? 1 : firstPage ? 2 : 3;
   const tab = signUpTab ? 'signup' : 'signin';
   const inputIcon = (icon: string, input: ReactNode) => <div className="ui-input-icon"><i className={`fa ${icon} ui-lead`} aria-hidden="true" />{input}</div>;
+
+  // While the page is on its way somewhere else (into the app, to eStore Factory's sign-in, or asking eStore Factory again after a
+  // sign-out), show the loading splash, never a flash of the old form. ?direct=1 always shows the form.
+  const leaving = !wantsDirect(search) && (
+    (session.isUserLoggedIn && signedInAtLoad.current !== false)
+    || Boolean(esfSignInUrl)
+    || (session.esfLogin?.code === 'ESF_SIGNED_OUT' && !loginErrorMessage)
+    || esfBusy
+  );
+  if (leaving) return <BootFallback side="app" />;
 
   return (
     <div className="ui-auth">

@@ -66,6 +66,18 @@ const renderApp = (url: string) => render(
   </MemoryRouter>,
 );
 const state = () => JSON.parse(screen.getByTestId('state').textContent!);
+/** Records whether the old sign-in form was ever drawn, even for one render. */
+const watchForForm = () => {
+  let seen = false;
+  const check = () => { if (document.body.textContent?.includes('Welcome back')) seen = true; };
+  // look at every node as it was added, so a form drawn and removed between two checks still counts
+  const obs = new MutationObserver((records) => {
+    for (const r of records) for (const n of Array.from(r.addedNodes)) if (n.textContent?.includes('Welcome back')) seen = true;
+    check();
+  });
+  obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+  return () => { check(); obs.disconnect(); return seen; };
+};
 
 describe('common login on app start', () => {
   const esfInfo = { accountUrl: 'https://app.esf.test/account/', billing: { status: 'active', unpaid: [] }, loginSource: 'esf' };
@@ -85,9 +97,11 @@ describe('common login on app start', () => {
       'Authentication/session': [new Response('', { status: 401 }), json({ personId: PID, name: 'Ann', email: 'a@b.c', tokenCount: 1, esf: esfInfo })],
       'esf/session': json({ personId: PID }),
     });
+    const sawForm = watchForForm();
     renderApp('/');
     await waitFor(() => expect(state()).toMatchObject({ path: '/dashboard', l: true, r: true }));
     expect(screen.queryByRole('tab', { name: 'Sign In' })).not.toBeInTheDocument();
+    expect(sawForm()).toBe(false);
   });
 
   it('signed in but no Amazon account in Refunzo: the start page opens the connect page', async () => {
@@ -108,6 +122,9 @@ describe('common login on app start', () => {
     renderApp('/');
     await waitFor(() => expect(navigateExternal).toHaveBeenCalledWith(URLS.signInUrl));
     expect(calls.filter((c) => c.url === 'esf/session').map((c) => c.body)).toEqual([null, JSON.stringify({ explicit: true })]);
+    // while the browser leaves for eStore Factory: the loading splash, not the old form
+    expect(screen.queryByRole('tab', { name: 'Sign In' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Loading');
   });
 
   it('signed out of Refunzo earlier but signed in on eStore Factory again: back into the app', async () => {
@@ -150,8 +167,11 @@ describe('old Refunzo pages go to eStore Factory', () => {
 
   it('not signed in anywhere: the sign-in page sends the person to eStore Factory', async () => {
     noSession();
+    const sawForm = watchForForm();
     renderApp('/');
     await waitFor(() => expect(navigateExternal).toHaveBeenCalledWith(URLS.signInUrl));
+    expect(screen.queryByRole('tab', { name: 'Sign In' })).not.toBeInTheDocument();
+    expect(sawForm()).toBe(false);
   });
 
   it('?direct=1 keeps the old form', async () => {
