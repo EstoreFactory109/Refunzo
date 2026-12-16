@@ -8,6 +8,7 @@ import { navigateExternal } from '../../lib/externalNav';
 import { ZERO_GUID, useAdminSession } from '../state/session';
 import type { AdminLoginResultViewModel } from '../types/wire';
 import { AuthCard } from '../../ui/AuthCard';
+import { BootFallback } from '../../ui/BootFallback';
 
 /** Index.razor ("/"): the "Back office" sign-in. A wrong password now says so (the Blazor page showed nothing). */
 export default function Index() {
@@ -27,6 +28,7 @@ export default function Index() {
   const { search } = useLocation();
   const fromEsf = new URLSearchParams(search).get('esf') === '1';
   const [esfBusy, setEsfBusy] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const tried = useRef(false);
   const signInWithEsf = async () => {
     setErrorMessage('');
@@ -42,7 +44,7 @@ export default function Index() {
       }
       let body: { code?: string; message?: string; signInUrl?: string } = {};
       try { body = r.json<typeof body>() ?? {}; } catch { /* not JSON */ }
-      if (body.code === 'ESF_NO_SESSION' && body.signInUrl) { navigateExternal(body.signInUrl); return; }
+      if (body.code === 'ESF_NO_SESSION' && body.signInUrl) { setRedirecting(true); navigateExternal(body.signInUrl); return; }
       setErrorMessage(body.message ?? 'Signing in with eStore Factory failed. Please use your Refunzo admin password.');
     } catch (e) {
       console.error(e);
@@ -81,6 +83,11 @@ export default function Index() {
       setIsLoading(false);
     }
   };
+
+  // Opened from eStore Factory (?esf=1), or already signed in: show the loading splash while the page signs in or moves on,
+  // never a flash of the password form. The form appears only if eStore Factory sign-in fails (with the reason).
+  const leaving = (session.ready && session.isUserLoggedIn) || redirecting || (fromEsf && !errorMessage && (!tried.current || esfBusy));
+  if (leaving) return <BootFallback side="admin" />;
 
   return (
     <AuthCard title="Back office" subtitle="Sign in to manage clients, cases and reconciliations.">
