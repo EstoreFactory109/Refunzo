@@ -9,7 +9,7 @@
 
 # ---------- phase 1: build ----------
 # (Debian, not Alpine: Rollup's native parser overflows the tiny thread stack of Alpine's musl libc: "Code is nested too deeply")
-FROM public.ecr.aws/docker/library/node:22-bookworm-slim AS build
+FROM node:22-bookworm-slim AS build
 WORKDIR /app
 
 # dependency files first: the npm install layer is reused until they change
@@ -25,7 +25,7 @@ RUN npm run build
 
 # ---------- phase 2: production ----------
 # the unprivileged nginx image runs as a normal user and listens on 8080; it still renders /etc/nginx/templates/*.template with the environment variables
-FROM public.ecr.aws/nginx/nginx-unprivileged:1.27-alpine AS production
+FROM nginxinc/nginx-unprivileged:1.27-alpine AS production
 
 # where nginx forwards /app/api, /admin/api and /app/imageupload (the Node server container, see docker-compose.yml)
 ENV BACKEND_URL=http://server:5000

@@ -8,7 +8,7 @@
 # `npm ci` is `npm install` that installs exactly what package-lock.json says (and fails if the lock file is out of date), so every build is the same.
 
 # ---------- phase 1: build ----------
-FROM public.ecr.aws/docker/library/node:22-bookworm-slim AS build
+FROM node:22-bookworm-slim AS build
 WORKDIR /app
 
 # dependency files first: this layer (and the npm install below) is reused until package.json / package-lock.json change
@@ -20,7 +20,7 @@ COPY src ./src
 RUN npm run build
 
 # ---------- phase 2: production ----------
-FROM public.ecr.aws/docker/library/node:22-bookworm-slim AS production
+FROM node:22-bookworm-slim AS production
 WORKDIR /app
 ENV NODE_ENV=production
 
