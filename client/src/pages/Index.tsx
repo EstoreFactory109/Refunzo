@@ -327,6 +327,17 @@ export default function Index() {
       .finally(() => setEsfBusy(false));
   };
 
+  // Signed out of Refunzo earlier (ESF_SIGNED_OUT): coming back here is a choice to sign in again, so ask eStore Factory straight away.
+  // Still signed in there = into the app; not = its sign-in page. Never Refunzo's old form (?direct=1 keeps it).
+  const signedOutRetried = useRef(false);
+  useEffect(() => {
+    if (!session.ready || session.isUserLoggedIn || signedOutRetried.current || wantsDirect(search)) return;
+    if (session.esfLogin?.code !== 'ESF_SIGNED_OUT') return;
+    signedOutRetried.current = true;
+    signInWithEsf();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.ready, session.isUserLoggedIn, session.esfLogin?.code, search]);
+
   const performResetPassword = () => {
     setIsLoading(false);
     navigate('/forgot-password');
