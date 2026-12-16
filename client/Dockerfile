@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 #
 # Two phases:
 #   build       - Node + all dependencies -> type-checks and builds the React app (vite) into dist/

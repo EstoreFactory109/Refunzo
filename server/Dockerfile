@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 #
 # Two phases:
 #   build       - Node + ALL dependencies (TypeScript is a dev dependency) -> compiles src/ to dist/
