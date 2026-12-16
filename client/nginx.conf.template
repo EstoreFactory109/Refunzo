@@ -53,6 +53,11 @@ server {
         return 302 /app/;
     }
 
+    # /app without the slash (eStore Factory opens Refunzo at .../app): the customer pages live under /app/
+    location = /app {
+        return 301 /app/$is_args$args;
+    }
+
     # ---- static files of the build: file names carry a content hash, so they can be cached for a year ----
     location /app/assets/ {
         add_header Cache-Control "public, max-age=31536000, immutable";

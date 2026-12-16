@@ -80,6 +80,22 @@ describe('common login on app start', () => {
     expect(state()).toMatchObject({ path: '/help', l: true, esf: esfInfo, r: true });
   });
 
+  it('opened at the start page from the services page: signed in on the way, straight to the dashboard (not the sign-in form)', async () => {
+    stub({
+      'Authentication/session': [new Response('', { status: 401 }), json({ personId: PID, name: 'Ann', email: 'a@b.c', tokenCount: 1, esf: esfInfo })],
+      'esf/session': json({ personId: PID }),
+    });
+    renderApp('/');
+    await waitFor(() => expect(state()).toMatchObject({ path: '/dashboard', l: true, r: true }));
+    expect(screen.queryByRole('tab', { name: 'Sign In' })).not.toBeInTheDocument();
+  });
+
+  it('signed in but no Amazon account in Refunzo: the start page opens the connect page', async () => {
+    stub({ 'Authentication/session': json({ personId: PID, name: 'Ann', email: 'a@b.c', tokenCount: 0, esf: esfInfo }) });
+    renderApp('/');
+    await waitFor(() => expect(state()).toMatchObject({ path: '/home', l: true, r: true }));
+  });
+
   it('neither: the login page offers "Continue with eStore Factory"', async () => {
     stub({
       'Authentication/session': new Response('', { status: 401 }),

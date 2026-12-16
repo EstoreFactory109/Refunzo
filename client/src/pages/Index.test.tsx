@@ -131,7 +131,8 @@ describe('Index: sign in', () => {
 
   it('wrong credentials (TokenCount -1): error message, session cleared', async () => {
     login = { body: { personId: ZERO, emailId: '', tokenCount: -1, name: null } };
-    renderAt(<Index />, '/', { isUserLoggedIn: true });
+    // signed out at load: a person already signed in never sees this form (the page takes them into the app)
+    renderAt(<Index />, '/');
     await fillLogin();
     expect(await screen.findByText('Username and/or Password are not correct.')).toBeInTheDocument();
     expect(session()).toMatchObject({ l: false, a: false });
