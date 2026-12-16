@@ -96,14 +96,40 @@ describe('common login on app start', () => {
     await waitFor(() => expect(state()).toMatchObject({ path: '/home', l: true, r: true }));
   });
 
-  it('neither: the login page offers "Continue with eStore Factory"', async () => {
+  it('signed out of Refunzo earlier and not signed in on eStore Factory: straight to its sign-in page, never the old form', async () => {
+    const calls = stub({
+      'Authentication/session': new Response('', { status: 401 }),
+      'esf/session': [
+        json({ code: 'ESF_SIGNED_OUT', message: 'Signed out of Refunzo.', ...URLS }, 401),
+        json({ code: 'ESF_NO_SESSION', message: 'Not signed in on eStore Factory.', ...URLS }, 401),
+      ],
+      [URLS.refreshUrl]: () => json({}, 401),
+    });
+    renderApp('/');
+    await waitFor(() => expect(navigateExternal).toHaveBeenCalledWith(URLS.signInUrl));
+    expect(calls.filter((c) => c.url === 'esf/session').map((c) => c.body)).toEqual([null, JSON.stringify({ explicit: true })]);
+  });
+
+  it('signed out of Refunzo earlier but signed in on eStore Factory again: back into the app', async () => {
+    const info = { personId: PID, name: 'Ann', email: 'a@b.c', tokenCount: 1 };
+    stub({
+      'Authentication/session': [new Response('', { status: 401 }), json(info)],
+      'esf/session': [json({ code: 'ESF_SIGNED_OUT', message: 'Signed out of Refunzo.', ...URLS }, 401), json({ ok: true })],
+    });
+    renderApp('/');
+    await waitFor(() => expect(state()).toMatchObject({ path: '/dashboard', l: true }));
+    expect(navigateExternal).not.toHaveBeenCalled();
+  });
+
+  it('signed out of Refunzo earlier, ?direct=1: the old form with "Continue with eStore Factory"', async () => {
     stub({
       'Authentication/session': new Response('', { status: 401 }),
       'esf/session': () => json({ code: 'ESF_SIGNED_OUT', message: 'Signed out of Refunzo.', ...URLS }, 401),
     });
-    renderApp('/help');
-    await waitFor(() => expect(state()).toMatchObject({ path: '/', l: false, r: true, esfLogin: { signInUrl: URLS.signInUrl } }));
+    renderApp('/?direct=1');
+    await waitFor(() => expect(state()).toMatchObject({ l: false, r: true, esfLogin: { signInUrl: URLS.signInUrl } }));
     expect(screen.getByRole('button', { name: 'Continue with eStore Factory' })).toBeInTheDocument();
+    expect(navigateExternal).not.toHaveBeenCalled();
   });
 
   it('switched off on the server: no button', async () => {
