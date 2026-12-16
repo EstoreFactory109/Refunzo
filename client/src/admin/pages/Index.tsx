@@ -5,6 +5,7 @@ import { errorMessage as apiErrorMessage } from '../../lib/apiErrors';
 import { V_OK, ValidationError, isNullOrWhiteSpace, vClass, vError, validateAll, type Rule, type VResult } from '../../pages/authHelpers';
 import { request, send } from '../api';
 import { navigateExternal } from '../../lib/externalNav';
+import { wantsDirect } from '../../lib/esfLogin';
 import { ZERO_GUID, useAdminSession } from '../state/session';
 import type { AdminLoginResultViewModel } from '../types/wire';
 import { AuthCard } from '../../ui/AuthCard';
@@ -26,7 +27,10 @@ export default function Index() {
 
   // eStore Factory's admin arrives with ?esf=1: their eStore Factory sign-in opens this back office (server: src/esf/adminSessionRoutes.ts)
   const { search } = useLocation();
-  const fromEsf = new URLSearchParams(search).get('esf') === '1';
+  // Everyone signs in on eStore Factory: the page asks it first, with or without ?esf=1. ?direct=1 keeps the password form.
+  const direct = wantsDirect(search);
+  const [esfOff, setEsfOff] = useState(false);
+  const fromEsf = !direct && !esfOff;
   const [esfBusy, setEsfBusy] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const tried = useRef(false);
@@ -45,6 +49,7 @@ export default function Index() {
       let body: { code?: string; message?: string; signInUrl?: string } = {};
       try { body = r.json<typeof body>() ?? {}; } catch { /* not JSON */ }
       if (body.code === 'ESF_NO_SESSION' && body.signInUrl) { setRedirecting(true); navigateExternal(body.signInUrl); return; }
+      if (body.code === 'ESF_DISABLED' || r.status === 404) { setEsfOff(true); return; } // shared login off (or not on this server): the password form, no message
       setErrorMessage(body.message ?? 'Signing in with eStore Factory failed. Please use your Refunzo admin password.');
     } catch (e) {
       console.error(e);

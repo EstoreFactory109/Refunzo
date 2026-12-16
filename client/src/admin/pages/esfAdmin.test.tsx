@@ -48,11 +48,26 @@ describe('Back office: sign in with eStore Factory', () => {
     expect(path()).toBe('/?esf=1');
   });
 
-  it('without ?esf=1 nothing is asked and there is no button', async () => {
-    const calls = mockFetch(() => undefined);
+  it('without ?esf=1 it still asks eStore Factory first (no password form on the way)', async () => {
+    const sawForm = watchForForm();
+    mockFetch((c) => (c.url === 'esf/session' ? { status: 401, body: { code: 'ESF_NO_SESSION', message: 'no', signInUrl: 'https://app.esf.test/sign-in/' } } : undefined));
+    renderAt(<Index />, '/');
+    await waitFor(() => expect(navigateExternal).toHaveBeenCalledWith('https://app.esf.test/sign-in/'));
+    expect(sawForm()).toBe(false);
+  });
+
+  it('eStore Factory sign-in switched off: the password form, with no message', async () => {
+    mockFetch((c) => (c.url === 'esf/session' ? { status: 404, body: { code: 'ESF_DISABLED', message: 'off' } } : undefined));
     renderAt(<Index />, '/');
     expect(await screen.findByRole('button', { name: /sign in/i })).toBeInTheDocument();
-    expect(calls).toHaveLength(0);
+    expect(screen.queryByText('off')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Continue with eStore Factory' })).not.toBeInTheDocument();
+  });
+
+  it('?direct=1 keeps the password form and asks nothing', async () => {
+    const calls = mockFetch(() => undefined);
+    renderAt(<Index />, '/?direct=1');
+    expect(await screen.findByRole('button', { name: /sign in/i })).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
   });
 });
