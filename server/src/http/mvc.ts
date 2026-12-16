@@ -170,7 +170,8 @@ export function action(fn: (ctx: ActionContext) => unknown | Promise<unknown>): 
             res.type('application/problem+json').end(JSON.stringify({
               type: 'https://tools.ietf.org/html/rfc9110#section-15.5.1', title: err.message, status: 400, errors: err.errors ?? {},
             }));
-          } else res.end();
+          } else if (err.body !== undefined) res.json(err.body);
+          else res.end();
           return;
         }
         next(err);

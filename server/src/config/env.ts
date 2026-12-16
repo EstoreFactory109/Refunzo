@@ -89,6 +89,8 @@ const schema = z.object({
   ESF_SHARED_LOGIN: bool.default(false),
   /** true (with ESF_BASE_URL set): new accounts are created on eStore Factory; account/create answers 403 SELF_SERVE_CLOSED. */
   ESF_SELF_SERVE_CLOSED: bool.default(false),
+  /** Optional: the Refunzo admin (BackendPersons.Id, IsAdmin = 1) that eStore Factory's admin opens when the e-mails differ; empty = same e-mail. */
+  ESF_ADMIN_PERSON_ID: z.string().default(''),
 
   SES_REGION: z.string().default('us-west-2'),
   EMAIL_FROM: z.string().default('Refunzo Support <support@refunzo.com>'),

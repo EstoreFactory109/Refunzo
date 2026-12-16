@@ -4,6 +4,7 @@ import { isNullOrWhiteSpace } from '../common/dotnetString.js';
 import type { PasswordCrypto } from '../common/encryption.js';
 import { argon2Hasher, type PasswordHasher } from '../common/passwordHash.js';
 import { toLowerNet, toTitleCase } from '../common/titleCase.js';
+import { nowNaive } from '../common/dates.js';
 import { CommonRepository } from '../db/commonRepository.js';
 import { ZERO_GUID } from '../db/csharpDefaults.js';
 import { InvalidOperationError } from '../db/errors.js';
@@ -125,16 +126,34 @@ export class PersonsRepository extends CommonRepository<Persons> {
   async createFromEsf(input: { sfUserId: string; name: string; email: string; mobileNumber: string }): Promise<Persons> {
     const p = newPersons({
       id: newGuid(), name: toTitleCase(toLowerNet(input.name)).slice(0, 200), email: input.email, password: Buffer.alloc(0), passwordHash: null,
-      countryCode: '', mobileNumber: input.mobileNumber.slice(0, 20), sfUserId: input.sfUserId.toLowerCase(), isClient: 1,
+      countryCode: '', mobileNumber: input.mobileNumber.slice(0, 20), sfUserId: input.sfUserId.toLowerCase(), isClient: 1, sfLinkedAt: this.clock(),
     });
     await this.insert(p, ZERO_GUID);
     return p;
   }
 
-  /** Links a person who signed up on Refunzo before to their eStore Factory account. */
+  private clock(): Date { return (this.deps.now ?? nowNaive)(); }
+
+  /** Links a person who signed up on Refunzo before to their eStore Factory account. From now on eStore Factory bills their commission. */
   async linkSfUser(p: Persons, sfUserId: string): Promise<void> {
     p.sfUserId = sfUserId.toLowerCase();
+    p.sfLinkedAt ??= this.clock();
     await this.update(p, ZERO_GUID);
+  }
+
+  /**
+   * The move to eStore Factory: active customers (IsClient 1 Active, 2 PartiallyInactive, 3 Inactive), paged by Id. Only the argon2id
+   * hash leaves Refunzo, never the old AES blob (a person still on it has `passwordHash` null and is reported by the move, not moved).
+   */
+  async listForMove(afterId: string, limit: number): Promise<Persons[]> {
+    const rows = await rawRows<Record<string, unknown>>(this.deps.db, sql`
+      SELECT Id, Name, Email, CountryCode, MobileNumber, PasswordHash, SfUserId, IsClient FROM Persons
+      WHERE IsActive = 1 AND IsClient IN (1, 2, 3) AND Id > ${afterId.toLowerCase()} ORDER BY Id LIMIT ${limit}`);
+    return rows.map((r) => newPersons({
+      id: String(r.Id).toLowerCase(), name: String(r.Name ?? ''), email: String(r.Email ?? ''), countryCode: (r.CountryCode as string | null) ?? '',
+      mobileNumber: (r.MobileNumber as string | null) ?? '', passwordHash: (r.PasswordHash as string | null) ?? null,
+      sfUserId: (r.SfUserId as string | null) ?? null, isClient: Number(r.IsClient ?? 1), isActive: true,
+    }));
   }
 
   /** PersonsStatus: 1 Active, 2 PartiallyInactive, 3 Inactive. */

@@ -1,0 +1,46 @@
+import { screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import Index from './Index';
+import { mockFetch, renderAt } from '../testUtils';
+import { navigateExternal } from '../../lib/externalNav';
+
+vi.mock('../../lib/externalNav', () => ({ navigateExternal: vi.fn() }));
+afterEach(() => { vi.unstubAllGlobals(); vi.mocked(navigateExternal).mockClear(); });
+
+const ID = '11111111-1111-4111-8111-111111111111';
+const path = () => screen.getByTestId('path').textContent;
+const session = () => JSON.parse(screen.getByTestId('session').textContent!);
+
+describe('Back office: sign in with eStore Factory', () => {
+  it('?esf=1 signs the eStore Factory admin in without the password form', async () => {
+    const calls = mockFetch((c) => (c.url === 'esf/session' ? { body: { personId: ID, name: 'Ada', email: 'ada@admin.test', isAdmin: true } } : undefined));
+    renderAt(<Index />, '/?esf=1');
+    await waitFor(() => expect(path()).toBe('/dashboard'));
+    expect(calls).toEqual([{ url: 'esf/session', method: 'POST', body: undefined }]);
+    expect(session()).toMatchObject({ l: true, id: ID, n: 'Ada', e: 'ada@admin.test', a: true });
+  });
+
+  it('not signed in on eStore Factory: goes to its sign-in page', async () => {
+    mockFetch((c) => (c.url === 'esf/session' ? { status: 401, body: { code: 'ESF_NO_SESSION', message: 'no', signInUrl: 'https://app.esf.test/sign-in/' } } : undefined));
+    renderAt(<Index />, '/?esf=1');
+    await waitFor(() => expect(navigateExternal).toHaveBeenCalledWith('https://app.esf.test/sign-in/'));
+  });
+
+  it('refused: says why, and the button tries again; the password form stays', async () => {
+    const calls = mockFetch((c) => (c.url === 'esf/session' ? { status: 403, body: { code: 'ESF_NOT_ADMIN', message: 'This eStore Factory account is not an admin.' } } : undefined));
+    renderAt(<Index />, '/?esf=1');
+    expect(await screen.findByText('This eStore Factory account is not an admin.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Continue with eStore Factory' }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(path()).toBe('/?esf=1');
+  });
+
+  it('without ?esf=1 nothing is asked and there is no button', async () => {
+    const calls = mockFetch(() => undefined);
+    renderAt(<Index />, '/');
+    expect(await screen.findByRole('button', { name: /sign in/i })).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Continue with eStore Factory' })).not.toBeInTheDocument();
+  });
+});

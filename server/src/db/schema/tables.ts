@@ -410,6 +410,7 @@ export const persons = mysqlTable("Persons", {
   mobileNumber: varchar("MobileNumber", { length: 20 }),
   passwordHash: varchar("PasswordHash", { length: 255 }),
   sfUserId: varchar("SfUserId", { length: 36 }),
+  sfLinkedAt: datetime("SfLinkedAt", { mode: 'date' }),
 });
 
 export const reports = mysqlTable("Reports", {

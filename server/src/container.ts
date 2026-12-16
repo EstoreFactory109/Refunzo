@@ -54,7 +54,7 @@ export async function buildContainer(env: Env = getEnv()) {
   } : undefined;
   const deps: AppDeps = { env, repos, email, otp: new RedisOtpStore(redis), limiter: new RedisRateLimiter(redis), lwa: new HttpLwaClient(), lwaCredentials, stripe, now: nowNaive, cache, esf };
   const limiter = deps.limiter;
-  const adminDeps: AdminDeps = { env, repos, admin, email, otp: deps.otp, limiter, now: nowNaive, cache };
+  const adminDeps: AdminDeps = { env, repos, admin, email, otp: deps.otp, limiter, now: nowNaive, cache, esf: esfPlatform ? { platform: esfPlatform, adminPersonId: env.ESF_ADMIN_PERSON_ID } : null };
   return { env, pool, db, repos, redis, cache, email, deps, adminDeps, images, lwaCredentials, stripe, close: async () => { await scheduler?.close(); await redis.quit(); await pool.end(); } };
 }
 export type Container = Awaited<ReturnType<typeof buildContainer>>;

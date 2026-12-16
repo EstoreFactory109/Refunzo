@@ -46,6 +46,12 @@ export class BackendPersonsRepository extends CommonRepository<BackendPersons> {
 
   getByPersonId(id: string): Promise<BackendPersons | null> { return this.getById(id); }
 
+  /** eStore Factory's admin sign-in: the active admin (IsAdmin) with this e-mail, or null. */
+  async getActiveAdminByEmail(email: string): Promise<BackendPersons | null> {
+    const p = email ? await this.byEmail(email) : null;
+    return p && p.isActive && p.isAdmin ? p : null;
+  }
+
   /**
    * PerformLogin: a failed login answers PersonId = Guid.Empty. Fix (ADMIN_QUIRKS 1): the original never checked IsActive, so a deactivated admin
    * could still sign in; here only active accounts can.

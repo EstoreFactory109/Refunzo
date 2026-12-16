@@ -876,6 +876,8 @@ export interface Persons {
   mobileNumber: string | null;
   passwordHash: string | null;
   sfUserId: string | null;
+  /** When eStore Factory took this person over (linked or created); its commission billing starts here. */
+  sfLinkedAt: Date | null;
 }
 /** new Persons() with the C# property initialisers / default(T) values. */
 export function newPersons(init: Partial<Persons> = {}): Persons {
@@ -894,6 +896,7 @@ export function newPersons(init: Partial<Persons> = {}): Persons {
     mobileNumber: '',
     passwordHash: null,
     sfUserId: null,
+    sfLinkedAt: null,
     ...init,
   };
 }

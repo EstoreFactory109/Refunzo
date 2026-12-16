@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { BusyButton } from '../../ui/BusyButton';
 import { errorMessage as apiErrorMessage } from '../../lib/apiErrors';
 import { V_OK, ValidationError, isNullOrWhiteSpace, vClass, vError, validateAll, type Rule, type VResult } from '../../pages/authHelpers';
-import { request } from '../api';
+import { request, send } from '../api';
+import { navigateExternal } from '../../lib/externalNav';
 import { ZERO_GUID, useAdminSession } from '../state/session';
 import type { AdminLoginResultViewModel } from '../types/wire';
 import { AuthCard } from '../../ui/AuthCard';
@@ -21,6 +22,41 @@ export default function Index() {
   useEffect(() => { document.title = 'Refund Backend - eStore Factory'; }, []);
   // somebody who is already signed in (a refresh restored the session) does not need the form
   useEffect(() => { if (session.ready && session.isUserLoggedIn) navigate('/dashboard', { replace: true }); }, [session.ready, session.isUserLoggedIn, navigate]);
+
+  // eStore Factory's admin arrives with ?esf=1: their eStore Factory sign-in opens this back office (server: src/esf/adminSessionRoutes.ts)
+  const { search } = useLocation();
+  const fromEsf = new URLSearchParams(search).get('esf') === '1';
+  const [esfBusy, setEsfBusy] = useState(false);
+  const tried = useRef(false);
+  const signInWithEsf = async () => {
+    setErrorMessage('');
+    setEsfBusy(true);
+    try {
+      const r = await send('POST', 'esf/session');
+      if (r.ok) {
+        const me = r.json<{ personId: string; name: string | null; email: string | null }>();
+        if (!me?.personId) { setErrorMessage('Signing in with eStore Factory failed.'); return; }
+        session.set({ isUserLoggedIn: true, userId: me.personId, userName: me.name ?? '', userEmail: me.email ?? '', isAdmin: true });
+        navigate('/dashboard', { replace: true });
+        return;
+      }
+      let body: { code?: string; message?: string; signInUrl?: string } = {};
+      try { body = r.json<typeof body>() ?? {}; } catch { /* not JSON */ }
+      if (body.code === 'ESF_NO_SESSION' && body.signInUrl) { navigateExternal(body.signInUrl); return; }
+      setErrorMessage(body.message ?? 'Signing in with eStore Factory failed. Please use your Refunzo admin password.');
+    } catch (e) {
+      console.error(e);
+      setErrorMessage(apiErrorMessage(e));
+    } finally {
+      setEsfBusy(false);
+    }
+  };
+  useEffect(() => {
+    if (!fromEsf || !session.ready || session.isUserLoggedIn || tried.current) return;
+    tried.current = true;
+    void signInWithEsf();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fromEsf, session.ready, session.isUserLoggedIn]);
 
   const performLogin = async () => {
     setErrorMessage('');
@@ -76,6 +112,12 @@ export default function Index() {
           <a className="btn btn-link" href="#" onClick={(e) => { e.preventDefault(); navigate('/forgot-password'); }}>Forgot password?</a>
         </div>
       </form>
+      {fromEsf && (
+        <div className="text-center mt-2">
+          <p className="ui-auth-sub">or</p>
+          <BusyButton type="button" className="btn btn-outline-primary w-100" busy={esfBusy} busyText="Signing in…" onClick={() => { void signInWithEsf(); }}>Continue with eStore Factory</BusyButton>
+        </div>
+      )}
     </AuthCard>
   );
 }

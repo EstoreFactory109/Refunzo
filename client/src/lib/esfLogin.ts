@@ -7,6 +7,13 @@ import { send } from '../api/client';
 /** What GET Authentication/session adds for people eStore Factory bills. */
 export interface EsfInfo {
   accountUrl: string;
+  /** eStore Factory's pages (absent from older servers). */
+  signInUrl?: string;
+  refreshUrl?: string;
+  forgotUrl?: string;
+  servicesUrl?: string;
+  logoutUrl?: string;
+  sharedLogin?: boolean;
   billing: {
     status: 'active' | 'payment_failed';
     unpaid: { invoiceId: string; period: string; currency: string; amount: number; hostedUrl: string | null; lastError: string | null }[];
@@ -16,9 +23,9 @@ export interface EsfInfo {
 
 export type EsfExchange =
   | { ok: true }
-  | { ok: false; code: string; message: string; signInUrl: string | null };
+  | { ok: false; code: string; message: string; signInUrl: string | null; forgotUrl: string | null };
 
-interface EsfError { code?: string; message?: string; signInUrl?: string; refreshUrl?: string }
+interface EsfError { code?: string; message?: string; signInUrl?: string; refreshUrl?: string; forgotUrl?: string }
 
 let pending: Promise<EsfExchange> | null = null;
 
@@ -49,7 +56,16 @@ export function exchangeEsfSession(explicit = false): Promise<EsfExchange> {
     let { error } = await exchangeOnce(explicit);
     if (error?.code === 'ESF_NO_SESSION' && error.refreshUrl && (await refreshEsf(error.refreshUrl))) ({ error } = await exchangeOnce(explicit));
     if (!error) return { ok: true };
-    return { ok: false, code: error.code ?? 'ESF_UNAVAILABLE', message: error.message ?? 'Signing in with eStore Factory failed.', signInUrl: error.signInUrl ?? null };
+    return { ok: false, code: error.code ?? 'ESF_UNAVAILABLE', message: error.message ?? 'Signing in with eStore Factory failed.', signInUrl: error.signInUrl ?? null, forgotUrl: error.forgotUrl ?? null };
   })().finally(() => { pending = null; });
   return pending;
 }
+
+/** Signs the person out of eStore Factory too (its sign-out address, called with its cookies). Never throws. */
+export async function signOutOfEsf(logoutUrl: string | undefined | null): Promise<void> {
+  if (!logoutUrl) return;
+  try { await fetch(logoutUrl, { method: 'POST', credentials: 'include' }); } catch { /* signed out of Refunzo anyway */ }
+}
+
+/** `?direct=1` keeps Refunzo's own sign-in and forgot-password pages (people not moved to eStore Factory yet, staff). */
+export const wantsDirect = (search: string) => new URLSearchParams(search).get('direct') === '1';

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { AdminDeps } from './deps.js';
 import { adminAuthenticationRoutes } from './controllers/authenticationController.js';
+import { esfAdminSessionRoutes } from '../esf/adminSessionRoutes.js';
 import { personRoutes } from './controllers/personController.js';
 import { ticketRoutes } from './controllers/ticketController.js';
 import { notificationRoutes } from './controllers/notificationController.js';
@@ -17,6 +18,7 @@ export function adminRoutes(d: AdminDeps): Router {
   registerAdminModels();
   const r = Router();
   r.use('/authentication', adminAuthenticationRoutes(d));
+  r.use('/esf', esfAdminSessionRoutes(d));
   r.use('/person', personRoutes(d));
   r.use('/ticket', ticketRoutes(d));
   r.use('/backendnotification', notificationRoutes(d));

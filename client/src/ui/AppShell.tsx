@@ -32,6 +32,8 @@ export interface AppShellProps {
   userMenu: UserMenuItem[];
   /** round icon buttons on the right of the header (Bid-Bison: notifications bell, profile) */
   headerActions?: HeaderAction[];
+  /** anything else at the far right of the header (Refunzo: the eStore Factory tools menu) */
+  headerExtra?: ReactNode;
   /** where the footer's Support link goes (none: no link) */
   supportTo?: string;
   /** called with a menu item's address when the pointer or the keyboard reaches it, so that page's code can load before the click */
@@ -51,7 +53,7 @@ const readFolded = () => { try { return window.localStorage.getItem(FOLDED_KEY) 
  * a floating 70px header with the page title and round icon buttons, the page, and the footer. See docs/BIDBISON_UI_SPEC.md section 5.
  * It knows nothing about who is signed in or what the menu contains: the admin and the customer layout pass that in.
  */
-export function AppShell({ sections, searchEntries, active, brandTo, titleFor, user, userMenu, headerActions = [], supportTo, onPrefetch, children }: AppShellProps) {
+export function AppShell({ sections, searchEntries, active, brandTo, titleFor, user, userMenu, headerActions = [], headerExtra, supportTo, onPrefetch, children }: AppShellProps) {
   const { pathname } = useLocation();
   const menu = useDropdown<HTMLDivElement>();
   const [folded, setFolded] = useState(readFolded);
@@ -176,6 +178,7 @@ export function AppShell({ sections, searchEntries, active, brandTo, titleFor, u
                   </Tooltip>
                 </div>
               ))}
+              {headerExtra && <div className="d-flex align-items-center ms-3 ms-lg-4">{headerExtra}</div>}
             </div>
           </div>
         </header>

@@ -28,6 +28,8 @@ export interface EsfClaims {
   token_use: string;
   scope?: string;
   email?: string;
+  /** 'admin' for eStore Factory's own admins (esf_at). */
+  role?: string;
   [claim: string]: unknown;
 }
 

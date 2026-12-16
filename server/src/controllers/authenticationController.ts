@@ -14,6 +14,7 @@ import {
   type AuthenticationViewModel, type GenerateTokenViewModel, type LoginViewModel, type ProfilePersonViewModel, type RedirectRequestViewModel, type RefreshTokenViewModel,
 } from '../models/viewModels.js';
 import type { AppDeps } from '../http/deps.js';
+import { esfLinks } from '../esf/platform.js';
 import { esfSignUpGuard, markSignedOut } from '../esf/sessionRoutes.js';
 
 /** The fixed Guid the client treats as "App Store login in progress". */
@@ -103,6 +104,10 @@ export function authenticationRoutes(d: AppDeps): Router {
     // AuthenticationService.PerformLogin
     let result = newLoginResultViewModel();
     const person = await d.repos.persons.performLogin(vm);
+    // A customer eStore Factory took over signs in there (checked after the password, so this never tells whether an e-mail exists)
+    if (person?.sfUserId && d.esf?.platform.sharedLogin) {
+      throw new HttpError(409, 'Sign in on eStore Factory.', undefined, { code: 'USE_ESF_SIGN_IN', message: 'Your Refunzo account is now part of eStore Factory. Please sign in there.', url: d.esf.platform.signInUrl });
+    }
     if (person) {
       result.personId = person.id;
       result.emailId = person.email ?? '';
@@ -132,7 +137,8 @@ export function authenticationRoutes(d: AppDeps): Router {
     if (!person || person.isActive !== true) throw new HttpError(401, 'Unauthorized');
     // people eStore Factory bills: where their card and invoices are, and whether a commission payment failed
     const esf = d.esf && person.sfUserId ? {
-      accountUrl: d.esf.platform.accountUrl,
+      ...esfLinks(d.esf.platform),
+      sharedLogin: d.esf.platform.sharedLogin,
       billing: await d.esf.store.billing(personId).then((b) => (b ? { status: b.status, unpaid: b.unpaid } : { status: 'active', unpaid: [] })),
       loginSource: getString(ctx.session, 'LoginSource') ?? 'password',
     } : null;
@@ -210,6 +216,8 @@ export function authenticationRoutes(d: AppDeps): Router {
     // AuthenticationService.SendForgotPasswordEmail: every failure becomes `false`
     try {
       const p = await d.repos.persons.sendForgotPasswordEmail(email);
+      // an eStore Factory customer resets their password there: no Refunzo code (same answer as an unknown e-mail)
+      if (p?.sfUserId && d.esf?.platform.sharedLogin) return false;
       if (p) {
         const otp = randomOtp();
         await d.otp.store('reset', email, otp, 10 * 60_000);

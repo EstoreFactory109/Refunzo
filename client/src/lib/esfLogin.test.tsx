@@ -3,9 +3,12 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { SessionProvider, useSession } from '../state/session';
-import { exchangeEsfSession } from './esfLogin';
+import { exchangeEsfSession, signOutOfEsf, wantsDirect } from './esfLogin';
+import { navigateExternal } from './externalNav';
 
-afterEach(() => vi.unstubAllGlobals());
+vi.mock('./externalNav', () => ({ navigateExternal: vi.fn() }));
+
+afterEach(() => { vi.unstubAllGlobals(); vi.mocked(navigateExternal).mockClear(); });
 
 const PID = '11111111-2222-3333-4444-555555555555';
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -45,7 +48,7 @@ describe('exchangeEsfSession', () => {
 
   it('reports why it could not, with the sign-in page', async () => {
     stub({ 'esf/session': json({ code: 'ESF_NO_SESSION', message: 'Not signed in on eStore Factory.', ...URLS }, 401), [URLS.refreshUrl]: json({}, 401) });
-    expect(await exchangeEsfSession()).toEqual({ ok: false, code: 'ESF_NO_SESSION', message: 'Not signed in on eStore Factory.', signInUrl: URLS.signInUrl });
+    expect(await exchangeEsfSession()).toEqual({ ok: false, code: 'ESF_NO_SESSION', message: 'Not signed in on eStore Factory.', signInUrl: URLS.signInUrl, forgotUrl: null });
   });
 });
 
@@ -92,5 +95,45 @@ describe('common login on app start', () => {
     renderApp('/help');
     await waitFor(() => expect(state()).toMatchObject({ path: '/', r: true, esfLogin: null }));
     expect(screen.queryByRole('button', { name: 'Continue with eStore Factory' })).not.toBeInTheDocument();
+  });
+});
+
+describe('old Refunzo pages go to eStore Factory', () => {
+  const FORGOT = 'https://app.esf.test/forgot-password/';
+  const noSession = () => stub({
+    'Authentication/session': new Response('', { status: 401 }),
+    'esf/session': () => json({ code: 'ESF_NO_SESSION', message: 'Not signed in on eStore Factory.', ...URLS, forgotUrl: FORGOT }, 401),
+    [URLS.refreshUrl]: () => json({}, 401),
+  });
+
+  it('not signed in anywhere: the sign-in page sends the person to eStore Factory', async () => {
+    noSession();
+    renderApp('/');
+    await waitFor(() => expect(navigateExternal).toHaveBeenCalledWith(URLS.signInUrl));
+  });
+
+  it('?direct=1 keeps the old form', async () => {
+    noSession();
+    renderApp('/?direct=1');
+    await waitFor(() => expect(state()).toMatchObject({ r: true, esfLogin: { code: 'ESF_NO_SESSION' } }));
+    expect(navigateExternal).not.toHaveBeenCalled();
+    expect(screen.getByRole('tab', { name: 'Sign In' })).toBeInTheDocument();
+  });
+
+  it('forgot password goes to eStore Factory', async () => {
+    noSession();
+    renderApp('/forgot-password');
+    await waitFor(() => expect(navigateExternal).toHaveBeenCalledWith(FORGOT));
+  });
+
+  it('helpers: wantsDirect and signOutOfEsf', async () => {
+    expect(wantsDirect('?direct=1')).toBe(true);
+    expect(wantsDirect('')).toBe(false);
+    const calls = stub({ 'https://api.esf.test/auth/logout': json({}) });
+    await signOutOfEsf('https://api.esf.test/auth/logout');
+    expect(calls).toEqual([{ url: 'https://api.esf.test/auth/logout', body: null, credentials: 'include' }]);
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('down'); }));
+    await expect(signOutOfEsf('https://api.esf.test/auth/logout')).resolves.toBeUndefined();
+    await expect(signOutOfEsf(undefined)).resolves.toBeUndefined();
   });
 });

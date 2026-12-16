@@ -311,4 +311,16 @@ describe('Settings: opened from the sidebar search', () => {
     renderPage(OK, '/settings?tab=amazonaccount');
     expect(await screen.findByRole('tab', { name: 'Add Amazon Accounts' })).toHaveAttribute('aria-selected', 'true');
   });
+
+  it('an eStore Factory customer manages Amazon accounts on eStore Factory', async () => {
+    const esf = { accountUrl: 'https://app.esf.test/account/', billing: { status: 'active', unpaid: [] }, loginSource: 'esf' };
+    renderPage({ ...OK, esf });
+    await openAmazon();
+    await userEvent.click(await screen.findByRole('button', { name: 'Reconnect on eStore Factory' }));
+    expect(navigateExternal).toHaveBeenLastCalledWith('https://app.esf.test/account/#amazon');
+    await userEvent.click(screen.getByRole('button', { name: 'Manage Amazon accounts' }));
+    expect(navigateExternal).toHaveBeenLastCalledWith('https://app.esf.test/account/#amazon');
+    expect(screen.queryByRole('button', { name: 'Regenerate Token' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Region' })).not.toBeInTheDocument();
+  });
 });

@@ -469,6 +469,7 @@ CREATE TABLE `Persons` (
   `MobileNumber` VARCHAR(20) NULL,
   `PasswordHash` VARCHAR(255) NULL,
   `SfUserId` VARCHAR(36) NULL,
+  `SfLinkedAt` DATETIME NULL,
   PRIMARY KEY (`Id`),
   UNIQUE KEY `UX_Persons_SfUserId` (`SfUserId`),
   KEY `ix_email` (`Email`)

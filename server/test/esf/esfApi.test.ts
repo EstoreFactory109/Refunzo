@@ -212,7 +212,11 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory integration (real MySQL)', () =
       expect(res.body).toMatchObject({ email: 'jane@example.com', tokenCount: 2, loginSource: 'esf' });
       const cookie = ([] as string[]).concat(res.headers['set-cookie'] ?? []).find((c) => c.startsWith('.AspNetCore.Session='))!.split(';')[0]!;
       const session = await request(app).get('/app/api/authentication/session').set('Cookie', cookie).expect(200);
-      expect(session.body.esf).toEqual({ accountUrl: 'https://app.example.com/account/', billing: { status: 'active', unpaid: [] }, loginSource: 'esf' });
+      expect(session.body.esf).toEqual({
+        accountUrl: 'https://app.example.com/account/', signInUrl: 'https://app.example.com/sign-in/?service=refunzo', refreshUrl: 'https://app.example.com/auth/refresh',
+        forgotUrl: 'https://app.example.com/forgot-password/', servicesUrl: 'https://app.example.com/service-selection/', logoutUrl: 'https://app.example.com/auth/logout',
+        sharedLogin: true, billing: { status: 'active', unpaid: [] }, loginSource: 'esf',
+      });
     });
 
     it('answers why it could not sign in', async () => {

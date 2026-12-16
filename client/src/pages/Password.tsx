@@ -2,6 +2,7 @@ import { ProfileSection } from '../ui/ProfileSection';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
 import { useSession } from '../state/session';
+import { navigateExternal } from '../lib/externalNav';
 import { LogOff } from '../components/LogOff';
 import { TopProgress } from '../ui/TopProgress';
 import { BusyButton } from '../ui/BusyButton';
@@ -149,6 +150,21 @@ export default function Password() {
       {feedback(r)}
     </div>
   );
+
+  // an eStore Factory customer has one profile and one password, on eStore Factory
+  const esf = session.esf;
+  if (esf) {
+    return (
+      <>
+        <PageHeader title="Profile" subtitle="Your name, e-mail and password." />
+        <section className="ui-card ui-card-pad" style={{ maxWidth: 560 }}>
+          <h3 className="ui-card-title">Your profile is on eStore Factory</h3>
+          <p>You sign in to Refunzo with your eStore Factory account. Change your name, e-mail or password there; Refunzo uses the same ones.</p>
+          <button type="button" className="btn btn-primary" onClick={() => navigateExternal(`${esf.accountUrl}#account`)}>Open my eStore Factory account</button>
+        </section>
+      </>
+    );
+  }
 
   return (
     <>

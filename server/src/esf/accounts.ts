@@ -12,6 +12,8 @@ import type { EsfStore } from './store.js';
 
 export interface EsfAccountDeps {
   repos: Repositories;
+  /** The app's clock (DateTime.Now in APP_TZ, naive): compared with stored dates. */
+  clock?: () => Date;
   store: EsfStore;
   /** Starts the first data fetch for new connections now, instead of at the next 30-minute new-client poll. */
   kickNewClients: () => Promise<void>;

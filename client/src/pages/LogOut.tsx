@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { LogOff } from '../components/LogOff';
+import { signOutOfEsf } from '../lib/esfLogin';
 import { StatusCard } from '../ui/StatusCard';
 import { useSession } from '../state/session';
 import { usePageTitle } from './authHelpers';
@@ -18,8 +19,11 @@ export default function LogOut() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
+    const esfLogout = session.esf?.logoutUrl;
     api.send('POST', 'Authentication/logout')
       .catch((e: unknown) => console.error(e))
+      // an eStore Factory customer leaves eStore Factory too, or its cookie would sign them straight back in elsewhere
+      .then(() => signOutOfEsf(esfLogout))
       .finally(() => { session.reset(); setDone(true); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
