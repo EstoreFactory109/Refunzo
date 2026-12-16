@@ -62,7 +62,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: tickets (real MySQL, fake e-mail)',
     expect(m.html).toContain('Fees &lt;script&gt;alert(1)&lt;/script&gt;');
     expect(m.html).toContain('Hello &amp; welcome');
     expect(m.html).not.toContain('<script>');
-    expect(m.html).toContain(`https://members.refunzo.com/app?returnUrl=/app/edittickets/${id}`);
+    expect(m.html).toContain(`https://refunzo.estorefactory.com/app?returnUrl=/app/edittickets/${id}`);
   });
 
   it('create/new refuses a missing / unknown / inactive client', async () => {

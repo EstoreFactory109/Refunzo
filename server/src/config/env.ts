@@ -42,7 +42,7 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().default(5000),
   API_BASE_PATH: z.string().default('/app/api'),
-  APP_PUBLIC_URL: z.string().default('https://members.refunzo.com/app'),
+  APP_PUBLIC_URL: z.string().default('https://refunzo.estorefactory.com/app'),
   APP_TZ: z.string().default('UTC'),
 
   DB_HOST: nonEmpty,

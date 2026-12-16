@@ -226,7 +226,7 @@ describe('Settings', () => {
       renderPage();
       await waitFor(() => expect(mount).toHaveBeenCalled());
       fireEvent.submit(document.getElementById('payment-form')!);
-      await waitFor(() => expect(stripe.confirmPayment).toHaveBeenCalledWith(expect.objectContaining({ confirmParams: { return_url: 'https://members.refunzo.com/app/paymentconfirm' } })));
+      await waitFor(() => expect(stripe.confirmPayment).toHaveBeenCalledWith(expect.objectContaining({ confirmParams: { return_url: `${window.location.origin}/app/paymentconfirm` } })));
       const msg = document.getElementById('payment-message')!;
       await waitFor(() => expect(msg).toHaveTextContent('Your card was declined.'));
       expect(msg).not.toHaveClass('hidden');

@@ -243,7 +243,7 @@ describe.skipIf(!TEST_MYSQL_URL)('HTTP API (real MySQL, fake LWA / Stripe / SES)
     const a = agent();
     const redirect = await a.post(`${BASE}/Authentication/redirect/request`).send({ amazonCallbackUrl: `https://sellercentral.amazon.com/apps/authorize/confirm/${env.SP_APP_SOLUTION_ID_AUS}`, amazonState: 'AMZ' }).expect(200);
     const state = /state=(\d+)$/.exec(redirect.body.url)![1]!;
-    expect(redirect.body.url).toContain('redirect_uri=https://members.refunzo.com/app/results&amazon_state=AMZ&state=');
+    expect(redirect.body.url).toContain('redirect_uri=https://refunzo.estorefactory.com/app/results&amazon_state=AMZ&state=');
     const deferred = await a.post(`${BASE}/Authentication/generate/token`).send({ spApiAuthCode: 'APPCODE', state, sellingPartnerId: 'SPAPP' }).expect(200);
     expect(deferred.body).toBe('997e9c25-dbc7-4b2a-8117-7c3c80d579c0');
     expect(lwa.calls).toHaveLength(0);

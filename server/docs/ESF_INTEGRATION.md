@@ -7,21 +7,29 @@ eStore Factory now handles sign-up, the Amazon connection, the saved card and bi
 
 ## Settings
 
-| Variable | What it does |
-| --- | --- |
-| `ESF_BASE_URL` | The eStore Factory API, e.g. `https://app.example.com`. If empty, every feature below is off. |
-| `ESF_CLIENT_ID`, `ESF_CLIENT_SECRET` | Refunzo's client for calling eStore Factory. Create it on eStore Factory with `pnpm service:create-client refunzo`. Sending commission usage needs it. |
-| `ESF_APP_URL` | eStore Factory's web app (sign-in, account and card pages). If empty, `ESF_BASE_URL` is used. |
-| `ESF_SHARED_LOGIN` | `true`: a person signed in on eStore Factory is also signed in here. Refunzo must run on a subdomain of the same parent domain. |
-| `ESF_SELF_SERVE_CLOSED` | `true`: new accounts are created on eStore Factory only. `POST /app/api/Authentication/account/create` answers 403 `SELF_SERVE_CLOSED` with `url` = eStore Factory's sign-up page. People who already have an account keep signing in and saving their card here. Needs `ESF_BASE_URL`. |
+Refunzo's address is **https://refunzo.estorefactory.com** (moved from client.refunzo.com, which now redirects there). It has to be under
+estorefactory.com: eStore Factory's sign-in cookie `esf_at` is set on `.estorefactory.com`, so only then does the shared login work.
+eStore Factory's backend is SellerQI's, on `dashboard.estorefactory.com/app/platform`; its pages are on `access.estorefactory.com`.
 
-On eStore Factory, set:
+| Variable | Value in production | What it does |
+| --- | --- | --- |
+| `APP_PUBLIC_URL` | `https://refunzo.estorefactory.com/app` | Refunzo's own address: e-mail links, the Amazon return address (`/app/results`), and the only page origin allowed to call `/app/api/esf/session`. |
+| `ESF_BASE_URL` | `https://dashboard.estorefactory.com/app/platform` | The eStore Factory API (sign-in keys, service tokens, `/auth/refresh`, `/internal/v1`). If empty, every feature below is off. |
+| `ESF_CLIENT_ID`, `ESF_CLIENT_SECRET` | printed once by SellerQI's `npm run platform:create-client -- refunzo` (in `server/`) | Refunzo's client for calling eStore Factory. Sending commission usage needs it. |
+| `ESF_APP_URL` | `https://access.estorefactory.com` | eStore Factory's pages (sign-in, account and card pages). If empty, `ESF_BASE_URL` is used. |
+| `ESF_SHARED_LOGIN` | `true` | A person signed in on eStore Factory is also signed in here. |
+| `ESF_SELF_SERVE_CLOSED` | `true`, once existing customers are moved | New accounts are created on eStore Factory only. `POST /app/api/Authentication/account/create` answers 403 `SELF_SERVE_CLOSED` with `url` = eStore Factory's sign-up page. People who already have an account keep signing in and saving their card here. Needs `ESF_BASE_URL`. |
 
-- `APP_REFUNZO_INTERNAL_URL=https://<refunzo host>/internal/v1`
-- `APP_REFUNZO_URL` (Refunzo's `/app` URL)
+On eStore Factory (SellerQI's `.env`), set:
+
+- `APP_REFUNZO_URL=https://refunzo.estorefactory.com/app` (the code's default already)
+- `APP_REFUNZO_INTERNAL_URL=https://refunzo.estorefactory.com/internal/v1` (nginx sends `/internal/v1` straight to the API: `deploy/proxy/nginx/default.conf`)
 - `APP_REFUNZO_SHARED_LOGIN=true`
 
 Database: run `sql/migrations/007_sf_user_id.sql` once. It adds `Persons.SfUserId`, eStore Factory's id for the person.
+
+Amazon: the Amazon apps Refunzo connects with must list `https://refunzo.estorefactory.com/app/results` as an allowed return address
+(people who connect Amazon inside Refunzo; eStore Factory's own connection uses its own address).
 
 ## What eStore Factory calls: `/internal/v1`
 
