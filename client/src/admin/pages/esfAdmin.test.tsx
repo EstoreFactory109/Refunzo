@@ -11,20 +11,32 @@ afterEach(() => { vi.unstubAllGlobals(); vi.mocked(navigateExternal).mockClear()
 const ID = '11111111-1111-4111-8111-111111111111';
 const path = () => screen.getByTestId('path').textContent;
 const session = () => JSON.parse(screen.getByTestId('session').textContent!);
+/** Records whether the password form was ever drawn, even for one render. */
+const watchForForm = () => {
+  let seen = false;
+  const has = (n: Node) => n instanceof Element && (n.matches('input[type=password]') || !!n.querySelector('input[type=password]'));
+  const obs = new MutationObserver((rs) => { for (const r of rs) for (const n of Array.from(r.addedNodes)) if (has(n)) seen = true; });
+  obs.observe(document.body, { childList: true, subtree: true });
+  return () => { if (document.querySelector('input[type=password]')) seen = true; obs.disconnect(); return seen; };
+};
 
 describe('Back office: sign in with eStore Factory', () => {
   it('?esf=1 signs the eStore Factory admin in without the password form', async () => {
     const calls = mockFetch((c) => (c.url === 'esf/session' ? { body: { personId: ID, name: 'Ada', email: 'ada@admin.test', isAdmin: true } } : undefined));
+    const sawForm = watchForForm();
     renderAt(<Index />, '/?esf=1');
     await waitFor(() => expect(path()).toBe('/dashboard'));
+    expect(sawForm()).toBe(false);
     expect(calls).toEqual([{ url: 'esf/session', method: 'POST', body: undefined }]);
     expect(session()).toMatchObject({ l: true, id: ID, n: 'Ada', e: 'ada@admin.test', a: true });
   });
 
   it('not signed in on eStore Factory: goes to its sign-in page', async () => {
     mockFetch((c) => (c.url === 'esf/session' ? { status: 401, body: { code: 'ESF_NO_SESSION', message: 'no', signInUrl: 'https://app.esf.test/sign-in/' } } : undefined));
+    const sawForm = watchForForm();
     renderAt(<Index />, '/?esf=1');
     await waitFor(() => expect(navigateExternal).toHaveBeenCalledWith('https://app.esf.test/sign-in/'));
+    expect(sawForm()).toBe(false);
   });
 
   it('refused: says why, and the button tries again; the password form stays', async () => {
