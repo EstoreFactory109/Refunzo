@@ -294,6 +294,19 @@ export default function Index() {
     if (session.ready && !session.isUserLoggedIn && esfSignInUrl && !wantsDirect(search)) navigateExternal(esfSignInUrl);
   }, [session.ready, session.isUserLoggedIn, esfSignInUrl, search]);
 
+  // Already signed in when the page has loaded (opened from eStore Factory's services page, which signs in on the way, or a
+  // bookmark): straight into the app, never the sign-in form. Decided once, at load: signing up also marks the person
+  // signed in, and they stay here for the next step.
+  const signedInAtLoad = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!session.ready || signedInAtLoad.current !== null) return;
+    signedInAtLoad.current = session.isUserLoggedIn;
+    if (session.isUserLoggedIn && !followReturnUrl(returnUrl.current, navigate)) {
+      navigate(session.isUserAmazonConnected ? '/dashboard' : '/home', { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.ready]);
+
   /** Common login: the eStore Factory session becomes the Refunzo session; without one, eStore Factory's sign-in page comes first. */
   const [esfBusy, setEsfBusy] = useState(false);
   const signInWithEsf = () => {
