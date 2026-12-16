@@ -5,7 +5,8 @@
  *   POST /internal/v1/accounts/link         scope accounts:write   { appUserRef, email, sfUserId }   sets SfUserId + SfLinkedAt only
  *   POST /internal/v1/accounts/connections  scope accounts:export  { appUserRef, sfUserId }   the linked person's Seller Central tokens
  *
- * The export carries the argon2id password hash (never the old AES blob), so the customer keeps their password on eStore Factory.
+ * The export carries the argon2id password hash (never the old AES blob), so the customer keeps their password on eStore Factory. A person who
+ * still has only the old AES password gets a hash made in memory for the export; Refunzo's own row is not changed.
  * Refresh tokens are never logged. A token made with Refunzo's own client is SellerQI's "new" set (Refunzo's client IS that set);
  * one made with SellerQI's original client is "old".
  */
@@ -29,11 +30,16 @@ const exportSchema = z.object({ afterId: z.string().trim().max(36).optional().de
 export async function exportAccounts(repos: MoveRepos, body: unknown) {
   const { afterId, limit } = parse(exportSchema, body);
   const people = await repos.persons.listForMove(afterId, limit);
-  return {
-    accounts: people.map((p) => ({
+  const accounts = [];
+  for (const p of people) {
+    const hash = await repos.persons.passwordHashForExport(p);
+    accounts.push({
       id: p.id, email: p.email, name: p.name, countryCode: p.countryCode ?? '', mobile: p.mobileNumber ?? '', sfUserId: p.sfUserId,
-      passwordHash: p.passwordHash && ARGON2ID.test(p.passwordHash) ? p.passwordHash : null,
-    })),
+      passwordHash: hash && ARGON2ID.test(hash) ? hash : null,
+    });
+  }
+  return {
+    accounts,
     nextAfterId: people.length === limit ? people[people.length - 1]!.id : null,
   };
 }

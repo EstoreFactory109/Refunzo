@@ -105,10 +105,10 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory: data status, the move and admi
   }, 'accounts:write').expect(200);
   const addTask = (tokenId: string, personId: string, runDate: string, stage: string, status: string) =>
     k.t.db.execute(sql`INSERT INTO FetchTasks (Id, RunDate, PersonTokenId, PersonId, Stage, Status) VALUES (${uid()}, ${runDate}, ${tokenId.toLowerCase()}, ${personId.toLowerCase()}, ${stage}, ${status})`);
-  const customer = async (init: { email: string; password?: string; hashed?: boolean; isClient?: number; sfUserId?: string }) => {
+  const customer = async (init: { email: string; password?: string; hashed?: boolean; isClient?: number; sfUserId?: string; aes?: string }) => {
     const id = uid();
     await k.repos.persons.insert(newPersons({
-      id, name: 'Cust', email: init.email, password: Buffer.alloc(0), isActive: true, isClient: init.isClient ?? 1, sfUserId: init.sfUserId ?? null,
+      id, name: 'Cust', email: init.email, password: init.aes ? crypto.encrypt(init.aes) : Buffer.alloc(0), isActive: true, isClient: init.isClient ?? 1, sfUserId: init.sfUserId ?? null,
       passwordHash: init.hashed === false ? null : await argon2Hasher.hash(init.password ?? 'Cust0mer!pw'),
     }), id);
     return id;
@@ -148,6 +148,16 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory: data status, the move and admi
   });
 
   describe('the move: export, link, connections', () => {
+    it('a customer with only the old AES password gets a hash made for the export; their row is not changed', async () => {
+      const c = await customer({ email: 'c@example.com', hashed: false, aes: 'Old!Pass1' });
+      const out = (await post('/accounts/export', {}, 'accounts:export').expect(200)).body.data.accounts[0];
+      expect(out.passwordHash).toMatch(/^\$argon2id\$/);
+      expect(await argon2Hasher.verify(out.passwordHash, 'Old!Pass1')).toBe(true);
+      const row = (await k.repos.persons.getById(c))!;
+      expect(row.passwordHash).toBeNull();
+      expect(row.password.length).toBeGreaterThan(0);
+    });
+
     it('exports active customers with their argon2id hash only, paged by id', async () => {
       const a = await customer({ email: 'a@example.com' });
       const b = await customer({ email: 'b@example.com', hashed: false, isClient: 2 });

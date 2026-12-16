@@ -42,6 +42,19 @@ export class PersonsRepository extends CommonRepository<Persons> {
     return true;
   }
 
+  /**
+   * The password as an argon2id hash for the move to eStore Factory, WITHOUT changing the row: the stored hash, or one made in memory from the
+   * old AES blob. Null when there is neither (or the blob is blank / cannot be read: that person could not sign in either).
+   */
+  async passwordHashForExport(p: Persons): Promise<string | null> {
+    if (p.passwordHash) return p.passwordHash;
+    if (!this.crypto || p.password.length === 0) return null;
+    let plain: string | null = null;
+    try { plain = this.crypto.decrypt(p.password); } catch { plain = null; }
+    if (plain === null || isNullOrWhiteSpace(plain)) return null;
+    return this.hasher.hash(plain);
+  }
+
   /** Stores the hash and empties the AES blob (the column is NOT NULL). */
   private async setPassword(p: Persons, password: string): Promise<void> {
     p.passwordHash = await this.hasher.hash(password);
@@ -147,11 +160,12 @@ export class PersonsRepository extends CommonRepository<Persons> {
    */
   async listForMove(afterId: string, limit: number): Promise<Persons[]> {
     const rows = await rawRows<Record<string, unknown>>(this.deps.db, sql`
-      SELECT Id, Name, Email, CountryCode, MobileNumber, PasswordHash, SfUserId, IsClient FROM Persons
+      SELECT Id, Name, Email, CountryCode, MobileNumber, Password, PasswordHash, SfUserId, IsClient FROM Persons
       WHERE IsActive = 1 AND IsClient IN (1, 2, 3) AND Id > ${afterId.toLowerCase()} ORDER BY Id LIMIT ${limit}`);
     return rows.map((r) => newPersons({
       id: String(r.Id).toLowerCase(), name: String(r.Name ?? ''), email: String(r.Email ?? ''), countryCode: (r.CountryCode as string | null) ?? '',
       mobileNumber: (r.MobileNumber as string | null) ?? '', passwordHash: (r.PasswordHash as string | null) ?? null,
+      password: Buffer.isBuffer(r.Password) ? r.Password : Buffer.alloc(0),
       sfUserId: (r.SfUserId as string | null) ?? null, isClient: Number(r.IsClient ?? 1), isActive: true,
     }));
   }
