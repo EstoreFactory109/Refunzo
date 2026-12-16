@@ -41,7 +41,7 @@ jobs:
     timeout-minutes: 20
     services:
       mysql:
-        image: mysql:8.0
+        image: public.ecr.aws/docker/library/mysql:8.0
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
         ports: ["3306:3306"]
@@ -49,7 +49,7 @@ jobs:
           --health-cmd "mysqladmin ping -h 127.0.0.1"
           --health-interval 5s --health-timeout 5s --health-retries 20
       redis:
-        image: redis:7
+        image: public.ecr.aws/docker/library/redis:7
         ports: ["6379:6379"]
         options: >-
           --health-cmd "redis-cli ping"
@@ -87,6 +87,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
+        with:
+          # the builder's helper image comes from AWS's public registry (Docker Hub refuses GitHub's runners)
+          driver-opts: image=public.ecr.aws/vend/moby/buildkit:buildx-stable-1
       - name: Configure AWS credentials
         if: ${{ github.event_name != 'pull_request' }}
         uses: aws-actions/configure-aws-credentials@v4
