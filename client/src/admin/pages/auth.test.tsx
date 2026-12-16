@@ -14,7 +14,7 @@ const ID = '11111111-1111-4111-8111-111111111111';
 describe('Index (back office sign-in)', () => {
   it('both fields are required and nothing is sent without them', async () => {
     const calls = mockFetch(() => undefined);
-    renderAt(<Index />);
+    renderAt(<Index />, '/?direct=1');
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByText('Email is required!')).toBeInTheDocument();
     expect(screen.getByText('Password is required!')).toBeInTheDocument();
@@ -23,7 +23,7 @@ describe('Index (back office sign-in)', () => {
 
   it('a right login stores the person in the session and opens the dashboard', async () => {
     const calls = mockFetch(() => ({ body: { personId: ID, name: 'Ada Admin', email: 'ada@admin.test', isAdmin: true } }));
-    renderAt(<Index />);
+    renderAt(<Index />, '/?direct=1');
     await userEvent.type(screen.getByPlaceholderText('Email'), 'ada@admin.test');
     await userEvent.type(screen.getByPlaceholderText('Password'), 'Adm1n!pass');
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
@@ -34,19 +34,19 @@ describe('Index (back office sign-in)', () => {
 
   it('a wrong password (the zero id) says so; the Blazor page showed nothing', async () => {
     mockFetch(() => ({ body: { personId: '00000000-0000-0000-0000-000000000000', name: '', email: '', isAdmin: false } }));
-    renderAt(<Index />);
+    renderAt(<Index />, '/?direct=1');
     await userEvent.type(screen.getByPlaceholderText('Email'), 'ada@admin.test');
     await userEvent.type(screen.getByPlaceholderText('Password'), 'nope');
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByText('Invalid e-mail or password.')).toBeInTheDocument();
-    expect(path()).toBe('/');
+    expect(path()).toBe('/?direct=1');
     expect(session().l).toBe(false);
   });
 
   it('too many attempts (429) and a server error show a message and stop the spinner', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     mockFetch(() => ({ status: 429, body: { title: 'Too Many Requests' } }));
-    renderAt(<Index />);
+    renderAt(<Index />, '/?direct=1');
     await userEvent.type(screen.getByPlaceholderText('Email'), 'a@b.com');
     await userEvent.type(screen.getByPlaceholderText('Password'), 'x');
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
@@ -56,7 +56,7 @@ describe('Index (back office sign-in)', () => {
 
   it('"Forgot password?" opens the forgot-password page', async () => {
     mockFetch(() => undefined);
-    renderAt(<Index />);
+    renderAt(<Index />, '/?direct=1');
     await userEvent.click(screen.getByText('Forgot password?'));
     expect(path()).toBe('/forgot-password');
   });

@@ -55,5 +55,15 @@ export function esfAdminSessionRoutes(d: AdminDeps): Router {
     res.json({ personId: admin.id, name: admin.name, email: admin.email, isAdmin: true });
   }) as RequestHandler);
 
+  // Where an admin goes after signing out of the back office: eStore Factory's sign-out (called with its cookies) and its sign-in page
+  // (no ?service=, so an admin lands on their own pages). 404 when shared login is off: the back office keeps its own form.
+  r.get('/links', ((_req, res) => {
+    const esf = d.esf;
+    if (!esf?.platform.sharedLogin) return fail(res, 404, 'ESF_DISABLED', 'Signing in with eStore Factory is not enabled.');
+    const signIn = new URL(esf.platform.signInUrl);
+    signIn.search = '';
+    res.json({ signInUrl: signIn.toString(), logoutUrl: esf.platform.logoutUrl });
+  }) as RequestHandler);
+
   return r;
 }

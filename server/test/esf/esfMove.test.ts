@@ -274,6 +274,12 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory: data status, the move and admi
       await agent.get('/admin/api/Authentication/session').expect(401);
     });
 
+    it('GET /admin/api/esf/links: where the back office sends a signed-out admin (eStore Factory sign-out and sign-in, no ?service=)', async () => {
+      const res = await request(app).get('/admin/api/esf/links').expect(200);
+      expect(res.body.logoutUrl).toMatch(/\/auth\/logout$/);
+      expect(res.body.signInUrl).toMatch(/\/sign-in\/$/);
+    });
+
     it('uses ESF_ADMIN_PERSON_ID when the e-mails differ', async () => {
       adminPersonId = await seedAdmin('refunzo-admin@example.com');
       build();

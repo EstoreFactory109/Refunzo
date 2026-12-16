@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import AdminApp from './AdminApp';
 import { AdminSessionProvider } from './state/session';
 import { SIGNED_IN, mockFetch } from './testUtils';
+import { navigateExternal } from '../lib/externalNav';
+
+vi.mock('../lib/externalNav', () => ({ navigateExternal: vi.fn() }));
 
 vi.mock('highcharts', () => ({ default: { chart: () => ({ update: vi.fn(), destroy: vi.fn() }) } }));
 
@@ -28,7 +31,8 @@ describe('AdminApp: session restore and the sign-in guard', () => {
     const calls = mockFetch((c) => (c.url === 'Authentication/session' ? { status: 401 } : undefined));
     renderApp('/shipments');
     expect(await screen.findByText('Back office')).toBeInTheDocument();
-    expect(calls.map((c) => c.url)).toEqual(['Authentication/session']); // no grid / client request went out
+    // no grid / client request went out: only the session check and the eStore Factory sign-in check (switched off here: 404)
+    expect(calls.map((c) => c.url)).toEqual(['Authentication/session', 'esf/session']);
   });
 
   it('shows a spinner (not the login page) until the session check answers', async () => {
@@ -62,11 +66,12 @@ describe('AdminApp: session restore and the sign-in guard', () => {
     expect(await screen.findByText("Sorry, there's nothing at this address.")).toBeInTheDocument();
   });
 
-  it('logout ends the server session, clears the client and returns to the sign-in page', async () => {
+  it('logout with eStore Factory sign-in off ends the server session, clears the client and returns to the sign-in page', async () => {
     let signedOut = false;
     const calls = mockFetch((c) => {
       if (c.url === 'Authentication/session') return signedOut ? { status: 401 } : { body: SESSION };
       if (c.url === 'Authentication/logout') { signedOut = true; return { body: '' }; }
+      if (c.url.startsWith('esf/')) return { status: 404, body: { code: 'ESF_DISABLED', message: 'off' } };
       return { body: [] };
     });
     renderApp('/payments');
@@ -77,6 +82,26 @@ describe('AdminApp: session restore and the sign-in guard', () => {
     expect(calls.some((c) => c.method === 'POST' && c.url === 'Authentication/logout')).toBe(true);
     // gated pages are closed again
     expect(screen.queryByText('Customer Payment Methods')).not.toBeInTheDocument();
+  });
+
+  it('logout with eStore Factory sign-in on: signed out there too and sent to its sign-in page, never the password form', async () => {
+    let signedOut = false;
+    const calls = mockFetch((c) => {
+      if (c.url === 'Authentication/session') return signedOut ? { status: 401 } : { body: SESSION };
+      if (c.url === 'Authentication/logout') { signedOut = true; return { body: '' }; }
+      if (c.url === 'esf/links') return { body: { signInUrl: 'https://app.esf.test/sign-in/', logoutUrl: 'https://api.esf.test/auth/logout' } };
+      if (c.url === 'https://api.esf.test/auth/logout') return { body: {} };
+      return { body: [] };
+    });
+    renderApp('/payments');
+    await screen.findByText('Customer Payment Methods');
+    await userEvent.click(screen.getByRole('button', { name: 'User menu' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: /Log out/ }));
+    await waitFor(() => expect(navigateExternal).toHaveBeenCalledWith('https://app.esf.test/sign-in/'));
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual(expect.arrayContaining(['POST Authentication/logout', 'POST https://api.esf.test/auth/logout']));
+    expect(screen.queryByText('Back office')).not.toBeInTheDocument();
+    // the start page was never opened on the way, so nothing could sign the admin back in
+    expect(calls.some((c) => c.url === 'esf/session')).toBe(false);
   });
 });
 
