@@ -59,7 +59,9 @@ describe('monthly report: PDF and e-mail', () => {
     const d = fixture();
     const html = monthlyReportEmailHtml(d, 'https://members.refunzo.com/app');
     expect(monthlyReportSubject(d)).toBe('Your eStore Factory monthly recovery report: November 2026');
-    expect(html).toContain('ESTORE FACTORY');
+    expect(html).toContain('alt="Refunzo"');
+    expect(html).toContain('by eStore Factory');
+    expect(html).not.toContain('ESTORE FACTORY');
     expect(html).toContain('background:#1F3864');
     expect(html).toContain('Hello Asha,');
     expect(html).not.toContain('<b>Rao</b>');
@@ -67,7 +69,7 @@ describe('monthly report: PDF and e-mail', () => {
     expect(html).toContain('$15,000.00 + €210.00');
     expect(html).toContain('Please reconnect your Amazon account');
     expect(html).toContain('href="https://members.refunzo.com/app"');
-    expect(html).toContain('&copy; 2026 eStore Factory');
+    expect(html).toContain('&copy; Refunzo by eStore Factory');
     expect(monthlyReportEmailText(d, 'https://x')).toContain('- Cases worked by our team: 5');
     const pending = fixture({ amazon: { rows: [], totals: [], units: 0, pending: 2 } });
     expect(monthlyReportEmailHtml(pending, 'u')).toContain('Amazon&#39;s report is not in yet');

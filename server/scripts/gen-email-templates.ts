@@ -20,8 +20,16 @@ const mapExpr = (expr: string): string => {
   return e.endsWith('.CreatedOn') ? `\${dt(${path})}` : `\${s(${path})}`;
 };
 
+/**
+ * eStore Factory branding applied to the text of the C# source (the C# still says "Team Refunzo"): a sign-off that presents the sender as the company
+ * becomes "The eStore Factory team" (keep ESF_TEAM in src/common/emailBrand.ts in step). Sentences about the product stay. The "Refunzo / by eStore Factory"
+ * header is NOT part of the templates: EmailService.send puts it on every mail (src/common/emailBrand.ts). Edit these rules, never the generated file only.
+ */
+const ESF_TEAM = 'The eStore Factory team';
+const brand = (text: string): string => text.replace(/Team Refunzo/g, ESF_TEAM).replace(/Refunzo Team/g, ESF_TEAM);
+
 function convert(body: string, interpolated: boolean, holes: Set<string>): string {
-  let s = body.replace(/""/g, '"');
+  let s = brand(body.replace(/""/g, '"'));
   let out = '';
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;

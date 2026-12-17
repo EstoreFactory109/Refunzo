@@ -93,7 +93,7 @@ const schema = z.object({
   ESF_ADMIN_PERSON_ID: z.string().default(''),
 
   SES_REGION: z.string().default('us-west-2'),
-  EMAIL_FROM: z.string().default('Refunzo Support <support@refunzo.com>'),
+  EMAIL_FROM: z.string().default('eStore Factory <support@refunzo.com>'),
   EMAIL_REPLY_TO: z.string().default('info@refunzo.com'),
   IS_EMAIL_SEND: bool,
   // Recipients that the .NET code hard-coded, as comma-separated "Name <address>" lists (defaults = the original values)

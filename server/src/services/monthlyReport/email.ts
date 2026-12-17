@@ -1,9 +1,10 @@
 /**
  * The e-mail that carries the monthly report PDF. A copy of the eStore Factory reports e-mail SellerQI sends (server/Emails/EsfReportsEmailTemplate.html
- * there): tables and inline styles only, because Outlook ignores <style> blocks; navy banner, one row per headline figure, a navy button, grey footer.
+ * there): tables and inline styles only, because Outlook ignores <style> blocks; navy banner (the Refunzo logo with "by eStore Factory" under it), one row per headline figure, a navy button, grey footer.
  * Every interpolated value is HTML-escaped.
  */
 import { s as esc } from '../emailTemplates.generated.js';
+import { ESF_PRODUCT_LINE, brandHeaderHtml } from '../../common/emailBrand.js';
 import { formatMoneyList, formatNumber } from './money.js';
 import type { MonthlyReportData } from './types.js';
 
@@ -77,9 +78,11 @@ export function monthlyReportEmailHtml(d: MonthlyReportData, portalUrl: string):
       <td align="center">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:6px;overflow:hidden;">
           <tr>
-            <td style="background:#1F3864;padding:22px 24px;">
-              <div style="font:bold 19px ${FONT};color:#FFFFFF;letter-spacing:.3px;">ESTORE FACTORY</div>
-              <div style="font:italic 13px ${FONT};color:#D9E2F3;margin-top:4px;">Your monthly recovery report · ${esc(d.period.label)}</div>
+            <td style="padding:0;">${brandHeaderHtml(portalUrl)}</td>
+          </tr>
+          <tr>
+            <td style="background:#1F3864;padding:0 24px 18px;">
+              <div style="font:italic 13px ${FONT};color:#D9E2F3;">Your monthly recovery report · ${esc(d.period.label)}</div>
             </td>
           </tr>
           <tr>
@@ -114,7 +117,7 @@ export function monthlyReportEmailHtml(d: MonthlyReportData, portalUrl: string):
             <td style="background:#F9FAFB;border-top:1px solid #E6E9EE;padding:16px 24px;">
               <p style="margin:0;font:11px/1.6 ${FONT};color:#9CA3AF;">
                 Sent by eStore Factory because your account is managed by our team.<br>
-                &copy; ${d.generatedOn.getUTCFullYear()} eStore Factory
+                &copy; ${ESF_PRODUCT_LINE}
               </p>
             </td>
           </tr>
@@ -131,5 +134,5 @@ export function monthlyReportEmailText(d: MonthlyReportData, portalUrl: string):
   return `Hello ${firstName(d.person.name)},\n\n`
     + `Your Refunzo report for ${d.period.label} is attached as a PDF.\n\n`
     + rows(d).map((r) => `- ${r.name}: ${r.value} (${r.detail})`).join('\n')
-    + `\n\nOpen your dashboard: ${portalUrl}\n\neStore Factory\n`;
+    + `\n\nOpen your dashboard: ${portalUrl}\n\n${ESF_PRODUCT_LINE}\n`;
 }

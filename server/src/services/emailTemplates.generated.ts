@@ -103,7 +103,7 @@ export const templates = {
                                 </p>
                                 <p>
                                 Best Regards,
-                                Team Refunzo
+                                The eStore Factory team
                                 </p>
                                 </body>`,
   ],
@@ -125,7 +125,7 @@ export const templates = {
                                 </p>
                                 <p>
                                 Best Regards,
-                                Team Refunzo
+                                The eStore Factory team
                                 </p>
                                 </body>`,
   ],
@@ -140,7 +140,7 @@ export const templates = {
                                 </p>
                                 <p>Feel free to reply to this email if you encounter any difficulties.
                                 </p>
-                                <p>Thanks & Regards,<br/>Refunzo Team
+                                <p>Thanks & Regards,<br/>The eStore Factory team
                                 </p>
                                 </body>`,
   ],
@@ -158,7 +158,7 @@ export const templates = {
                                 </p>
                                 <p>
                                 Thanks & Regards,<br/>
-                                Refunzo Team
+                                The eStore Factory team
                                 </p>
                                 </body>`,
   ],
@@ -176,7 +176,7 @@ export const templates = {
                                 </p>
                                 <p>
                                 Thanks & Regards,<br/>
-                                Refunzo Team
+                                The eStore Factory team
                                 </p>
                                 </body>`,
   ],
@@ -204,7 +204,7 @@ export const templates = {
                                 <p>Feel free to reply to this email if you need any help.</p>
                                 <p>
                                 Thanks & Regards,<br/>
-                                Refunzo Team
+                                The eStore Factory team
                                 </p>
                                 </body>`,
   ],
@@ -230,7 +230,7 @@ export const templates = {
                             <p>We received a request to reset your password. Please use the following 6-digit OTP code to reset your password:</p>
                             <p class='pin'>${s(pin)}</p>
                             <p>If you did not make this request, please ignore this email.</p>
-                            <p>Thanks & Regards,<br/>Refunzo Team</p>
+                            <p>Thanks & Regards,<br/>The eStore Factory team</p>
                             <div class='footer'>
                                 <p> Feel free to reply to this email if you encounter any difficulties, contact us at <a href='mailto:support@refunzo.com'>support@refunzo.com</a>.</p>
                             </div>
@@ -261,7 +261,7 @@ export const templates = {
                             <p>Thank you for registering with us. Please use the following 6-digit OTP code to verify your email address:</p>
                             <p class='pin'>${s(pin)}</p>
                             <p>If you did not make this request, please ignore this email.</p>
-                            <p>Thanks & Regards,<br/>Refunzo Team</p>
+                            <p>Thanks & Regards,<br/>The eStore Factory team</p>
                             <div class='footer'>
                                 <p> Feel free to reply to this email if you encounter any difficulties, contact us at <a href='mailto:support@refunzo.com'>support@refunzo.com</a>.</p>
                             </div>

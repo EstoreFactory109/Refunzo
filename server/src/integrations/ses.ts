@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { SESClient, SendEmailCommand, SendRawEmailCommand } from '@aws-sdk/client-ses';
 import type { Env } from '../config/env.js';
+import { withEsfFromName } from '../common/emailBrand.js';
 
 export interface EmailAttachment {
   filename: string;
@@ -137,7 +138,8 @@ export class EmailCommon {
     if (toAddresses.length === 0) return 'no recipients';
     try {
       await this.transport.send({
-        source: extras.from || this.env.EMAIL_FROM,
+        // every message is sent FROM "eStore Factory": only the display name is forced, the address stays as configured
+        source: withEsfFromName(extras.from || this.env.EMAIL_FROM),
         toAddresses,
         replyToAddresses: [this.env.EMAIL_REPLY_TO],
         subject: emailSubject,

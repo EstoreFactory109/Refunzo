@@ -7,6 +7,7 @@ import type { NoSellerPartnerPersonViewModel } from '../models/viewModels.js';
 import { s as escapeHtml, templates as T } from './emailTemplates.generated.js';
 import { adminTicketMailBody } from '../admin/services/adminTicketMail.js';
 import { nowNaive } from '../common/dates.js';
+import { withBrandHeader } from '../common/emailBrand.js';
 import { prepareMonthlyReport, type ReportPeriod } from './monthlyReport/index.js';
 
 /** string.Replace(old, new) for the [[...]] placeholders; the value is HTML-escaped (PARITY-QUIRK 29 fixed). */
@@ -43,7 +44,10 @@ export class EmailService {
   }
   /** Name used in "Dear [[name]]" of the internal reports: the first ops recipient. */
   private get opsName() { return this.ops.names[0] ?? ''; }
-  private send(names: string[], emails: string[], subject: string, body: string) { return this.deps.common.trySendingEmail(names, emails, subject, body); }
+  /** Every mail but the monthly report (which has its own branded layout) goes through here: the body gets the "Refunzo / by eStore Factory" header. */
+  private send(names: string[], emails: string[], subject: string, body: string) {
+    return this.deps.common.trySendingEmail(names, emails, subject, withBrandHeader(body, this.deps.env.APP_PUBLIC_URL));
+  }
 
   // ---------------------------------------------------------------- Admin / internal
 

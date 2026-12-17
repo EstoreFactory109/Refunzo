@@ -1,5 +1,6 @@
 import { s as esc } from '../../services/emailTemplates.generated.js';
 import type { Tickets } from '../../db/schema/entities.js';
+import { ESF_TEAM } from '../../common/emailBrand.js';
 
 /**
  * The ticket e-mail of the admin tool (EmailService.SendEmailForTicket of eStore.Refunds.Backend): it goes to the CLIENT, with a "View Ticket" button
@@ -39,7 +40,7 @@ export function adminTicketMailBody(clientName: string, status: string | null, v
         </div>
         <p style='margin-top:20px;'>
             Thanks &amp; Regards,<br/>
-            <strong>Refunzo Team</strong>
+            <strong>${ESF_TEAM}</strong>
         </p>
         <p><em>This is an automated email, please do not reply.</em></p>
     </div>
