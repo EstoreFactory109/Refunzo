@@ -157,6 +157,20 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory integration (real MySQL)', () =
     await request(app).post('/internal/v1/accounts').set('Authorization', `Bearer ${esf.service('accounts:write')}`).send('{oops').expect(400);
   });
 
+  it('takes the request out of eStore Factory\'s outbox wrapper ({ id, type, seq, createdAt, data })', async () => {
+    const wrap = (type: string, data: unknown) => ({ id: 'm1', type, seq: 7, createdAt: new Date().toISOString(), data });
+    const sfUserId = '0b6c9a3e-4f1d-4c2b-9a77-5d3e2f1a0c11';
+    const res = await request(app).post('/internal/v1/accounts').set('Authorization', `Bearer ${esf.service('accounts:write')}`)
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify(wrap('account.provision', { user: { sfUserId, email: 'wrapped@example.com', firstName: 'Wra', lastName: 'Pped' }, amazon: { spApi: [] } })))
+      .expect(200);
+    expect(res.body.data.appUserRef).toBeTruthy();
+    await request(app).post('/internal/v1/billing-state').set('Authorization', `Bearer ${esf.service('billing:write')}`)
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify(wrap('billing.state', { sfUserId, seq: 1, status: 'active', unpaid: [] })))
+      .expect(200);
+  });
+
   it('pauses the person when the commission is unpaid and resumes them once paid, ignoring older messages', async () => {
     await provision().expect(200);
     const unpaid = [{ invoiceId: 'i1', period: '2026-02', currency: 'USD', amount: 185.18, hostedUrl: 'https://pay', lastError: 'declined' }];
