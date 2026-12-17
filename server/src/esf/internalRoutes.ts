@@ -30,6 +30,19 @@ function jsonBody(req: Request): unknown {
   }
 }
 
+/**
+ * eStore Factory's worker sends each outbox message wrapped: { id, type, seq, createdAt, data: <the request> }. The request is
+ * its data; a body without that wrapper (the move script, tests) is taken as it is.
+ */
+function messageBody(req: Request): unknown {
+  const body = jsonBody(req);
+  if (body && typeof body === 'object' && !Array.isArray(body)) {
+    const b = body as Record<string, unknown>;
+    if (typeof b.type === 'string' && b.data && typeof b.data === 'object' && !Array.isArray(b.data)) return b.data;
+  }
+  return body;
+}
+
 const requireService = (platform: EsfPlatform, scope: string): RequestHandler => async (req, res, next) => {
   const header = req.get('authorization') ?? '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
@@ -63,12 +76,12 @@ export function esfInternalRoutes(platform: EsfPlatform, deps: EsfAccountDeps, n
   const ping = handle(async (req) => ({ app: 'refunzo', received: req.method === 'POST' ? jsonBody(req) : null }));
   r.get('/ping', requireService(platform, 'system:ping'), ping);
   r.post('/ping', requireService(platform, 'system:ping'), ping);
-  r.post('/accounts', requireService(platform, 'accounts:write'), handle((req) => provisionAccount(deps, jsonBody(req))));
+  r.post('/accounts', requireService(platform, 'accounts:write'), handle((req) => provisionAccount(deps, messageBody(req))));
   r.post('/accounts/data-status', requireService(platform, 'accounts:read'), handle((req) => dataStatus(deps.repos, jsonBody(req), deps.clock)));
   r.post('/accounts/export', requireService(platform, 'accounts:export'), handle((req) => exportAccounts(deps.repos, jsonBody(req))));
   r.post('/accounts/link', requireService(platform, 'accounts:write'), handle((req) => linkAccount(deps.repos, jsonBody(req))));
   r.post('/accounts/connections', requireService(platform, 'accounts:export'), handle((req) => exportConnections(deps.repos, jsonBody(req))));
-  r.post('/billing-state', requireService(platform, 'billing:write'), handle((req) => applyBillingState(deps, jsonBody(req), now())));
+  r.post('/billing-state', requireService(platform, 'billing:write'), handle((req) => applyBillingState(deps, messageBody(req), now())));
   r.use((_req, res) => { res.status(404).json({ error: 'Not found' }); });
   return r;
 }
