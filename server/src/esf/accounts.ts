@@ -101,6 +101,21 @@ async function personFor(d: EsfAccountDeps, user: z.infer<typeof provisionSchema
   }
 }
 
+/**
+ * eStore Factory deleted the person: stop fetching their data. Only a data-only person (central fetch, never a Refunzo client) is
+ * closed: their tokens and the person are switched off, nothing is deleted. A client keeps their Refunzo account (claims, commission).
+ */
+export async function closeAccount(d: EsfAccountDeps, body: unknown) {
+  const { sfUserId } = parse(z.object({ sfUserId: uuid }), body);
+  const person = await d.repos.persons.getBySfUserId(sfUserId);
+  if (!person) return { closed: false, reason: 'unknown' };
+  if (!person.dataOnly) return { closed: false, reason: 'client' };
+  const tokens = await d.repos.personTokens.deactivateForPerson(person.id);
+  if (person.isActive) await d.repos.persons.closeDataOnly(person);
+  d.log(`eStore Factory: closed data-only person ${person.id} (${tokens} token(s) switched off)`);
+  return { closed: true, tokens };
+}
+
 /** Longest Refunzo's first fetch waits for SellerQI's, if the release message never comes. */
 export const FIRST_FETCH_WAIT_MS = 3 * 3_600_000;
 

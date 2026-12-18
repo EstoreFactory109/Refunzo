@@ -133,6 +133,16 @@ export class PersonTokensRepository extends CommonRepository<PersonTokens> {
     return this.get((p) => guidEq(p.personId, personId) && p.isActive === true, and(eq(personTokens.personId, personId.toLowerCase()), eq(personTokens.isActive, true)));
   }
 
+  /** Switches off every active token of the person (the fetch skips inactive tokens); rows are kept. Returns how many. */
+  async deactivateForPerson(personId: string): Promise<number> {
+    const tokens = await this.getTokensForPerson(personId);
+    for (const t of tokens) {
+      t.isActive = false;
+      await this.update(t, personId);
+    }
+    return tokens.length;
+  }
+
   async getTokensViewModelsForPerson(personId: string): Promise<PersonTokenViewModel[]> {
     return (await this.getTokensForPerson(personId)).map((t) =>
       newPersonTokenViewModel({ id: t.id, region: t.region, sellerPartnerId: t.sellerPartnerId, sellerName: t.sellerName ?? '', isInError: t.isInError }));

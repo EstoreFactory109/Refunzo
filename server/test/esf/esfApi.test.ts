@@ -141,6 +141,25 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory integration (real MySQL)', () =
     expect((await person()).dataOnly).toBe(false);
   });
 
+  it('closes a data-only person eStore Factory deleted (tokens and person switched off, nothing deleted), never a client', async () => {
+    const close = (sfUserId: string) => request(app).post('/internal/v1/accounts/close').set('Authorization', `Bearer ${esf.service('accounts:write')}`)
+      .send({ sfUserId });
+    expect((await close(SF).expect(200)).body.data).toEqual({ closed: false, reason: 'unknown' });
+    await provision({ ...body(), dataOnly: true }).expect(200);
+    const p = await person();
+    expect((await k.repos.personTokens.getTokensForPerson(p.id)).length).toBeGreaterThan(0);
+    const res = await close(SF).expect(200);
+    expect(res.body.data.closed).toBe(true);
+    expect(await k.repos.personTokens.getTokensForPerson(p.id)).toEqual([]);
+    expect((await k.repos.persons.getBySfUserId(SF))!.isActive).toBe(false);
+    expect((await close(SF).expect(200)).body.data.closed).toBe(true); // twice is fine
+
+    const client = body();
+    await provision({ ...client, user: { ...client.user, sfUserId: SF2, email: 'joe@example.com' } }).expect(200); // a Refunzo client
+    expect((await close(SF2).expect(200)).body.data).toEqual({ closed: false, reason: 'client' });
+    expect((await k.repos.persons.getBySfUserId(SF2))!.isActive).toBe(true);
+  });
+
   it('holds the first fetch while SellerQI\'s own runs, and starts it at the release message', async () => {
     const waitBody = body();
     (waitBody.amazon as Record<string, unknown>).waitForSellerQi = true;

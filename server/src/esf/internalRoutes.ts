@@ -14,7 +14,7 @@
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { receiveDataState } from './dataThrough.js';
 import { HttpError } from '../http/httpError.js';
-import { applyBillingState, provisionAccount, releaseFirstFetch, type EsfAccountDeps } from './accounts.js';
+import { applyBillingState, closeAccount, provisionAccount, releaseFirstFetch, type EsfAccountDeps } from './accounts.js';
 import { dataStatus } from './dataStatus.js';
 import { EsfAuthError } from './esfAuth.js';
 import { exportAccounts, exportConnections, linkAccount } from './move.js';
@@ -84,6 +84,7 @@ export function esfInternalRoutes(platform: EsfPlatform, deps: EsfAccountDeps, n
   r.post('/ping', requireService(platform, 'system:ping'), ping);
   r.post('/accounts', requireService(platform, 'accounts:write'), handle((req) => provisionAccount(deps, messageBody(req))));
   r.post('/accounts/first-fetch-release', requireService(platform, 'accounts:write'), handle((req) => releaseFirstFetch(deps, messageBody(req))));
+  r.post('/accounts/close', requireService(platform, 'accounts:write'), handle((req) => closeAccount(deps, messageBody(req))));
   r.post('/accounts/data-status', requireService(platform, 'accounts:read'), handle((req) => dataStatus(deps.repos, jsonBody(req), deps.clock, deps.store)));
   r.post('/accounts/export', requireService(platform, 'accounts:export'), handle((req) => exportAccounts(deps.repos, jsonBody(req))));
   r.post('/accounts/link', requireService(platform, 'accounts:write'), handle((req) => linkAccount(deps.repos, jsonBody(req))));

@@ -159,6 +159,12 @@ export class PersonsRepository extends CommonRepository<Persons> {
     await this.update(p, ZERO_GUID);
   }
 
+  /** eStore Factory deleted the person: a data-only person is switched off (IsActive = 0), never deleted. */
+  async closeDataOnly(p: Persons): Promise<void> {
+    p.isActive = false;
+    await this.update(p, ZERO_GUID);
+  }
+
   /** Links a person who signed up on Refunzo before to their eStore Factory account. From now on eStore Factory bills their commission. */
   async linkSfUser(p: Persons, sfUserId: string): Promise<void> {
     p.sfUserId = sfUserId.toLowerCase();
