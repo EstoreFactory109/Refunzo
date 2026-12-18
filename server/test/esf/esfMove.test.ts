@@ -125,16 +125,40 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory: data status, the move and admi
       await provision();
       const person = (await k.repos.persons.getBySfUserId(SF))!;
       const [us, eu] = await k.repos.personTokens.getTokensForPerson(person.id);
-      expect((await post('/accounts/data-status', { sfUserId: SF }, 'accounts:read').expect(200)).body.data).toEqual({ state: 'loading', done: 0, total: 0 });
+      expect((await post('/accounts/data-status', { sfUserId: SF }, 'accounts:read').expect(200)).body.data).toEqual({ state: 'loading', done: 0, total: 0, amazon: 'ok' });
 
       await addTask(us!.id, person.id, '2026-03-04', 'shipments', 'done');
       await addTask(us!.id, person.id, '2026-03-04', 'reimbursements', 'running');
       await addTask(eu!.id, person.id, '2026-03-04', 'shipments', 'failed');
-      expect((await post('/accounts/data-status', { sfUserId: SF }, 'accounts:read').expect(200)).body.data).toEqual({ state: 'loading', done: 1, total: 3 });
+      expect((await post('/accounts/data-status', { sfUserId: SF }, 'accounts:read').expect(200)).body.data).toEqual({ state: 'loading', done: 1, total: 3, amazon: 'ok' });
 
       await k.t.db.execute(sql`UPDATE FetchTasks SET Status = 'skipped' WHERE Status = 'running'`);
       await addTask(us!.id, person.id, '2026-03-05', 'shipments', 'pending'); // the next nightly run does not matter
-      expect((await post('/accounts/data-status', { sfUserId: SF }, 'accounts:read').expect(200)).body.data).toEqual({ state: 'ready', done: 1, total: 3 });
+      expect((await post('/accounts/data-status', { sfUserId: SF }, 'accounts:read').expect(200)).body.data).toEqual({ state: 'ready', done: 1, total: 3, amazon: 'ok' });
+    });
+
+    it('says reconnect once no connection works, and ok again when a new one is sent', async () => {
+      await provision();
+      const person = (await k.repos.persons.getBySfUserId(SF))!;
+      const [us, eu] = await k.repos.personTokens.getTokensForPerson(person.id);
+      const amazon = async () => (await post('/accounts/data-status', { sfUserId: SF }, 'accounts:read').expect(200)).body.data.amazon;
+      await k.repos.fetch.markNoAccess(us!.id, 'A1SELLER: 403 on shipments and reports');
+      expect(await amazon()).toBe('ok'); // the EU connection still works
+      await k.t.db.execute(sql`UPDATE PersonTokens SET IsInError = 1 WHERE Id = ${eu!.id}`);
+      expect(await amazon()).toBe('reconnect');
+
+      // eStore Factory sends a working connection for the US: it replaces the refused one and clears its no-access mark
+      await post('/accounts', {
+        user: { sfUserId: SF, email: 'jane@example.com', firstName: 'jane', lastName: 'doe' },
+        amazon: { spApi: [{ marketplaceId: 'ATVPDKIKX0DER', sellingPartnerId: 'A1SELLER', refreshToken: 'Atzr|fresh', credentials: 'new' }] },
+      }, 'accounts:write').expect(200);
+      expect((await k.repos.fetch.noAccessSellers()).map((x) => x.personTokenId)).not.toContain(us!.id.toLowerCase());
+      expect(await amazon()).toBe('ok');
+    });
+
+    it('says none while the person has no connection', async () => {
+      await customer({ email: 'none@example.com', sfUserId: SF });
+      expect((await post('/accounts/data-status', { sfUserId: SF }, 'accounts:read').expect(200)).body.data.amazon).toBe('none');
     });
 
     it('says delayed 48 hours after the connection arrived', async () => {

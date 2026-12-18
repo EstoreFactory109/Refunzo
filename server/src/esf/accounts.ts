@@ -115,6 +115,15 @@ export async function provisionAccount(d: EsfAccountDeps, body: unknown) {
   }
   if (skipped.length) d.log(`eStore Factory: no Refunzo region for marketplaces ${skipped.join(', ')} (person ${person.id})`);
 
+  // A connection sent again replaces one Amazon may have refused: clear its no-access mark so the next daily run fetches it
+  // again instead of waiting for the weekly check. If Amazon still refuses, that run marks it again.
+  if (stored.length) {
+    const sent = new Set(amazon.spApi.map((sp) => `${regions.find((r) => r.marketPlaceId === sp.marketplaceId)?.region}|${sp.sellingPartnerId}`));
+    for (const t of await d.repos.personTokens.getTokensForPerson(person.id)) {
+      if (sent.has(`${t.region}|${t.sellerPartnerId}`)) await d.repos.fetch.markAccessOk(t.id);
+    }
+  }
+
   if (added.length) {
     await d.kickNewClients();
     // the same notices the Amazon connect page sends (best effort: a mail problem must not undo the provisioning)

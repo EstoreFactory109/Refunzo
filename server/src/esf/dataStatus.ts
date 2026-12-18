@@ -7,6 +7,10 @@
  * token arrives). Ready = every active token has that run and none of its tasks is still open (pending / queued / running); done,
  * failed and skipped all count as finished, as in the fetch engine. Not ready after 48 hours = 'delayed' (still locked; eStore Factory
  * says it is taking longer).
+ *
+ * `amazon` says whether Refunzo can still reach the person's Amazon data: 'ok' = at least one connection works, 'reconnect' = every
+ * connection is switched off, failed to renew (IsInError) or refused by Amazon (SellerAccess no_access), 'none' = no connection yet.
+ * eStore Factory then asks the person to connect Amazon again; the new connection reaches Refunzo through POST /accounts.
  */
 import { z } from 'zod';
 import { nowNaive } from '../common/dates.js';
@@ -14,7 +18,8 @@ import { HttpError } from '../http/httpError.js';
 import type { Repositories } from '../repositories/index.js';
 
 export type DataState = 'loading' | 'ready' | 'delayed';
-export interface DataStatus { state: DataState; done: number; total: number }
+export type AmazonHealth = 'ok' | 'reconnect' | 'none';
+export interface DataStatus { state: DataState; done: number; total: number; amazon?: AmazonHealth }
 
 export const DELAYED_AFTER_MS = 48 * 3600_000;
 
@@ -41,6 +46,12 @@ export function dataStateOf(tokens: TokenRun[], now: Date, personCreatedOn: Date
   return { state: ready ? 'ready' : late ? 'delayed' : 'loading', done, total };
 }
 
+/** Pure: whether any of the person's connections still works (see the header). */
+export function amazonHealthOf(tokens: { isActive: boolean | null; isInError: boolean | null; noAccess: boolean }[]): AmazonHealth {
+  if (tokens.length === 0) return 'none';
+  return tokens.some((t) => t.isActive === true && t.isInError !== true && !t.noAccess) ? 'ok' : 'reconnect';
+}
+
 const bodySchema = z.object({ sfUserId: z.string().trim().min(1).max(64) });
 
 export async function dataStatus(repos: Pick<Repositories, 'persons' | 'personTokens' | 'fetch'>, body: unknown, now: () => Date = nowNaive): Promise<DataStatus> {
@@ -51,5 +62,7 @@ export async function dataStatus(repos: Pick<Repositories, 'persons' | 'personTo
   const tokens = await repos.personTokens.getTokensForPerson(person.id);
   const runs: TokenRun[] = [];
   for (const t of tokens) runs.push({ createdOn: t.createdOn ?? null, run: await repos.fetch.firstRunOfToken(t.id) });
-  return dataStateOf(runs, now(), person.createdOn ?? null);
+  const noAccess = new Set((await repos.fetch.noAccessSellers()).map((s) => s.personTokenId.toLowerCase()));
+  const amazon = amazonHealthOf(tokens.map((t) => ({ isActive: t.isActive, isInError: t.isInError, noAccess: noAccess.has(t.id.toLowerCase()) })));
+  return { ...dataStateOf(runs, now(), person.createdOn ?? null), amazon };
 }
