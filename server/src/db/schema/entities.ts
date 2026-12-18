@@ -878,6 +878,8 @@ export interface Persons {
   sfUserId: string | null;
   /** When eStore Factory took this person over (linked or created); its commission billing starts here. */
   sfLinkedAt: Date | null;
+  /** Held only so Refunzo fetches the person's data for eStore Factory (central fetch): not a client (no e-mails, no commission). */
+  dataOnly: boolean;
 }
 /** new Persons() with the C# property initialisers / default(T) values. */
 export function newPersons(init: Partial<Persons> = {}): Persons {
@@ -897,6 +899,7 @@ export function newPersons(init: Partial<Persons> = {}): Persons {
     passwordHash: null,
     sfUserId: null,
     sfLinkedAt: null,
+    dataOnly: false,
     ...init,
   };
 }

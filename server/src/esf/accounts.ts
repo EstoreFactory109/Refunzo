@@ -9,6 +9,7 @@ import type { Repositories } from '../repositories/index.js';
 import type { EmailService } from '../services/emailService.js';
 import { ESF_SYSTEM_ID } from './platform.js';
 import type { EsfStore } from './store.js';
+import { dataStatus } from './dataStatus.js';
 
 export interface EsfAccountDeps {
   repos: Repositories;
@@ -17,7 +18,7 @@ export interface EsfAccountDeps {
   store: EsfStore;
   /** Starts the first data fetch for new connections now, instead of at the next 30-minute new-client poll. */
   kickNewClients: () => Promise<void>;
-  email?: Pick<EmailService, 'sendAccountConfirmationEmailToClient' | 'sendInternalEmail' | 'sendInternalAdminEmail'>;
+  email?: Pick<EmailService, 'sendAccountConfirmationEmailToClient' | 'sendInternalEmail' | 'sendInternalAdminEmail' | 'sendEmailAfterDataArrived'>;
   log: (message: string) => void;
   /** SellerQI's original SP-API client is set (SELLERQI_OLD_LWA_CLIENT_ID/SECRET): needed to store tokens pushed marked old. */
   sellerQiOldConfigured?: boolean;
@@ -26,6 +27,8 @@ export interface EsfAccountDeps {
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'not a uuid');
 
 const provisionSchema = z.object({
+  /** eStore Factory's central fetch: hold the person only to fetch their data; they are not a client (no e-mails, no commission). */
+  dataOnly: z.boolean().optional(),
   user: z.object({
     sfUserId: uuid,
     email: z.string().trim().email().max(200),
@@ -66,7 +69,7 @@ const parse = <T>(schema: z.ZodType<T>, body: unknown): T => {
 };
 
 /** The person eStore Factory means: linked by SfUserId, else the Refunzo account with the same e-mail (linked now), else a new one. */
-async function personFor(d: EsfAccountDeps, user: z.infer<typeof provisionSchema>['user']): Promise<{ person: Persons; created: boolean; linked: boolean }> {
+async function personFor(d: EsfAccountDeps, user: z.infer<typeof provisionSchema>['user'], dataOnly: boolean): Promise<{ person: Persons; created: boolean; linked: boolean }> {
   const linked = await d.repos.persons.getBySfUserId(user.sfUserId);
   if (linked) return { person: linked, created: false, linked: false };
   const sameEmail = await d.repos.persons.getByEmail(user.email);
@@ -81,7 +84,8 @@ async function personFor(d: EsfAccountDeps, user: z.infer<typeof provisionSchema
   }
   const name = `${user.firstName} ${user.lastName}`.trim() || user.email.split('@')[0]!;
   try {
-    const person = await d.repos.persons.createFromEsf({ sfUserId: user.sfUserId, name, email: user.email, mobileNumber: user.phone ?? '' });
+    // only someone new can be data-only: an existing Refunzo customer linked by e-mail stays a client
+    const person = await d.repos.persons.createFromEsf({ sfUserId: user.sfUserId, name, email: user.email, mobileNumber: user.phone ?? '', dataOnly });
     d.log(`eStore Factory: created Refunzo person ${person.id} for ${user.sfUserId}`);
     return { person, created: true, linked: false };
   } catch (error) {
@@ -109,12 +113,18 @@ export async function releaseFirstFetch(d: EsfAccountDeps, body: unknown) {
 }
 
 export async function provisionAccount(d: EsfAccountDeps, body: unknown) {
-  const { user, amazon } = parse(provisionSchema, body);
+  const { user, amazon, dataOnly = false } = parse(provisionSchema, body);
   // a token can only be renewed with the client that made it: refuse before anything is written
   if (amazon.spApi.some((sp) => sp.credentials === 'old') && !d.sellerQiOldConfigured) {
     throw new HttpError(503, 'Tokens made with SellerQI\'s original SP-API client cannot be stored: SELLERQI_OLD_LWA_CLIENT_ID/SECRET are not set.');
   }
-  const { person, created, linked } = await personFor(d, user);
+  const { person, created, linked } = await personFor(d, user, dataOnly);
+  // a data-only person who now starts Refunzo becomes a client (never the other way: a client is never made data-only)
+  const activated = person.dataOnly && !dataOnly;
+  if (activated) {
+    await d.repos.persons.activateDataOnly(person);
+    d.log(`eStore Factory: data-only person ${person.id} started Refunzo; now a client`);
+  }
 
   // A token per marketplace, under Refunzo's region code for it (AmazonRegions.MarketPlaceId); the refresh token works for every
   // marketplace of its Amazon region because all products use the same Amazon app.
@@ -150,8 +160,8 @@ export async function provisionAccount(d: EsfAccountDeps, body: unknown) {
     } else {
       await d.kickNewClients();
     }
-    // the same notices the Amazon connect page sends (best effort: a mail problem must not undo the provisioning)
-    for (const entry of added) {
+    // the same notices the Amazon connect page sends (best effort: a mail problem must not undo the provisioning); none for data-only
+    for (const entry of person.dataOnly ? [] : added) {
       const spId = entry.split(':')[1]!;
       try {
         await d.email?.sendAccountConfirmationEmailToClient(person.name, person.email ?? '', spId);
@@ -162,7 +172,27 @@ export async function provisionAccount(d: EsfAccountDeps, body: unknown) {
       }
     }
   }
-  return { appUserRef: person.id, created, linked, regions: [...new Set(stored)], skipped };
+  if (activated) await welcomeActivated(d, person, added);
+  return { appUserRef: person.id, created, linked, regions: [...new Set(stored)], skipped, ...(person.dataOnly ? { dataOnly: true } : {}), ...(activated ? { activated } : {}) };
+}
+
+/**
+ * A data-only person just became a client: the notices a new connection sends, for each seller they already had (those just added
+ * were mailed above), and "your data has arrived" when it already has: the new-client poll only looks at new connections.
+ */
+async function welcomeActivated(d: EsfAccountDeps, person: Persons, mailed: string[]) {
+  try {
+    const sellers = new Set((await d.repos.personTokens.getTokensForPerson(person.id)).filter((t) => t.sellerPartnerId).map((t) => t.sellerPartnerId!));
+    for (const spId of sellers) {
+      if (mailed.some((m) => m.endsWith(`:${spId}`))) continue;
+      await d.email?.sendAccountConfirmationEmailToClient(person.name, person.email ?? '', spId);
+      await d.email?.sendInternalEmail(person.name, person.email ?? '', spId);
+      await d.email?.sendInternalAdminEmail(person.name, person.email ?? '', spId);
+    }
+    if (person.sfUserId && (await dataStatus(d.repos, { sfUserId: person.sfUserId }, d.clock)).state === 'ready') await d.email?.sendEmailAfterDataArrived(person.id);
+  } catch (error) {
+    d.log(`eStore Factory: welcome e-mails for ${person.id} failed: ${(error as Error).message}`);
+  }
 }
 
 /**
@@ -177,6 +207,8 @@ export async function applyBillingState(d: EsfAccountDeps, body: unknown, receiv
   if (last && last.seq >= state.seq) return { applied: false, isClient: person.isClient };
   await d.store.saveBilling(person.id, { seq: state.seq, status: state.status, unpaid: state.unpaid, receivedAt: receivedAt.toISOString() });
 
+  // a data-only person owes nothing: a stray state must never pause their fetch
+  if (person.dataOnly) return { applied: false, isClient: person.isClient };
   if (state.status === 'payment_failed' && person.isClient === 1) {
     await d.store.hold(person.id);
     await d.repos.persons.setClientStatus(person, 2, ESF_SYSTEM_ID);

@@ -470,6 +470,7 @@ CREATE TABLE `Persons` (
   `PasswordHash` VARCHAR(255) NULL,
   `SfUserId` VARCHAR(36) NULL,
   `SfLinkedAt` DATETIME NULL,
+  `DataOnly` TINYINT(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`Id`),
   UNIQUE KEY `UX_Persons_SfUserId` (`SfUserId`),
   KEY `ix_email` (`Email`)

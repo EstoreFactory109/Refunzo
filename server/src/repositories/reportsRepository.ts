@@ -67,7 +67,7 @@ export class ReportsRepository extends CommonRepository<Reports> {
       SELECT r.Id, r.Region, r.StartDate, r.TotalReimbursedAmount AS Amount, p.SfUserId
       FROM Reports r INNER JOIN Persons p ON p.Id = r.PersonId
       WHERE r.ReportName = 'FBA Reimbursements' AND r.IsActive = 1 AND p.SfUserId IS NOT NULL AND r.CreatedOn >= ${toMySqlDateTime(since)}
-        AND (p.SfLinkedAt IS NULL OR r.CreatedOn >= p.SfLinkedAt)
+        AND (p.SfLinkedAt IS NULL OR r.CreatedOn >= p.SfLinkedAt) AND p.DataOnly = 0
       ORDER BY r.CreatedOn, r.Id`);
     return rows.map((r) => ({ id: r.Id.toLowerCase(), region: r.Region, startDate: dbDate(r.StartDate), amount: Number(r.Amount ?? 0), sfUserId: r.SfUserId }));
   }

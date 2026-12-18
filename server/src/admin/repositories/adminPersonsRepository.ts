@@ -41,11 +41,12 @@ export class AdminPersonsRepository {
     if (!me) return [];
     let rows: { id: string; name: string }[];
     if (me.isAdmin) {
-      rows = await this.db.select({ id: persons.id, name: persons.name }).from(persons).where(and(eq(persons.isActive, true), eq(persons.isClient, 1)));
+      // data-only people (eStore Factory's central fetch) are not clients
+      rows = await this.db.select({ id: persons.id, name: persons.name }).from(persons).where(and(eq(persons.isActive, true), eq(persons.isClient, 1), eq(persons.dataOnly, false)));
     } else {
       const ids = await this.grantedIds(backendPersonId, 'personId');
       rows = ids.length === 0 ? [] : await this.db.select({ id: persons.id, name: persons.name }).from(persons)
-        .where(and(inArray(persons.id, ids), eq(persons.isActive, true), eq(persons.isClient, 1)));
+        .where(and(inArray(persons.id, ids), eq(persons.isActive, true), eq(persons.isClient, 1), eq(persons.dataOnly, false)));
     }
     return byLowerName(rows, (r) => r.name).map((r) => newAdminListOfClientsViewModel({ personId: r.id, clientName: r.name }));
   }
@@ -57,10 +58,12 @@ export class AdminPersonsRepository {
     const cols = { id: personTokens.id, personId: personTokens.personId, sellerName: personTokens.sellerName, sellerPartnerId: personTokens.sellerPartnerId, region: personTokens.region };
     let rows;
     if (me.isAdmin) {
-      rows = await this.db.select(cols).from(personTokens).where(eq(personTokens.isActive, true));
+      rows = await this.db.select(cols).from(personTokens).innerJoin(persons, eq(personTokens.personId, persons.id))
+        .where(and(eq(personTokens.isActive, true), eq(persons.dataOnly, false)));
     } else {
       const ids = await this.grantedIds(backendPersonId, 'personTokenId');
-      rows = ids.length === 0 ? [] : await this.db.select(cols).from(personTokens).where(and(eq(personTokens.isActive, true), inArray(personTokens.id, ids)));
+      rows = ids.length === 0 ? [] : await this.db.select(cols).from(personTokens).innerJoin(persons, eq(personTokens.personId, persons.id))
+        .where(and(eq(personTokens.isActive, true), inArray(personTokens.id, ids), eq(persons.dataOnly, false)));
     }
     return byLowerName(
       rows.map((p) => newAdminListOfMerchantsViewModel({ personId: p.personId, personTokenId: p.id, merchantName: merchantLabel(p.sellerName, p.sellerPartnerId), region: p.region })),
@@ -75,7 +78,7 @@ export class AdminPersonsRepository {
     const rows = await this.db.select({
       personId: personTokens.personId, tokenId: personTokens.id, clientName: persons.name, clientEmail: persons.email, merchantName: personTokens.sellerName,
       region: personTokens.region, sellerPartnerId: personTokens.sellerPartnerId, isInError: personTokens.isInError,
-    }).from(personTokens).innerJoin(persons, eq(personTokens.personId, persons.id)).where(and(eq(personTokens.isActive, true), eq(persons.isActive, true)));
+    }).from(personTokens).innerJoin(persons, eq(personTokens.personId, persons.id)).where(and(eq(personTokens.isActive, true), eq(persons.isActive, true), eq(persons.dataOnly, false)));
     return rows
       .map((r) => newAdminPersonTokenClientViewModel({
         backendPersonId, personId: r.personId, personTokenId: r.tokenId, clientName: r.clientName, clientEmail: r.clientEmail ?? '', merchantName: r.merchantName ?? '',
@@ -91,7 +94,7 @@ export class AdminPersonsRepository {
   async getAllPersons(scope: AdminScope = SCOPE_ALL): Promise<AdminPersonsViewModel[]> {
     const people = await this.db.select({
       id: persons.id, name: persons.name, email: persons.email, isClient: persons.isClient, modifiedBy: persons.modifiedBy, modifiedOn: persons.modifiedOn,
-    }).from(persons).where(and(eq(persons.isActive, true), scopeSql(scope, persons.id))).orderBy(asc(persons.isClient), asc(persons.createdOn));
+    }).from(persons).where(and(eq(persons.isActive, true), eq(persons.dataOnly, false), scopeSql(scope, persons.id))).orderBy(asc(persons.isClient), asc(persons.createdOn));
     const cards = (await this.db.select({ personId: personCreditCards.personId, last4: personCreditCards.last4Digits }).from(personCreditCards)
       .where(eq(personCreditCards.isActive, true)).orderBy(asc(personCreditCards.createdOn))).filter((c) => !isNullOrWhiteSpace(c.last4));
     const byPerson = new Map<string, string[]>();

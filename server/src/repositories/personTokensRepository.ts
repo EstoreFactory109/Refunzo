@@ -112,7 +112,8 @@ export class PersonTokensRepository extends CommonRepository<PersonTokens> {
       .select({ t: personTokens, personName: persons.name })
       .from(personTokens)
       .innerJoin(persons, eq(personTokens.personId, persons.id))
-      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, true), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`)))
+      // data-only people (central fetch) are not clients: kept out of the mail (their tokens are still renewed)
+      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, true), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`), eq(persons.dataOnly, false)))
       .orderBy(desc(personTokens.createdOn), asc(personTokens.id));
     return rows.map((r) => ({ ...(r.t as PersonTokens), personName: r.personName }));
   }
@@ -155,7 +156,7 @@ export class PersonTokensRepository extends CommonRepository<PersonTokens> {
       .select({ sellerPartnerId: personTokens.sellerPartnerId, sellerName: personTokens.sellerName, name: persons.name, email: persons.email, createdOn: persons.createdOn })
       .from(persons)
       .leftJoin(personTokens, eq(persons.id, personTokens.personId))
-      .where(or(isNull(personTokens.id), isNull(personTokens.sellerPartnerId)))
+      .where(and(or(isNull(personTokens.id), isNull(personTokens.sellerPartnerId)), eq(persons.dataOnly, false)))
       .orderBy(desc(persons.createdOn), asc(persons.id));
     return rows.map((r) => newNoSellerPartnerPersonViewModel({ sellerPartnerId: r.sellerPartnerId, sellerName: r.sellerName, name: r.name, email: r.email, createdOn: r.createdOn as Date }));
   }

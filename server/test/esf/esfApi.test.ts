@@ -113,6 +113,34 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory integration (real MySQL)', () =
     expect(kicks).toBe(1);
   });
 
+  it('data-only (central fetch): fetched but not a client, until eStore Factory says they started Refunzo', async () => {
+    await provision({ ...body(), dataOnly: true }).expect(200);
+    const p = await person();
+    expect(p.dataOnly).toBe(true);
+    expect(kicks).toBe(1); // their data is fetched
+    expect(transport.sent).toEqual([]); // but nobody is told
+    const linkedAt = p.sfLinkedAt;
+    // a commission state for them changes nothing (it could pause their fetch)
+    const st = await billing({ sfUserId: SF, seq: 1, status: 'payment_failed', unpaid: [] }).expect(200);
+    expect(st.body.data.applied).toBe(false);
+    expect((await person()).isClient).toBe(1);
+    expect((await k.repos.persons.dataOnlyIds()).has(p.id.toLowerCase())).toBe(true);
+
+    k.clock.now = new Date(k.clock.now.getTime() + 86_400_000);
+    const res = await provision().expect(200); // no dataOnly: they started Refunzo
+    expect(res.body.data.activated).toBe(true);
+    const after = await person();
+    expect(after.dataOnly).toBe(false);
+    expect(after.sfLinkedAt!.getTime()).toBeGreaterThan(linkedAt!.getTime()); // commission only from now
+    expect(transport.sent.length).toBeGreaterThan(0); // the welcome notices, once
+    const mailed = transport.sent.length;
+    await provision().expect(200);
+    expect(transport.sent.length).toBe(mailed);
+    // a client is never turned back into a data-only person
+    await provision({ ...body(), dataOnly: true }).expect(200);
+    expect((await person()).dataOnly).toBe(false);
+  });
+
   it('holds the first fetch while SellerQI\'s own runs, and starts it at the release message', async () => {
     const waitBody = body();
     (waitBody.amazon as Record<string, unknown>).waitForSellerQi = true;

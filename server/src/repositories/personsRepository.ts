@@ -136,16 +136,27 @@ export class PersonsRepository extends CommonRepository<Persons> {
   }
 
   /** A person created by eStore Factory: no Refunzo password (they sign in through eStore Factory), a client from the start. */
-  async createFromEsf(input: { sfUserId: string; name: string; email: string; mobileNumber: string }): Promise<Persons> {
+  async createFromEsf(input: { sfUserId: string; name: string; email: string; mobileNumber: string; dataOnly?: boolean }): Promise<Persons> {
     const p = newPersons({
       id: newGuid(), name: toTitleCase(toLowerNet(input.name)).slice(0, 200), email: input.email, password: Buffer.alloc(0), passwordHash: null,
       countryCode: '', mobileNumber: input.mobileNumber.slice(0, 20), sfUserId: input.sfUserId.toLowerCase(), isClient: 1, sfLinkedAt: this.clock(),
+      dataOnly: input.dataOnly === true,
     });
     await this.insert(p, ZERO_GUID);
     return p;
   }
 
   private clock(): Date { return (this.deps.now ?? nowNaive)(); }
+
+  /**
+   * A data-only person (central fetch) starts Refunzo from eStore Factory: now a client. Commission starts here, so reimbursements
+   * recorded while they were data-only are not billed (the usage push only sends reports made at or after SfLinkedAt).
+   */
+  async activateDataOnly(p: Persons): Promise<void> {
+    p.dataOnly = false;
+    p.sfLinkedAt = this.clock();
+    await this.update(p, ZERO_GUID);
+  }
 
   /** Links a person who signed up on Refunzo before to their eStore Factory account. From now on eStore Factory bills their commission. */
   async linkSfUser(p: Persons, sfUserId: string): Promise<void> {
@@ -176,13 +187,19 @@ export class PersonsRepository extends CommonRepository<Persons> {
     await this.update(p, userId);
   }
 
+  /** Ids (lower-case) of the people held only for eStore Factory's central fetch: fetched, but sent no e-mails. */
+  async dataOnlyIds(): Promise<Set<string>> {
+    const rows = await rawRows<{ Id: string }>(this.deps.db, sql`SELECT Id FROM Persons WHERE DataOnly = 1`);
+    return new Set(rows.map((r) => r.Id.toLowerCase()));
+  }
+
   /** Clients (IsClient = 1) with no PersonTokens row at all (inactive tokens count as tokens). */
   async getPersonsWithoutAnyToken(): Promise<Persons[]> {
     return this.deps.db
       .select(getTableColumns(persons))
       .from(persons)
       .leftJoin(personTokens, eq(persons.id, personTokens.personId))
-      .where(and(isNull(personTokens.id), eq(persons.isActive, true), eq(persons.isClient, 1)))
+      .where(and(isNull(personTokens.id), eq(persons.isActive, true), eq(persons.isClient, 1), eq(persons.dataOnly, false)))
       .orderBy(persons.id) as unknown as Promise<Persons[]>;
   }
 
@@ -196,7 +213,7 @@ export class PersonsRepository extends CommonRepository<Persons> {
       .from(persons)
       .innerJoin(personTokens, eq(persons.id, personTokens.personId))
       .innerJoin(personCreditCards, eq(persons.id, personCreditCards.personId))
-      .where(and(eq(persons.isActive, true), eq(personTokens.isActive, true), or(isNull(personCreditCards.last4Digits), sql`RTRIM(${personCreditCards.last4Digits}) = ''`)))
+      .where(and(eq(persons.isActive, true), eq(persons.dataOnly, false), eq(personTokens.isActive, true), or(isNull(personCreditCards.last4Digits), sql`RTRIM(${personCreditCards.last4Digits}) = ''`)))
       .orderBy(persons.id, personTokens.id, personCreditCards.id) as unknown as Promise<Persons[]>;
   }
 

@@ -411,6 +411,7 @@ export const persons = mysqlTable("Persons", {
   passwordHash: varchar("PasswordHash", { length: 255 }),
   sfUserId: varchar("SfUserId", { length: 36 }),
   sfLinkedAt: datetime("SfLinkedAt", { mode: 'date' }),
+  dataOnly: boolean("DataOnly").notNull().default(false),
 });
 
 export const reports = mysqlTable("Reports", {

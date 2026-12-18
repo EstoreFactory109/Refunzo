@@ -75,6 +75,8 @@ export async function newClientPoll(d: JobDeps): Promise<{ started: number; emai
     const tasks = await d.repos.fetch.tasksOfSeller(runDate, tokenId);
     if (tasks.some((t) => t.status === 'pending' || t.status === 'queued' || t.status === 'running')) continue;
     await d.state.remove(WAITING, entry);
+    // a data-only person (central fetch) is not told: they did not sign up for Refunzo
+    if ((await d.repos.persons.getPersonById(personId))?.dataOnly) continue;
     if (!(await d.state.has('newclient:emailsent', personId))) {
       await d.email.sendEmailAfterDataArrived(personId);
       await d.state.add('newclient:emailsent', personId, 4 * 86400);
@@ -90,7 +92,10 @@ export async function newClientPoll(d: JobDeps): Promise<{ started: number; emai
  */
 export async function weeklyStatus(d: JobDeps): Promise<void> {
   const { repos, email, log } = d;
-  for (const token of await repos.personTokens.getAllTokensWithoutError()) {
+  // data-only people (eStore Factory's central fetch) are fetched like clients but are not clients: no mail to them or about them
+  const dataOnly = await repos.persons.dataOnlyIds();
+  const isClient = (t: PersonTokens) => !dataOnly.has(t.personId.toLowerCase());
+  for (const token of (await repos.personTokens.getAllTokensWithoutError()).filter(isClient)) {
     log(`Sending weekly status email for: ${token.sellerName} - ${token.sellerPartnerId}`);
     await email.sendClientWeeklySummaryEmail(token);
     await d.sleep(1000);
@@ -116,8 +121,8 @@ export async function weeklyStatus(d: JobDeps): Promise<void> {
       }
       await d.sleep(1000);
     }
-    await email.sendAdminWeeklyDoneProcessTokenSummaryEmail(failed, 'failed while process');
-    await email.sendAdminWeeklyDoneProcessTokenSummaryEmail(completed, 'completed while process');
+    await email.sendAdminWeeklyDoneProcessTokenSummaryEmail(failed.filter(isClient), 'failed while process');
+    await email.sendAdminWeeklyDoneProcessTokenSummaryEmail(completed.filter(isClient), 'completed while process');
   }
   const noSeller = await repos.personTokens.getNullSellerPartnerId();
   if (noSeller.length > 0) {
