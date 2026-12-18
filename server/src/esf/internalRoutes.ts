@@ -17,6 +17,7 @@ import { dataStatus } from './dataStatus.js';
 import { EsfAuthError } from './esfAuth.js';
 import { exportAccounts, exportConnections, linkAccount } from './move.js';
 import { receiveSharedDocument } from './sharedDocuments.js';
+import { shipmentItemsFor } from './sharedShipments.js';
 import type { EsfPlatform } from './platform.js';
 
 const MAX_BODY = 256 * 1024;
@@ -90,6 +91,7 @@ export function esfInternalRoutes(platform: EsfPlatform, deps: EsfAccountDeps, n
     if (!deps.shared) return { stored: false, reason: 'shared reports are not used here' };
     return receiveSharedDocument({ repos: deps.repos, shared: deps.shared, mode: deps.sharedOrders ?? 'own', feesMode: deps.sharedFees ?? 'own', log: deps.log }, body);
   }));
+  r.post('/data/shipment-items', requireService(platform, 'data:read'), handle((req) => shipmentItemsFor(deps.repos, jsonBody(req))));
   r.post('/billing-state', requireService(platform, 'billing:write'), handle((req) => applyBillingState(deps, messageBody(req), now())));
   r.use((_req, res) => { res.status(404).json({ error: 'Not found' }); });
   return r;
