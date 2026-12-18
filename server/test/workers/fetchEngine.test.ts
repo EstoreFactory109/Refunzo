@@ -9,7 +9,7 @@ import type { SpApiRequest } from '../../src/integrations/spapi.js';
 import { TokenCache } from '../../src/workers/tokenCache.js';
 import { Pacer } from '../../src/workers/pacer.js';
 import { computeGroupPlan, currentSlots, executeTask, finishRuns, planDay, readyTasks, type EngineDeps } from '../../src/workers/fetchEngine.js';
-import { streamReportPieces } from '../../src/workers/stages.js';
+import { splitReportText, streamReportPieces } from '../../src/workers/stages.js';
 import { MemorySharedDocumentStore, type SharedDocument } from '../../src/esf/store.js';
 import { gzipSync as gz } from 'node:zlib';
 import v8 from 'node:v8';
@@ -855,6 +855,76 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     await e.drain(200);
     expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'collectReport:LEDGER_SUMMARY'`))[0].s).toBe('done');
     expect(await note('collectReport:LEDGER_SUMMARY')).toContain('not shared with eStore Factory (eStore Factory answered HTTP 503)');
+  });
+
+  // ---------------------------------------------------------------- raw ledger / reimbursement lines kept for eStore Factory (ESF_KEEP_REPORT_ROWS)
+  const keptSets = () => raw(`SELECT Id id, ReportType t, Status s, Header h, \`RowCount\` n FROM EsfReportSets ORDER BY ReportType, CreatedAt`);
+  const keptLines = async (type: string) => (await raw(`SELECT r.Line l FROM EsfReportRows r JOIN EsfReportSets s ON s.Id = r.SetId
+    WHERE s.ReportType = ? AND s.Status = 'current' ORDER BY r.Id`, [type])).map((r: { l: string }) => r.l);
+
+  it('keeps each ledger and reimbursement report of an eStore Factory customer line by line, as Amazon sent it', async () => {
+    const t = await seller();
+    await raw('UPDATE Persons SET SfUserId = ? WHERE Id = ?', [SF, t.personId]);
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.keepReportRows = true;
+    await planDay(e.d);
+    await e.drain(200);
+    const sets = await keptSets();
+    expect(sets.map((x: { t: string; s: string }) => `${x.t}:${x.s}`)).toEqual(['FBA_REIMB:current', 'LEDGER_DETAIL:current', 'LEDGER_SUMMARY:current']);
+    expect(sets.find((x: { t: string }) => x.t === 'LEDGER_SUMMARY')).toMatchObject({ h: 'MSKU\tFNSKU\tASIN\tFound\tLost', n: 1 });
+    expect(await keptLines('LEDGER_SUMMARY')).toEqual(['sku-1\tFN1\tA1\t1\t-6']);
+    expect(await keptLines('FBA_REIMB')).toHaveLength(2);
+    expect(await keptLines('LEDGER_DETAIL')).toEqual(['"2026-01-02T03:04:05+00:00"\t"ref1"\t"FN1"\t"A1"\t"-4"\t"0"\t"D"\t"SELLABLE"\t"US"']);
+    expect(await note('collectReport:LEDGER_SUMMARY')).toContain('raw lines kept for eStore Factory');
+    // the claim writers ran as before
+    expect(await raw(`SELECT ASIN a, DiscrepancyUnits u FROM BackendDisposedInventory`)).toEqual([{ a: 'A1', u: 4 }]);
+  });
+
+  it('a big ledger kept in pieces has every line once; the next day replaces it, never duplicates', async () => {
+    const t = await seller();
+    await raw('UPDATE Persons SET SfUserId = ? WHERE Id = ?', [SF, t.personId]);
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.keepReportRows = true;
+    e.d.reportPieceBytes = 10;
+    await planDay(e.d);
+    await e.drain(200);
+    const first = await keptLines('LEDGER_DETAIL');
+    expect(first).toHaveLength(1);
+    // the same report kept again (a re-run): one current set, same lines
+    await raw(`UPDATE FetchTasks SET Status = 'pending', Attempts = 0, NotBefore = NULL WHERE Stage = 'collectReport:LEDGER_DETAIL'`);
+    await e.drain(200);
+    expect(await keptLines('LEDGER_DETAIL')).toEqual(first);
+    const detail = (await keptSets()).filter((x: { t: string }) => x.t === 'LEDGER_DETAIL');
+    expect(detail.map((x: { s: string }) => x.s).sort()).toEqual(['current', 'replaced']);
+    expect((await raw(`SELECT COUNT(*) c FROM EsfReportRows r JOIN EsfReportSets s ON s.Id = r.SetId WHERE s.Status = 'replaced'`))[0].c).toBe(0);
+  });
+
+  it('keeps nothing for a Refunzo-only person, or with the switch off', async () => {
+    await seller();
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.keepReportRows = true;
+    await planDay(e.d);
+    await e.drain(200);
+    expect(await keptSets()).toEqual([]);
+  });
+
+  it('a failed line write never fails the report and leaves no half set to read', async () => {
+    const t = await seller();
+    await raw('UPDATE Persons SET SfUserId = ? WHERE Id = ?', [SF, t.personId]);
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.keepReportRows = true;
+    const real = e.d.repos.esfReportRows.appendLines.bind(e.d.repos.esfReportRows);
+    e.d.repos.esfReportRows.appendLines = async (id, lines) => { if (lines.some((l) => l.startsWith('sku-1\tFN1\tA1\t1'))) throw new Error('disk full'); return real(id, lines); };
+    await planDay(e.d);
+    await e.drain(200);
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'collectReport:LEDGER_SUMMARY'`))[0].s).toBe('done');
+    expect(await note('collectReport:LEDGER_SUMMARY')).toContain('raw lines not kept');
+    expect((await keptSets()).filter((x: { t: string; s: string }) => x.t === 'LEDGER_SUMMARY' && x.s === 'current')).toEqual([]);
+  });
+
+  it('splitReportText: header, then lines without line ends or blanks', () => {
+    expect(splitReportText('a\tb\r\n1\t2\r\n\r\n3\t4')).toEqual({ header: 'a\tb', lines: ['1\t2', '3\t4'] });
+    expect(splitReportText('')).toEqual({ header: null, lines: [] });
   });
 
   // ---------------------------------------------------------------- fee estimate files eStore Factory shares (ESF_SHARED_FEES)

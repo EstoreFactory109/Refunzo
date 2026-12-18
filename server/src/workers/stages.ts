@@ -80,6 +80,8 @@ export interface StageDeps {
   shared?: { mode: SharedOrdersMode; fees?: SharedOrdersMode; store: SharedDocumentStore; baseUrl: string };
   /** Central fetch (ESF_SHARE_REFUNDS): tells eStore Factory about a ledger / reimbursement report just collected; never fails the stage. */
   announce?: (report: AnnouncedReport) => Promise<void>;
+  /** Central fetch step 2 (ESF_KEEP_REPORT_ROWS): keep the raw ledger / reimbursement lines of eStore Factory-linked people for SellerQI to read. */
+  keepReportRows?: boolean;
 }
 
 export type SalesSource = 'perAsin' | 'shadow' | 'orders';
@@ -177,6 +179,67 @@ async function announceReport(ctx: StageContext, d: StageDeps, type: ReportType,
   } catch (e) {
     d.log(`${ctx.token.id} ${type}: eStore Factory not told (${errText(e)})`);
     return `not shared with eStore Factory (${errText(e)})`;
+  }
+}
+
+/** Raw lines of one report text: [header, lines] (line ends removed, empty lines left out). */
+export function splitReportText(text: string): { header: string | null; lines: string[] } {
+  const all = text.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
+  const header = all.length && all[0]!.trim() !== '' ? all[0]! : null;
+  return { header, lines: header === null ? [] : all.slice(1).filter((l) => l.trim() !== '') };
+}
+
+/**
+ * Keeps a downloaded ledger / reimbursement report's raw lines for eStore Factory (central fetch step 2), after the claim writers ran.
+ * Only with ESF_KEEP_REPORT_ROWS and for people linked to eStore Factory. Never fails the stage: a broken write drops the new set and
+ * the previous complete one stays readable.
+ */
+class ReportRowsWriter {
+  private setId: string | null = null;
+  private broken = false;
+  constructor(private readonly ctx: StageContext, private readonly d: StageDeps, private readonly type: ReportType, private readonly reportId: string, private readonly documentId: string) {}
+
+  static async open(ctx: StageContext, d: StageDeps, type: ReportType, reportId: string, documentId: string): Promise<ReportRowsWriter | null> {
+    if (!d.keepReportRows || !ANNOUNCED[type]) return null;
+    try {
+      const person = await d.repos.persons.getPersonById(ctx.token.personId);
+      if (!person?.sfUserId) return null;
+    } catch (e) {
+      d.log(`${ctx.token.id} ${type}: raw lines not kept (${errText(e)})`);
+      return null;
+    }
+    return new ReportRowsWriter(ctx, d, type, reportId, documentId);
+  }
+
+  async add(text: string): Promise<void> {
+    if (this.broken) return;
+    try {
+      const { header, lines } = splitReportText(text);
+      if (header === null) return;
+      if (!this.setId) {
+        const range = reportRange(this.d, this.type);
+        this.setId = await this.d.repos.esfReportRows.startSet({ personTokenId: this.ctx.token.id, personId: this.ctx.token.personId, reportType: this.type,
+          amazonReportId: this.reportId, documentId: this.documentId, rangeFrom: range.startText, rangeTo: range.endText });
+        await this.d.repos.esfReportRows.setHeader(this.setId, header);
+      }
+      await this.d.repos.esfReportRows.appendLines(this.setId, lines);
+    } catch (e) {
+      this.broken = true;
+      this.d.log(`${this.ctx.token.id} ${this.type}: raw lines not kept (${errText(e)})`);
+    }
+  }
+
+  /** '' when nothing was kept, else a note for the task. */
+  async finish(): Promise<string> {
+    if (!this.setId) return '';
+    try {
+      if (this.broken) { await this.d.repos.esfReportRows.abandonSet(this.setId); return 'raw lines not kept (write failed)'; }
+      await this.d.repos.esfReportRows.finishSet(this.setId);
+      return 'raw lines kept for eStore Factory';
+    } catch (e) {
+      this.d.log(`${this.ctx.token.id} ${this.type}: raw lines not kept (${errText(e)})`);
+      return 'raw lines not kept (write failed)';
+    }
   }
 }
 
@@ -484,6 +547,7 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
   const gzip = !blank(doc.compressionAlgorithm) && doc.compressionAlgorithm === 'GZIP';
   const problems: string[] = [];
   let empty = true; // Amazon answers "no data for this seller" with an EMPTY document: nothing to store, and not an error
+  const keep = await ReportRowsWriter.open(ctx, d, type, req.reportId, got.reportDocumentId as string);
   if (type === 'LEDGER_DETAIL') {
     // the damaged-inventory store finds and updates existing rows, so a ledger can be stored piece by piece; a few big sellers' ledgers are
     // over 512 MB of text (more than one string can hold), so they are unpacked as a stream and only one piece is in memory at a time
@@ -495,12 +559,14 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
       pieces++;
       chars += piece.length;
       problems.push(...(await store(ctx, d, type, piece)));
+      await keep?.add(piece); // after the claim writers, piece by piece
     }
     if (pieces > 1) d.log(`LEDGER_DETAIL ${ctx.token.sellerPartnerId}: ${pieces} pieces, ${Math.round(chars / 1_048_576)} MB, ${Math.round((Date.now() - started) / 1000)} s`);
   } else {
     const text = (gzip ? gunzipSync(bytes) : bytes).toString('utf8');
-    if (text.trim() !== '') { empty = false; problems.push(...(await store(ctx, d, type, text))); }
+    if (text.trim() !== '') { empty = false; problems.push(...(await store(ctx, d, type, text))); await keep?.add(text); }
   }
+  const kept = keep ? await keep.finish() : '';
   await d.repos.fetch.reportStored(req.id, problems.length ? problems.join('; ').slice(0, 2000) : null);
 
   const spawn: NewTask[] = type === 'FEES' ? await unitsSoldSpawn(ctx, d) : [];
@@ -516,7 +582,7 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
     }
   }
   const told = empty ? '' : await announceReport(ctx, d, type, req.reportId, got.reportDocumentId as string);
-  const withCompare = (note?: string) => [note, compared, told].filter(Boolean).join(' | ') || undefined;
+  const withCompare = (note?: string) => [note, compared, told, kept].filter(Boolean).join(' | ') || undefined;
   if (problems.length) return { kind: 'done', note: withCompare(`stored with problems: ${problems.join('; ')}`), spawn };
   return empty ? { kind: 'done', note: withCompare('empty report: Amazon has no data for this period'), spawn } : { kind: 'done', note: withCompare(), spawn };
 }
