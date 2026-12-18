@@ -27,10 +27,10 @@ import {
 import type { FetchTask, NewTask, TaskStatus } from '../repositories/fetchRepository.js';
 import type { Repositories } from '../repositories/index.js';
 import { getSellerUrl, tryDecompressGzip } from './amazonMarketplace.js';
-import { addDaysText, chunkRange, daysBetween, daysPerReport, parseOrders, planRanges, rangeChunk, salesChannelOf, salesChannelsOf } from './ordersReport.js';
+import { addDaysText, chunkRange, dayStartIn, daysBetween, daysPerReport, fullDaysIn, orderDayZone, parseOrders, planRanges, rangeChunk, salesChannelOf, salesChannelsOf } from './ordersReport.js';
 import type { Pacer } from './pacer.js';
 import type { TokenCache } from './tokenCache.js';
-import { compareDays, fullUtcDays, type SharedOrdersMode } from '../esf/sharedDocuments.js';
+import { compareDays, type SharedOrdersMode } from '../esf/sharedDocuments.js';
 import type { SharedDocumentStore } from '../esf/store.js';
 
 export const REPORT_TYPES = ['FEES', 'LEDGER_SUMMARY', 'FBA_REIMB', 'LEDGER_DETAIL', 'MONTHLY_REIMB'] as const;
@@ -641,8 +641,9 @@ async function sharedOrders(ctx: StageContext, d: StageDeps): Promise<StageOutco
       if (goneStatus(e)) { await sh.store.dropShared(ctx.token.id, doc.documentId); notes.push(`${doc.documentId}: ${errText(e)}`); } else { retry++; notes.push(`${doc.documentId}: download failed (${errText(e)})`); }
       continue;
     }
-    const parsed = parseOrders((doc.gzip ? gunzipSync(bytes) : bytes).toString('utf8'), salesChannelsOf(ctx.token.region));
-    const days = fullUtcDays(doc.from, doc.to).filter((x) => x >= w.from && x <= w.last);
+    const zone = orderDayZone(ctx.token.region);
+    const parsed = parseOrders((doc.gzip ? gunzipSync(bytes) : bytes).toString('utf8'), salesChannelsOf(ctx.token.region), zone);
+    const days = fullDaysIn(doc.from, doc.to, zone).filter((x) => x >= w.from && x <= w.last);
     if (days.length === 0) notes.push(`${doc.documentId}: no whole day in the window`);
     else if (parsed.lines === 0) notes.push(`${doc.documentId}: empty file, nothing ${sh.mode === 'compare' ? 'compared' : 'saved'}`);
     else if (sh.mode === 'compare') {
@@ -665,7 +666,10 @@ async function sharedOrders(ctx: StageContext, d: StageDeps): Promise<StageOutco
 }
 
 async function createOrdersReport(ctx: StageContext, d: StageDeps, r: { from: string; to: string }) {
-  const body = newCreateReportViewModel({ reportOptions: null, reportType: ORDERS_REPORT, dataStartTime: `${r.from}T00:00:00+00:00`, dataEndTime: `${r.to}T23:59:59+00:00`, marketplaceIds: [ctx.region.marketPlaceId] });
+  const zone = orderDayZone(ctx.token.region);
+  const start = new Date(dayStartIn(r.from, zone)).toISOString();
+  const end = new Date(dayStartIn(addDaysText(r.to, 1), zone) - 1000).toISOString();
+  const body = newCreateReportViewModel({ reportOptions: null, reportType: ORDERS_REPORT, dataStartTime: start, dataEndTime: end, marketplaceIds: [ctx.region.marketPlaceId] });
   return api<CreateReportResponseViewModel>(ctx, d, 'POST', REPORTS, [], 'CreateReportResponseViewModel', body);
 }
 
@@ -712,7 +716,7 @@ async function collectOrders(ctx: StageContext, d: StageDeps): Promise<StageOutc
   if (blank(doc.url)) return { kind: 'failed', error: 'orders report document has no download address' };
   const bytes = await d.http.getBytes(doc.url as string);
   const text = (!blank(doc.compressionAlgorithm) && doc.compressionAlgorithm === 'GZIP' ? gunzipSync(bytes) : bytes).toString('utf8');
-  const parsed = parseOrders(text, salesChannelsOf(ctx.token.region));
+  const parsed = parseOrders(text, salesChannelsOf(ctx.token.region), orderDayZone(ctx.token.region));
   // Amazon sometimes builds this report empty (no document, or only a header) for days that do have orders (SellerQI saw it): a seller that sold in the
   // week before OR after the range gets another try. The catch-up runs newest first, so the days after are the ones already fetched.
   if (parsed.lines === 0 && p.requests < MAX_ATTEMPTS) {

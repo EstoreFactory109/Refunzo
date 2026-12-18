@@ -25,8 +25,68 @@ export function salesChannelsOf(region: string | null | undefined): string[] {
   return main ? [main, ...(CHANNEL_ALIASES[(region ?? '').trim().toUpperCase()] ?? [])] : [];
 }
 
+/**
+ * Same time zones as SellerQI (utils/marketplaceTimezone.js): Seller Central and the Ads console count a day in the marketplace's own
+ * time; Amazon reports the North American marketplaces in Pacific time.
+ */
+const MARKETPLACE_TZ: Record<string, string> = {
+  USA: 'America/Los_Angeles', CAN: 'America/Los_Angeles', MEX: 'America/Los_Angeles', BRA: 'America/Sao_Paulo',
+  IE: 'Europe/Dublin', ESP: 'Europe/Madrid', GBR: 'Europe/London', FRA: 'Europe/Paris', BEL: 'Europe/Brussels', NLD: 'Europe/Amsterdam',
+  DEU: 'Europe/Berlin', ITA: 'Europe/Rome', SWE: 'Europe/Stockholm', ZAF: 'Africa/Johannesburg', POL: 'Europe/Warsaw', EGY: 'Africa/Cairo',
+  TUR: 'Europe/Istanbul', SAU: 'Asia/Riyadh', ARE: 'Asia/Dubai', IND: 'Asia/Kolkata', SGP: 'Asia/Singapore', AUS: 'Australia/Sydney', JPN: 'Asia/Tokyo',
+};
+
+/**
+ * The time zone orders are counted in. ESF_MARKETPLACE_DAYS=true: the marketplace's own day, as SellerQI and BidBison count it (central
+ * fetch: one day boundary in every app). Unset: UTC days, as before.
+ */
+export function orderDayZone(region: string | null | undefined): string {
+  if (String(process.env.ESF_MARKETPLACE_DAYS ?? '').trim().toLowerCase() !== 'true') return 'UTC';
+  return MARKETPLACE_TZ[(region ?? '').trim().toUpperCase()] ?? 'America/Los_Angeles';
+}
+
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+/** The calendar day (YYYY-MM-DD) of an instant in `zone`. */
+export function dayIn(epochMs: number, zone: string): string {
+  if (zone === 'UTC') return new Date(epochMs).toISOString().slice(0, 10);
+  let f = dayFormats.get(zone);
+  if (!f) dayFormats.set(zone, (f = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' })));
+  return f.format(new Date(epochMs));
+}
+
+/** The instant a calendar day starts in `zone` (handles summer time: the offset is read for that day). */
+export function dayStartIn(day: string, zone: string): number {
+  const utcMidnight = Date.parse(`${day}T00:00:00Z`);
+  if (zone === 'UTC') return utcMidnight;
+  let t = utcMidnight;
+  for (let i = 0; i < 3; i++) { // converge on the local midnight (one step usually; a second across a change of offset)
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(t));
+    const g = (k: string) => Number(parts.find((p) => p.type === k)!.value);
+    const shownAsUtc = Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second'));
+    t -= shownAsUtc - utcMidnight;
+  }
+  return t;
+}
+
+/** The days of `zone` that lie wholly inside [from, to] (ISO times). */
+export function fullDaysIn(from: string, to: string, zone: string): string[] {
+  const start = Date.parse(from);
+  const end = Date.parse(to);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return [];
+  const out: string[] = [];
+  let day = dayIn(start, zone);
+  if (dayStartIn(day, zone) < start) day = addDaysText(day, 1);
+  for (let i = 0; i < 800; i++) {
+    const next = addDaysText(day, 1);
+    if (dayStartIn(next, zone) - 1 > end) break;
+    out.push(day);
+    day = next;
+  }
+  return out;
+}
+
 export interface ParsedOrders {
-  /** units per UTC day (YYYY-MM-DD) per ASIN */
+  /** units per day (YYYY-MM-DD, UTC or the marketplace's day: orderDayZone) per ASIN */
   days: Map<string, Map<string, number>>;
   /** order lines in the report (any channel / status): 0 means the report was empty */
   lines: number;
@@ -34,8 +94,8 @@ export interface ParsedOrders {
   units: number;
 }
 
-/** Sums `quantity` per UTC purchase day and ASIN; skips cancelled orders and other channels than `salesChannel`. */
-export function parseOrders(text: string, salesChannel: string | readonly string[]): ParsedOrders {
+/** Sums `quantity` per purchase day (in `zone`, UTC by default) and ASIN; skips cancelled orders and other channels than `salesChannel`. */
+export function parseOrders(text: string, salesChannel: string | readonly string[], zone = 'UTC'): ParsedOrders {
   const out: ParsedOrders = { days: new Map(), lines: 0, units: 0 };
   if (text.trim() === '') return out; // Amazon sometimes finishes a report with an EMPTY document: no lines, not a malformed report
   const lines = text.split(/\r?\n/);
@@ -54,7 +114,7 @@ export function parseOrders(text: string, salesChannel: string | readonly string
     const qty = Number.parseInt((f[col.qty] ?? '').trim(), 10);
     const when = new Date((f[col.date] ?? '').trim());
     if (!asin || !Number.isFinite(qty) || qty <= 0 || Number.isNaN(when.getTime())) continue;
-    const day = when.toISOString().slice(0, 10);
+    const day = dayIn(when.getTime(), zone);
     const perAsin = out.days.get(day) ?? out.days.set(day, new Map()).get(day)!;
     perAsin.set(asin, (perAsin.get(asin) ?? 0) + qty);
     out.units += qty;

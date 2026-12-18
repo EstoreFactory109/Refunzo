@@ -12,6 +12,7 @@
  * connection is switched off, failed to renew (IsInError) or refused by Amazon (SellerAccess no_access), 'none' = no connection yet.
  * eStore Factory then asks the person to connect Amazon again; the new connection reaches Refunzo through POST /accounts.
  */
+import type { EsfStore } from './store.js';
 import { z } from 'zod';
 import { nowNaive } from '../common/dates.js';
 import { HttpError } from '../http/httpError.js';
@@ -19,7 +20,7 @@ import type { Repositories } from '../repositories/index.js';
 
 export type DataState = 'loading' | 'ready' | 'delayed';
 export type AmazonHealth = 'ok' | 'reconnect' | 'none';
-export interface DataStatus { state: DataState; done: number; total: number; amazon?: AmazonHealth }
+export interface DataStatus { state: DataState; done: number; total: number; amazon?: AmazonHealth; dataThrough?: Record<string, string> }
 
 export const DELAYED_AFTER_MS = 48 * 3600_000;
 
@@ -54,7 +55,7 @@ export function amazonHealthOf(tokens: { isActive: boolean | null; isInError: bo
 
 const bodySchema = z.object({ sfUserId: z.string().trim().min(1).max(64) });
 
-export async function dataStatus(repos: Pick<Repositories, 'persons' | 'personTokens' | 'fetch'>, body: unknown, now: () => Date = nowNaive): Promise<DataStatus> {
+export async function dataStatus(repos: Pick<Repositories, 'persons' | 'personTokens' | 'fetch'>, body: unknown, now: () => Date = nowNaive, store?: Pick<EsfStore, 'dataThrough'>): Promise<DataStatus> {
   const parsed = bodySchema.safeParse(body);
   if (!parsed.success) throw new HttpError(400, 'Invalid request: sfUserId is required.');
   const person = await repos.persons.getBySfUserId(parsed.data.sfUserId);
@@ -64,5 +65,7 @@ export async function dataStatus(repos: Pick<Repositories, 'persons' | 'personTo
   for (const t of tokens) runs.push({ createdOn: t.createdOn ?? null, run: await repos.fetch.firstRunOfToken(t.id) });
   const noAccess = new Set((await repos.fetch.noAccessSellers()).map((s) => s.personTokenId.toLowerCase()));
   const amazon = amazonHealthOf(tokens.map((t) => ({ isActive: t.isActive, isInError: t.isInError, noAccess: noAccess.has(t.id.toLowerCase()) })));
-  return { ...dataStateOf(runs, now(), person.createdOn ?? null), amazon };
+  // central fetch: the shared "data up to" day per marketplace, when eStore Factory has sent one
+  const through = store ? await store.dataThrough(person.id).catch(() => ({})) : {};
+  return { ...dataStateOf(runs, now(), person.createdOn ?? null), amazon, ...(Object.keys(through).length ? { dataThrough: through } : {}) };
 }

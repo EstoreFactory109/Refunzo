@@ -23,6 +23,9 @@ export interface EsfStore {
   firstFetchWaiting(personId: string): Promise<boolean>;
   /** true when the person's first fetch was held (and no longer is). */
   releaseFirstFetch(personId: string): Promise<boolean>;
+  /** Central fetch: the last day all of the person's data is complete, per marketplace, as eStore Factory last sent it (POST /data/state). */
+  saveDataThrough(personId: string, marketplaceId: string, through: string): Promise<void>;
+  dataThrough(personId: string): Promise<Record<string, string>>;
 }
 
 /** A report file eStore Factory fetched from Amazon and shares (POST /internal/v1/data/documents), waiting for the connection's next fetch run. */
@@ -92,6 +95,8 @@ export class RedisEsfStore implements EsfStore {
   async waitFirstFetch(personId: string, ms: number) { await this.redis.set(`${this.prefix}firstfetch:${id(personId)}`, '1', 'PX', ms); }
   async firstFetchWaiting(personId: string) { return (await this.redis.exists(`${this.prefix}firstfetch:${id(personId)}`)) === 1; }
   async releaseFirstFetch(personId: string) { return (await this.redis.del(`${this.prefix}firstfetch:${id(personId)}`)) === 1; }
+  async saveDataThrough(personId: string, marketplaceId: string, through: string) { await this.redis.hset(`${this.prefix}through:${id(personId)}`, marketplaceId, through); }
+  async dataThrough(personId: string) { return this.redis.hgetall(`${this.prefix}through:${id(personId)}`); }
 }
 
 export class MemoryEsfStore implements EsfStore {
@@ -105,6 +110,9 @@ export class MemoryEsfStore implements EsfStore {
   constructor(private readonly now: () => number = Date.now) {}
   async waitFirstFetch(personId: string, ms: number) { this.waiting.set(id(personId), this.now() + ms); }
   async firstFetchWaiting(personId: string) { return (this.waiting.get(id(personId)) ?? 0) > this.now(); }
+  readonly through = new Map<string, Record<string, string>>();
+  async saveDataThrough(personId: string, marketplaceId: string, day: string) { this.through.set(id(personId), { ...(this.through.get(id(personId)) ?? {}), [marketplaceId]: day }); }
+  async dataThrough(personId: string) { return { ...(this.through.get(id(personId)) ?? {}) }; }
   async releaseFirstFetch(personId: string) {
     const was = await this.firstFetchWaiting(personId);
     this.waiting.delete(id(personId));

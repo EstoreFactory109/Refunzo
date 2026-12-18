@@ -9,8 +9,10 @@
  *   POST /accounts/data-status  accounts:read    first Amazon fetch in yet? (esf/dataStatus.ts)
  *   POST /accounts/export       accounts:export  the move of existing customers (esf/move.ts), with /accounts/link and /accounts/connections
  *   POST /data/documents        data:write       a report eStore Factory fetched and shares (esf/sharedDocuments.ts)
+ *   POST /data/state            data:write       the shared "data up to" day per marketplace (esf/dataThrough.ts)
  */
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
+import { receiveDataState } from './dataThrough.js';
 import { HttpError } from '../http/httpError.js';
 import { applyBillingState, provisionAccount, releaseFirstFetch, type EsfAccountDeps } from './accounts.js';
 import { dataStatus } from './dataStatus.js';
@@ -82,7 +84,7 @@ export function esfInternalRoutes(platform: EsfPlatform, deps: EsfAccountDeps, n
   r.post('/ping', requireService(platform, 'system:ping'), ping);
   r.post('/accounts', requireService(platform, 'accounts:write'), handle((req) => provisionAccount(deps, messageBody(req))));
   r.post('/accounts/first-fetch-release', requireService(platform, 'accounts:write'), handle((req) => releaseFirstFetch(deps, messageBody(req))));
-  r.post('/accounts/data-status', requireService(platform, 'accounts:read'), handle((req) => dataStatus(deps.repos, jsonBody(req), deps.clock)));
+  r.post('/accounts/data-status', requireService(platform, 'accounts:read'), handle((req) => dataStatus(deps.repos, jsonBody(req), deps.clock, deps.store)));
   r.post('/accounts/export', requireService(platform, 'accounts:export'), handle((req) => exportAccounts(deps.repos, jsonBody(req))));
   r.post('/accounts/link', requireService(platform, 'accounts:write'), handle((req) => linkAccount(deps.repos, jsonBody(req))));
   r.post('/accounts/connections', requireService(platform, 'accounts:export'), handle((req) => exportConnections(deps.repos, jsonBody(req))));
@@ -91,6 +93,7 @@ export function esfInternalRoutes(platform: EsfPlatform, deps: EsfAccountDeps, n
     if (!deps.shared) return { stored: false, reason: 'shared reports are not used here' };
     return receiveSharedDocument({ repos: deps.repos, shared: deps.shared, mode: deps.sharedOrders ?? 'own', feesMode: deps.sharedFees ?? 'own', log: deps.log }, body);
   }));
+  r.post('/data/state', requireService(platform, 'data:write'), handle((req) => receiveDataState(deps, messageBody(req))));
   r.post('/data/shipment-items', requireService(platform, 'data:read'), handle((req) => shipmentItemsFor(deps.repos, jsonBody(req))));
   r.post('/billing-state', requireService(platform, 'billing:write'), handle((req) => applyBillingState(deps, messageBody(req), now())));
   r.use((_req, res) => { res.status(404).json({ error: 'Not found' }); });
