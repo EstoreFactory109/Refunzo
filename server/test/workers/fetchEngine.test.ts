@@ -623,8 +623,8 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     // the year is fetched already except the last 7 days; A1 sold on the day before them
     const days = [];
     for (let t = Date.parse('2025-03-04'); t <= Date.parse('2026-03-03'); t += 86_400_000) days.push(new Date(t).toISOString().slice(0, 10));
-    for (const d of days.slice(0, -7)) await raw(`INSERT INTO SalesDaily VALUES (?, ?, '', 0)`, [TOK.toLowerCase(), d]);
-    await raw(`INSERT INTO SalesDaily VALUES (?, '2026-02-24', 'A1', 2)`, [TOK.toLowerCase()]);
+    for (const d of days.slice(0, -7)) await raw(`INSERT INTO SalesDaily (PersonTokenId, Day, Asin, Units) VALUES (?, ?, '', 0)`, [TOK.toLowerCase(), d]);
+    await raw(`INSERT INTO SalesDaily (PersonTokenId, Day, Asin, Units) VALUES (?, '2026-02-24', 'A1', 2)`, [TOK.toLowerCase()]);
     const a = ordersAmazon({ orders: (n) => (n === 1 ? ordersTsv() : yearOfOrders) });
     const e = engine(a.handler, { downloads: a.downloads });
     salesOn(e, 'orders');
@@ -637,7 +637,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
   const seedFetched = async (skip: (day: string) => boolean) => { // marker rows for every day of the window except those `skip` says
     for (let t = Date.parse('2025-03-04'); t <= Date.parse('2026-03-03'); t += 86_400_000) {
       const d = new Date(t).toISOString().slice(0, 10);
-      if (!skip(d)) await raw(`INSERT INTO SalesDaily VALUES (?, ?, '', 0)`, [TOK.toLowerCase(), d]);
+      if (!skip(d)) await raw(`INSERT INTO SalesDaily (PersonTokenId, Day, Asin, Units) VALUES (?, ?, '', 0)`, [TOK.toLowerCase(), d]);
     }
   };
 
@@ -658,7 +658,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     await seller();
     // fetched: everything except Jan 2 .. Jan 31 and the last 7 days; A1 sold on Feb 1, right after the gap (catch-up runs newest first)
     await seedFetched((d) => (d >= '2026-01-02' && d <= '2026-01-31') || d >= '2026-02-25');
-    await raw(`INSERT INTO SalesDaily VALUES (?, '2026-02-01', 'A1', 3)`, [TOK.toLowerCase()]);
+    await raw(`INSERT INTO SalesDaily (PersonTokenId, Day, Asin, Units) VALUES (?, '2026-02-01', 'A1', 3)`, [TOK.toLowerCase()]);
     const a = ordersAmazon({ orders: (n) => (n === 1 ? yearOfOrders : '') }); // 1st request = the last 7 days, the gap comes back empty every time
     const e = engine(a.handler, { downloads: a.downloads });
     salesOn(e, 'orders');
@@ -747,7 +747,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect(await units()).toEqual({ A1: 8, A2: 0 }); // compare writes nothing
   });
 
-  it('shared: a waiting file is saved instead of asking Amazon for orders; only its whole UTC days', async () => {
+  it('shared: a waiting file is saved first; Amazon is asked only for the days still missing, never for the file\'s days', async () => {
     const t = await seller();
     const a = ordersAmazon();
     const e = engine(a.handler, { downloads: a.downloads });
@@ -755,16 +755,32 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     const doc = sharedDoc(1);
     const sh = sharedOn(e, 'shared', { [doc.path]: ordersTsv(
       ['o1', '2026-03-01T10:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '5', '20'],
-      ['o2', '2026-02-28T20:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '2', '20'], // UTC day 02-28 is only partly in the window: left alone
+      ['o2', '2026-02-28T20:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '2', '20'], // UTC day 02-28 is only partly in the file: left alone
     ) });
     await sh.store.addShared(t.id, doc);
     await planDay(e.d);
-    await e.drain(200);
-    expect(a.requests()).toBe(0);
-    expect(await note('salesSync')).toContain('Amazon not asked');
-    expect(await note('sharedOrders')).toContain(`${doc.documentId}: 1 days saved (7 units)`);
-    expect(await raw(`SELECT DATE_FORMAT(Day, '%Y-%m-%d') d, Asin a, Units u FROM SalesDaily ORDER BY Day, Asin`)).toEqual([{ d: '2026-03-01', a: '', u: 0 }, { d: '2026-03-01', a: 'A1', u: 5 }]);
-    expect(await note('salesTotals')).toContain('catch-up: 1 of 365 days');
+    await e.drain(400);
+    expect(await note('salesSync')).toContain(`${doc.documentId}: 1 days saved (7 units in the file)`);
+    expect(a.requests()).toBeGreaterThan(0); // the rest of the 12 months
+    // the file's day is kept as the file said: Amazon's reports cover only the other days
+    expect(await raw(`SELECT Asin a, Units u FROM SalesDaily WHERE Day = '2026-03-01' ORDER BY Asin`)).toEqual([{ a: '', u: 0 }, { a: 'A1', u: 5 }]);
+    expect(await sh.store.sharedFor(t.id)).toEqual([]);
+  });
+
+  it('shared: a file never overwrites a day Refunzo fetched itself after the file was made', async () => {
+    const t = await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders', { resyncDays: 0 }); // no re-fetch of recent days from Amazon in this test
+    const id = '600000000000000000000003'; // made in 2021
+    const doc = sharedDoc(3, { documentId: id, path: `/internal/v1/data/documents/${id}` });
+    const sh = sharedOn(e, 'shared', { [doc.path]: ordersTsv(['o1', '2026-03-01T10:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '5', '20']) });
+    await raw(`INSERT INTO SalesDaily (PersonTokenId, Day, Asin, Units, FetchedAt) VALUES (?, '2026-03-01', '', 0, '2026-03-03 10:00:00'), (?, '2026-03-01', 'A1', 9, NULL)`, [TOK.toLowerCase(), TOK.toLowerCase()]);
+    await sh.store.addShared(t.id, doc);
+    await planDay(e.d);
+    await e.drain(400);
+    expect(await note('salesSync')).toContain(`${id}: 0 days saved (5 units in the file), 1 fetched by Refunzo after the file was made kept`);
+    expect(await raw(`SELECT Units u FROM SalesDaily WHERE Day = '2026-03-01' AND Asin = 'A1'`)).toEqual([{ u: 9 }]);
   });
 
   it('shared with no file waiting asks Amazon as before', async () => {
@@ -776,7 +792,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     await planDay(e.d);
     await e.drain(200);
     expect(a.requests()).toBe(13);
-    expect(await note('salesSync')).toContain('no file shared by eStore Factory, Amazon asked');
+    expect(await note('salesSync')).toContain('shared files: none waiting, Amazon asked');
     expect(await units()).toEqual({ A1: 8, A2: 0 });
   });
 
@@ -861,10 +877,24 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     await planDay(e.d);
     await e.drain(200);
     expect(feePosts(e)).toBe(0);
-    expect(await note('requestReport:FEES')).toBe(`fees file ${newer.documentId} shared by eStore Factory: Amazon not asked`);
+    expect(await note('requestReport:FEES')).toBe('fees file shared by eStore Factory: Amazon not asked');
+    expect(await note('collectReport:FEES')).toBe(`fees file ${newer.documentId} shared by eStore Factory: Amazon not asked`);
     expect((await raw("SELECT Fees f, UnitsSold u FROM FeeProtector WHERE ASIN = 'A1'"))[0]).toEqual({ f: 7, u: 12 });
     expect(await sh.store.sharedFor(t.id)).toEqual([]); // the older file is dropped too
     expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'backendFees'`))[0].s).toBe('done');
+  });
+
+  it('fees shared: a seller whose shipments Amazon refused is still asked for the report, so "no access" is found', async () => {
+    const t = await seller();
+    const e = engine((r) => (r.resource === '/fba/inbound/v0/shipments' || r.method === 'POST' ? { status: 403 } : undefined));
+    const doc = feesDoc(1);
+    const sh = sharedOn(e, 'shared', { [doc.path]: sharedFeesTsv('7') });
+    e.d.shared!.mode = 'own';
+    e.d.shared!.fees = 'shared';
+    await sh.store.addShared(t.id, doc);
+    await planDay(e.d);
+    await e.drain(200);
+    expect((await k.repos.fetch.noAccessSellers()).map((s) => s.personTokenId)).toEqual([TOK.toLowerCase()]);
   });
 
   it('fees shared with no file waiting, or a file that cannot be downloaded, asks Amazon as before', async () => {

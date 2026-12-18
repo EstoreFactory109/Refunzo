@@ -386,12 +386,14 @@ async function requestReport(ctx: StageContext, d: StageDeps, type: ReportType):
     if (await d.repos.reports.checkIfReportExists('FBA Reimbursements', r.start!, r.end!, ctx.token)) return { kind: 'done', note: 'already stored this month' };
   }
   if (type === 'FEES' && d.shared?.fees === 'shared') { // eStore Factory already asked Amazon for this seller's fee estimates
-    const file = await sharedFeesText(ctx, d);
-    if (file) {
-      const problems = file.text.trim() === '' ? [] : await store(ctx, d, 'FEES', file.text);
-      const spawn = await unitsSoldSpawn(ctx, d);
-      const note = `fees file ${file.documentId} shared by eStore Factory: Amazon not asked`;
-      return { kind: 'done', note: problems.length ? `${note}; stored with problems: ${problems.join('; ')}` : note, spawn };
+    // Amazon refused this seller's shipments in this run: ask Amazon for the report too, so a seller with no access is found
+    // ("403 on shipments AND reports") instead of being hidden behind eStore Factory's file
+    const shipmentsRefused = (await d.repos.fetch.tasksOfSeller(ctx.task.runDate, ctx.token.id))
+      .some((t) => t.stage === 'shipments' && t.chunk === '' && t.error?.startsWith('403'));
+    const waiting = (await sharedOfType(d, ctx.token.id, 'fees')).filter((x) => Date.parse(x.expiresAt) > Date.now());
+    if (!shipmentsRefused && waiting.length) {
+      // stored by the collect task, which waits for the shipments and their items like Amazon's own fees report (the import values them)
+      return { kind: 'done', note: 'fees file shared by eStore Factory: Amazon not asked', spawn: [spawnFor(ctx, 'collectReport:FEES', { payload: { shared: true } })] };
     }
   }
   const req = await d.repos.fetch.ensureReport(ctx.task.runDate, ctx.token.id, type);
@@ -433,6 +435,22 @@ async function store(ctx: StageContext, d: StageDeps, type: ReportType, text: st
 }
 
 async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType): Promise<StageOutcome> {
+  if (type === 'FEES' && (ctx.task.payload as { shared?: boolean } | null)?.shared) {
+    const file = await sharedFeesText(ctx, d);
+    if (file) {
+      const problems = file.text.trim() === '' ? [] : await store(ctx, d, 'FEES', file.text);
+      const spawn = await unitsSoldSpawn(ctx, d);
+      const note = `fees file ${file.documentId} shared by eStore Factory: Amazon not asked`;
+      return { kind: 'done', note: problems.length ? `${note}; stored with problems: ${problems.join('; ')}` : note, spawn };
+    }
+    // the file is gone (expired, refused, download failed): Amazon is asked, and this task collects that report
+    const req = await d.repos.fetch.ensureReport(ctx.task.runDate, ctx.token.id, type);
+    const created = await createReport(ctx, d, type);
+    if (blank(created.data.reportId)) return { kind: 'failed', error: `shared fees file unusable; create ${AMAZON_REPORT[type]} answered ${created.status}` };
+    await d.repos.fetch.reportRequested(req.id, created.data.reportId, null);
+    await d.repos.fetch.updatePayload(ctx.task.id, null);
+    return { kind: 'later', at: later(d, d.firstCollectDelayMs), countAttempt: false, note: 'shared fees file unusable: Amazon asked' };
+  }
   const req = await d.repos.fetch.getReport(ctx.task.runDate, ctx.token.id, type);
   if (!req?.reportId) return { kind: 'failed', error: 'no requested report to collect' };
   const got = (await api<GetReportResponseViewModel>(ctx, d, 'GET', `${REPORTS}/${req.reportId}`, [], 'GetReportResponseViewModel')).data;
@@ -534,10 +552,10 @@ async function salesSync(ctx: StageContext, d: StageDeps): Promise<StageOutcome>
   const cfg = d.sales!;
   const w = salesWindow(ctx.task.runDate);
   const sharedMode = d.shared?.mode ?? 'own';
-  if (sharedMode === 'shared') {
-    const waiting = await sharedOfType(d, ctx.token.id, 'orders');
-    if (waiting.length) return { kind: 'done', note: `${waiting.length} orders files shared by eStore Factory: Amazon not asked`, spawn: [spawnFor(ctx, 'sharedOrders')] };
-  }
+  // shared: the files eStore Factory already fetched are saved first; Amazon is then asked only for the days still missing
+  // (the 12-month history, days no file covered). A file whose download failed is tried again later by its own task.
+  let fromFiles: SharedFilesResult | null = null;
+  if (sharedMode === 'shared') fromFiles = await useSharedOrderFiles(ctx, d);
   const fetched = await d.repos.fetch.salesFetchedDays(ctx.token.id, w.from, w.last);
   // how busy the seller is decides the days per report: the last 30 fetched days, else the per-product numbers already stored
   const recent = await d.repos.fetch.salesUnits(ctx.token.id, addDaysText(w.last, -29), w.last);
@@ -548,12 +566,15 @@ async function salesSync(ctx: StageContext, d: StageDeps): Promise<StageOutcome>
     for (const r of await d.repos.feeProtector.getAllByPersonId(ctx.token.personId)) seen.set(r.asin, r.unitsSold ?? 0);
     perDay = [...seen.values()].reduce((s, v) => s + v, 0) / 365;
   }
-  const ranges = planRanges({ windowFrom: w.from, yesterday: w.last, fetched, resyncDays: cfg.resyncDays, perReport: daysPerReport(perDay), cap: cfg.maxReports });
+  // a file saved this run already brought the recent days up to date: no re-fetch of them from Amazon
+  const resyncDays = fromFiles && fromFiles.savedDays > 0 ? 0 : cfg.resyncDays;
+  const ranges = planRanges({ windowFrom: w.from, yesterday: w.last, fetched, resyncDays, perReport: daysPerReport(perDay), cap: cfg.maxReports });
   const spawn = ranges.map((r, i) => spawnFor(ctx, 'requestReport:ORDERS', { chunk: rangeChunk(r), ...(i >= ORDERS_BURST ? { notBefore: later(d, (i - ORDERS_BURST + 1) * ORDERS_SPACING_MS) } : {}) }));
   const total = daysBetween(w.from, w.last).length;
   if (sharedMode === 'compare') spawn.push(spawnFor(ctx, 'sharedOrders'));
-  const fallback = sharedMode === 'shared' ? '; no file shared by eStore Factory, Amazon asked' : '';
-  return { kind: 'done', note: `${ranges.length} orders reports of up to ${daysPerReport(perDay)} days (${fetched.size} of ${total} days fetched before)${fallback}`, spawn };
+  if (fromFiles?.retry) spawn.push(spawnFor(ctx, 'sharedOrders', { notBefore: later(d, SHARED_RETRY_MS) }));
+  const shared = fromFiles ? `; shared files: ${fromFiles.notes.join(' | ') || 'none waiting, Amazon asked'}` : '';
+  return { kind: 'done', note: `${ranges.length} orders reports of up to ${daysPerReport(perDay)} days (${fetched.size} of ${total} days fetched before)${shared}`, spawn };
 }
 
 /** The waiting files of one type for a connection (a file stored before types existed is an orders file). */
@@ -621,47 +642,77 @@ async function unitsSoldSpawn(ctx: StageContext, d: StageDeps): Promise<NewTask[
 const SHARED_RETRY_MS = 30 * 60_000;
 const goneStatus = (e: unknown) => /status code does not indicate success: (401|403|404|410)\b/.test(errText(e));
 
+/** When eStore Factory stored the file: the first 4 bytes of its id (a MongoDB ObjectId) are the second it was made. */
+export function sharedFileMadeAt(documentId: string): Date | null {
+  const secs = Number.parseInt(documentId.slice(0, 8), 16);
+  return Number.isFinite(secs) && secs > 0 ? new Date(secs * 1000) : null;
+}
+
+/** Days a shared file may write: not fetched yet, or fetched before the file was made (an older file never overwrites newer numbers). */
+export function daysOlderThan(days: string[], fetchedAt: Map<string, Date | null>, madeAt: Date | null): string[] {
+  if (!madeAt) return days.filter((x) => !fetchedAt.has(x));
+  return days.filter((x) => {
+    if (!fetchedAt.has(x)) return true;
+    const at = fetchedAt.get(x);
+    return !at || at.getTime() < madeAt.getTime();
+  });
+}
+
+interface SharedFilesResult { notes: string[]; retry: number; savedDays: number }
+
 /**
- * The orders files eStore Factory shared with this connection (esf/sharedDocuments.ts), oldest first. compare: each file's whole UTC days
- * already stored by Refunzo's own fetch are compared ASIN by ASIN (written nowhere, the result is the note); shared: those days are saved
- * as the orders report would have saved them. A used, expired or refused file is forgotten.
+ * The orders files eStore Factory shared with this connection (esf/sharedDocuments.ts), oldest first. compare: each file's whole days
+ * already stored by Refunzo's own fetch are compared ASIN by ASIN (written nowhere, the result is the note); shared: its whole days in
+ * the window are saved as the orders report would have saved them, except days Refunzo fetched itself after the file was made.
+ * A used, expired or refused file is forgotten; a download that may pass is counted in `retry` and the file kept.
  */
-async function sharedOrders(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
-  const sh = d.shared;
-  if (!sh || sh.mode === 'own') return { kind: 'done', note: 'shared orders files not used' };
+async function useSharedOrderFiles(ctx: StageContext, d: StageDeps): Promise<SharedFilesResult> {
+  const sh = d.shared!;
   const w = salesWindow(ctx.task.runDate);
-  const notes: string[] = [];
-  let retry = 0;
+  const out: SharedFilesResult = { notes: [], retry: 0, savedDays: 0 };
   for (const doc of await sharedOfType(d, ctx.token.id, 'orders')) {
-    if (Date.parse(doc.expiresAt) <= Date.now()) { await sh.store.dropShared(ctx.token.id, doc.documentId); notes.push(`${doc.documentId}: expired`); continue; }
+    if (Date.parse(doc.expiresAt) <= Date.now()) { await sh.store.dropShared(ctx.token.id, doc.documentId); out.notes.push(`${doc.documentId}: expired`); continue; }
     let bytes: Buffer;
     try {
       bytes = await d.http.getBytes(`${sh.baseUrl}${doc.path}`, { Authorization: `Bearer ${doc.token}` });
     } catch (e) {
-      if (goneStatus(e)) { await sh.store.dropShared(ctx.token.id, doc.documentId); notes.push(`${doc.documentId}: ${errText(e)}`); } else { retry++; notes.push(`${doc.documentId}: download failed (${errText(e)})`); }
+      if (goneStatus(e)) { await sh.store.dropShared(ctx.token.id, doc.documentId); out.notes.push(`${doc.documentId}: ${errText(e)}`); } else { out.retry++; out.notes.push(`${doc.documentId}: download failed (${errText(e)})`); }
       continue;
     }
     const zone = orderDayZone(ctx.token.region);
     const parsed = parseOrders((doc.gzip ? gunzipSync(bytes) : bytes).toString('utf8'), salesChannelsOf(ctx.token.region), zone);
     const days = fullDaysIn(doc.from, doc.to, zone).filter((x) => x >= w.from && x <= w.last);
-    if (days.length === 0) notes.push(`${doc.documentId}: no whole day in the window`);
-    else if (parsed.lines === 0) notes.push(`${doc.documentId}: empty file, nothing ${sh.mode === 'compare' ? 'compared' : 'saved'}`);
+    if (days.length === 0) out.notes.push(`${doc.documentId}: no whole day in the window`);
+    else if (parsed.lines === 0) out.notes.push(`${doc.documentId}: empty file, nothing ${sh.mode === 'compare' ? 'compared' : 'saved'}`);
     else if (sh.mode === 'compare') {
       const [first, last] = [days[0]!, days[days.length - 1]!];
       const fetched = await d.repos.fetch.salesFetchedDays(ctx.token.id, first, last);
       const checked = days.filter((x) => fetched.has(x));
       const r = compareDays(parsed.days, await d.repos.fetch.salesByDay(ctx.token.id, first, last), checked);
       const sample = r.differ.slice(0, 5).map((x) => `${x.day} ${x.asin} shared ${x.shared} own ${x.own}`).join('; ');
-      notes.push(`${doc.documentId}: ${checked.length} days compared, ${r.same} same, ${checked.length - r.same} differ${sample ? ` (${sample})` : ''}`);
+      out.notes.push(`${doc.documentId}: ${checked.length} days compared, ${r.same} same, ${checked.length - r.same} differ${sample ? ` (${sample})` : ''}`);
       if (r.differ.length) d.log(`shared orders compare ${ctx.token.id} ${doc.documentId}: ${r.differ.length} differences, e.g. ${sample}`);
     } else {
-      await d.repos.fetch.salesReplaceDays(ctx.token.id, days[0]!, days[days.length - 1]!, parsed.days, days);
-      notes.push(`${doc.documentId}: ${days.length} days saved (${parsed.units} units)`);
+      const [first, last] = [days[0]!, days[days.length - 1]!];
+      const madeAt = sharedFileMadeAt(doc.documentId);
+      const write = daysOlderThan(days, await d.repos.fetch.salesFetchedAt(ctx.token.id, first, last), madeAt);
+      if (write.length) await d.repos.fetch.salesReplaceDays(ctx.token.id, first, last, parsed.days, write, madeAt ?? undefined);
+      out.savedDays += write.length;
+      const kept = days.length - write.length;
+      out.notes.push(`${doc.documentId}: ${write.length} days saved (${parsed.units} units in the file)${kept ? `, ${kept} fetched by Refunzo after the file was made kept` : ''}`);
     }
     await sh.store.dropShared(ctx.token.id, doc.documentId);
   }
-  const note = notes.join(' | ') || 'no shared orders file';
-  if (retry && ctx.task.attempts < MAX_ATTEMPTS) return { kind: 'later', at: later(d, SHARED_RETRY_MS), countAttempt: true, note };
+  return out;
+}
+
+/** The shared orders files on their own: compare mode after Refunzo's own reports, or a shared file whose download failed, again. */
+async function sharedOrders(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
+  const sh = d.shared;
+  if (!sh || sh.mode === 'own') return { kind: 'done', note: 'shared orders files not used' };
+  const r = await useSharedOrderFiles(ctx, d);
+  const note = r.notes.join(' | ') || 'no shared orders file';
+  if (r.retry && ctx.task.attempts < MAX_ATTEMPTS) return { kind: 'later', at: later(d, SHARED_RETRY_MS), countAttempt: true, note };
   return { kind: 'done', note };
 }
 

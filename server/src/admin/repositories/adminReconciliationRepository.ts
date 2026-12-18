@@ -12,7 +12,7 @@ import type { Repositories } from '../../repositories/index.js';
 import type { RepoDeps } from '../../repositories/support.js';
 import * as vm from '../models/viewModels.js';
 import type { AdminCoreRepos } from './index.js';
-import { SCOPE_ALL, inScope, scopeSql, type AdminScope } from '../scope.js';
+import { SCOPE_ALL, inScope, notDataOnlySql, scopeSql, type AdminScope } from '../scope.js';
 import { caseMessage } from '../caseNotification.js';
 
 /** What every reconciliation row has in common (the six Backend* tables the admin tool lists). */
@@ -140,6 +140,7 @@ export class AdminReconciliationRepository {
     const where = and(
       eq(this.col(sp, 'isActive'), true), sp.onlyPositiveExpected ? gt(this.col(sp, 'expectedAmount'), 0) : undefined,
       scopeSql(scope, this.col(sp, 'personId'), this.col(sp, 'personTokenId')),
+      notDataOnlySql(this.col(sp, 'personId')),
     );
     const rows = (await sp.repo(this.repos).get((e) => e.isActive === true && (!sp.onlyPositiveExpected || (e.expectedAmount ?? 0) > 0), where as SQL))
       .filter((r) => inScope(scope, r.personId, r.personTokenId));

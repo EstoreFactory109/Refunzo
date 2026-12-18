@@ -52,3 +52,14 @@ export function scopeRawSql(scope: AdminScope, column: 'PersonId' | 'PersonToken
   if (ids.length === 0) return sql`1 = 0`;
   return sql`${sql.raw(column)} IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`;
 }
+
+/**
+ * Leaves out the rows of people Refunzo holds only to fetch their data for eStore Factory (Persons.DataOnly): they are not clients,
+ * so the back office never lists them, totals them or files a case for them. `personCol` = the row's client (Persons.Id).
+ */
+export function notDataOnlySql(personCol: AnyMySqlColumn): SQL {
+  return sql`${personCol} NOT IN (SELECT p.Id FROM Persons p WHERE p.DataOnly = 1)`;
+}
+
+/** The same over a hand-written aggregate's PersonId column. */
+export const notDataOnlyRawSql: SQL = sql`PersonId NOT IN (SELECT p.Id FROM Persons p WHERE p.DataOnly = 1)`;

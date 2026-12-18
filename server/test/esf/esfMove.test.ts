@@ -105,10 +105,10 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory: data status, the move and admi
   }, 'accounts:write').expect(200);
   const addTask = (tokenId: string, personId: string, runDate: string, stage: string, status: string) =>
     k.t.db.execute(sql`INSERT INTO FetchTasks (Id, RunDate, PersonTokenId, PersonId, Stage, Status) VALUES (${uid()}, ${runDate}, ${tokenId.toLowerCase()}, ${personId.toLowerCase()}, ${stage}, ${status})`);
-  const customer = async (init: { email: string; password?: string; hashed?: boolean; isClient?: number; sfUserId?: string; aes?: string }) => {
+  const customer = async (init: { email: string; password?: string; hashed?: boolean; isClient?: number; sfUserId?: string; aes?: string; dataOnly?: boolean }) => {
     const id = uid();
     await k.repos.persons.insert(newPersons({
-      id, name: 'Cust', email: init.email, password: init.aes ? crypto.encrypt(init.aes) : Buffer.alloc(0), isActive: true, isClient: init.isClient ?? 1, sfUserId: init.sfUserId ?? null,
+      id, name: 'Cust', email: init.email, password: init.aes ? crypto.encrypt(init.aes) : Buffer.alloc(0), isActive: true, isClient: init.isClient ?? 1, sfUserId: init.sfUserId ?? null, dataOnly: init.dataOnly === true,
       passwordHash: init.hashed === false ? null : await argon2Hasher.hash(init.password ?? 'Cust0mer!pw'),
     }), id);
     return id;
@@ -258,6 +258,15 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory: data status, the move and admi
       const res = await request(app).post('/app/api/Authentication/perform/login').send({ email: 'jane@example.com', password: 'Cust0mer!pw', rememberMe: false }).expect(409);
       expect(res.body).toMatchObject({ code: 'USE_ESF_SIGN_IN', url: 'https://app.example.com/sign-in/?service=refunzo' });
       const forgot = await request(app).post('/app/api/Authentication/Send/ForgotPassword/Email').send({ email: 'jane@example.com' }).expect(200);
+      expect(forgot.body).toBe(false);
+      expect(transport.sent).toHaveLength(0);
+    });
+
+    it('a data-only person has no Refunzo sign-in: a right password reads as a wrong one, and no reset code is sent', async () => {
+      await customer({ email: 'data@example.com', sfUserId: SF, dataOnly: true });
+      const res = await request(app).post('/app/api/Authentication/perform/login').send({ email: 'data@example.com', password: 'Cust0mer!pw', rememberMe: false }).expect(200);
+      expect(res.body).toMatchObject({ tokenCount: -1 });
+      const forgot = await request(app).post('/app/api/Authentication/Send/ForgotPassword/Email').send({ email: 'data@example.com' }).expect(200);
       expect(forgot.body).toBe(false);
       expect(transport.sent).toHaveLength(0);
     });
