@@ -48,6 +48,7 @@ export async function buildContainer(env: Env = getEnv()) {
     store: new RedisEsfStore(redis),
     shared: new RedisSharedDocumentStore(redis),
     sharedOrders: env.ESF_SHARED_ORDERS,
+    sharedFees: env.ESF_SHARED_FEES,
     // the worker's new-client poll (src/workers/jobs.ts) picks up tokens stored in the last day and starts their first fetch
     kickNewClients: async () => {
       scheduler ??= new Queue(QUEUE_SCHEDULER, { connection: redis, prefix: 'refunds' });

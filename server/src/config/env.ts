@@ -137,6 +137,9 @@ const schema = z.object({
    * shared = save it instead of asking Amazon (falls back to asking Amazon when no shared file is waiting).
    */
   ESF_SHARED_ORDERS: z.enum(['own', 'compare', 'shared']).default('own'),
+  // fee estimate files (GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA) eStore Factory shares: own = not used, compare = checked against Refunzo's
+  // own FEES report, shared = stored instead of asking Amazon
+  ESF_SHARED_FEES: z.enum(['own', 'compare', 'shared']).default('own'),
   CLIENT_DIST_DIR: z.string().default(''),
   /** Signs the admin session cookie; empty = SESSION_SECRET. */
   ADMIN_SESSION_SECRET: z.string().default(''),

@@ -26,6 +26,7 @@ export interface EsfAccountDeps {
   /** Reports eStore Factory shares (POST /data/documents, esf/sharedDocuments.ts); absent = not used. */
   shared?: SharedDocumentStore;
   sharedOrders?: SharedOrdersMode;
+  sharedFees?: SharedOrdersMode;
 }
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'not a uuid');

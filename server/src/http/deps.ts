@@ -19,6 +19,7 @@ export interface EsfDeps {
   /** Reports eStore Factory shares (esf/sharedDocuments.ts) and what is done with the orders ones (ESF_SHARED_ORDERS). */
   shared?: SharedDocumentStore;
   sharedOrders?: SharedOrdersMode;
+  sharedFees?: SharedOrdersMode;
 }
 
 /** Everything the controllers need; built once at start-up (src/server.ts) and by the tests. */

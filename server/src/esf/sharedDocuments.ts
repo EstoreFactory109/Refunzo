@@ -17,6 +17,8 @@ export interface SharedDocumentDeps {
   repos: Repositories;
   shared: SharedDocumentStore;
   mode: SharedOrdersMode;
+  /** ESF_SHARED_FEES; unset = own */
+  feesMode?: SharedOrdersMode;
   log: (message: string) => void;
 }
 
@@ -42,8 +44,10 @@ export async function receiveSharedDocument(d: SharedDocumentDeps, body: unknown
   const parsed = documentSchema.safeParse(body);
   if (!parsed.success) throw new HttpError(400, parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
   const m = parsed.data;
-  if (m.type !== 'orders') return { stored: false, reason: `type ${m.type} is not used` };
-  if (d.mode === 'own') return { stored: false, reason: 'ESF_SHARED_ORDERS is own' };
+  if (m.type !== 'orders' && m.type !== 'fees') return { stored: false, reason: `type ${m.type} is not used` };
+  const type: 'orders' | 'fees' = m.type;
+  if (type === 'orders' && d.mode === 'own') return { stored: false, reason: 'ESF_SHARED_ORDERS is own' };
+  if (type === 'fees' && (d.feesMode ?? 'own') === 'own') return { stored: false, reason: 'ESF_SHARED_FEES is own' };
   if (Date.parse(m.expiresAt) <= Date.now()) return { stored: false, reason: 'expired' };
   const person = await d.repos.persons.getBySfUserId(m.sfUserId);
   if (!person) return { stored: false, reason: 'no person linked to this eStore Factory user' };
@@ -51,11 +55,11 @@ export async function receiveSharedDocument(d: SharedDocumentDeps, body: unknown
   if (!region) return { stored: false, reason: `no Refunzo region for marketplace ${m.marketplaceId}` };
   const tokens = (await d.repos.personTokens.getTokensForPerson(person.id)).filter((t) => t.region === region.region);
   if (tokens.length === 0) return { stored: false, reason: `no connection for ${region.region}` };
-  // one file is one seller's orders; two sellers in the same marketplace cannot be told apart from the message
+  // one file is one seller's report; two sellers in the same marketplace cannot be told apart from the message
   if (new Set(tokens.map((t) => t.sellerPartnerId)).size > 1) return { stored: false, reason: `${tokens.length} sellers connected for ${region.region}` };
-  const doc: SharedDocument = { documentId: m.documentId, type: 'orders', marketplaceId: m.marketplaceId, from: m.from, to: m.to, rows: m.rows, path: m.path, token: m.token, expiresAt: m.expiresAt, gzip: m.gzip };
+  const doc: SharedDocument = { documentId: m.documentId, type, marketplaceId: m.marketplaceId, from: m.from, to: m.to, rows: m.rows, path: m.path, token: m.token, expiresAt: m.expiresAt, gzip: m.gzip };
   for (const t of tokens) await d.shared.addShared(t.id, doc);
-  d.log(`eStore Factory: shared orders file ${m.documentId} (${m.from} to ${m.to}, ${m.rows} rows) waiting for person ${person.id} ${region.region}`);
+  d.log(`eStore Factory: shared ${type} file ${m.documentId} (${m.from} to ${m.to}, ${m.rows} rows) waiting for person ${person.id} ${region.region}`);
   return { stored: true, connections: tokens.length };
 }
 

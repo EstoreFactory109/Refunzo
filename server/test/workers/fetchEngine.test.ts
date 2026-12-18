@@ -798,6 +798,62 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect(await note('sharedOrders')).toContain('download failed');
   });
 
+  // ---------------------------------------------------------------- fee estimate files eStore Factory shares (ESF_SHARED_FEES)
+  const sharedFeesTsv = (fee1: string) => [
+    ['sku', 'fnsku', 'asin', 'longest-side', 'median-side', 'shortest-side', 'unit-of-dimension', 'item-package-weight', 'unit-of-weight', 'estimated-fee-total', 'currency', 'sales-price'],
+    ['sku-1', 'FN1', 'A1', '10', '8', '2', 'inches', '1', 'pounds', fee1, 'USD', '20'], ['sku-2', 'FN2', 'A2', '5', '5', '5', 'inches', '2', 'pounds', '3', 'USD', '10'],
+  ].map((r) => r.join('\t')).join('\n');
+  const feesDoc = (n: number) => sharedDoc(n, { type: 'fees', from: '2025-03-04T00:00:00.000Z', to: '2026-03-04T00:00:00.000Z' });
+  const feePosts = (e: ReturnType<typeof engine>) => e.calls.filter((c) => c.method === 'POST' && (c.body as { reportType: string }).reportType === 'GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA').length;
+
+  it('fees shared: the newest waiting fees file is stored instead of asking Amazon, and the day goes on as usual', async () => {
+    const t = await seller();
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    const older = feesDoc(1), newer = feesDoc(2);
+    const sh = sharedOn(e, 'shared', { [older.path]: sharedFeesTsv('9'), [newer.path]: sharedFeesTsv('7') });
+    e.d.shared!.mode = 'own';
+    e.d.shared!.fees = 'shared';
+    await sh.store.addShared(t.id, older);
+    await sh.store.addShared(t.id, { ...newer, to: '2026-03-04T00:00:01.000Z' });
+    await planDay(e.d);
+    await e.drain(200);
+    expect(feePosts(e)).toBe(0);
+    expect(await note('requestReport:FEES')).toBe(`fees file ${newer.documentId} shared by eStore Factory: Amazon not asked`);
+    expect((await raw("SELECT Fees f, UnitsSold u FROM FeeProtector WHERE ASIN = 'A1'"))[0]).toEqual({ f: 7, u: 12 });
+    expect(await sh.store.sharedFor(t.id)).toEqual([]); // the older file is dropped too
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'backendFees'`))[0].s).toBe('done');
+  });
+
+  it('fees shared with no file waiting, or a file that cannot be downloaded, asks Amazon as before', async () => {
+    const t = await seller();
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    const gone = feesDoc(1);
+    const sh = sharedOn(e, 'shared', { [gone.path]: new Error('Response status code does not indicate success: 410 (Gone).') });
+    e.d.shared!.mode = 'own';
+    e.d.shared!.fees = 'shared';
+    await sh.store.addShared(t.id, gone);
+    await planDay(e.d);
+    await e.drain(200);
+    expect(feePosts(e)).toBe(1);
+    expect((await raw("SELECT Fees f FROM FeeProtector WHERE ASIN = 'A1'"))[0]).toEqual({ f: 4 });
+    expect(await sh.store.sharedFor(t.id)).toEqual([]);
+  });
+
+  it('fees compare: Amazon is still asked and stored; the shared file is compared SKU by SKU, written nowhere', async () => {
+    const t = await seller();
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    const doc = feesDoc(1);
+    const sh = sharedOn(e, 'compare', { [doc.path]: sharedFeesTsv('7') });
+    e.d.shared!.mode = 'own';
+    e.d.shared!.fees = 'compare';
+    await sh.store.addShared(t.id, doc);
+    await planDay(e.d);
+    await e.drain(200);
+    expect(feePosts(e)).toBe(1);
+    expect(await note('collectReport:FEES')).toBe(`fees compare ${doc.documentId}: 2 SKUs in both, 0 only in shared, 0 only in Refunzo, 1 fees differ (sku-1 fee shared 7 own 4)`);
+    expect((await raw("SELECT Fees f FROM FeeProtector WHERE ASIN = 'A1'"))[0]).toEqual({ f: 4 });
+  });
+
   it('an EMPTY report document is "no data": done, no error, not on the review list, and the day goes on', async () => {
     await seller();
     const docs = { ...fixtures(), 'https://s3/detail': Buffer.alloc(0), 'https://s3/fees': gzipSync(Buffer.from('')), 'https://s3/fba': gzipSync(Buffer.from('  \r\n')) };

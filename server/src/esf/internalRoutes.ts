@@ -88,7 +88,7 @@ export function esfInternalRoutes(platform: EsfPlatform, deps: EsfAccountDeps, n
   r.post('/data/documents', requireService(platform, 'data:write'), handle(async (req) => {
     const body = messageBody(req);
     if (!deps.shared) return { stored: false, reason: 'shared reports are not used here' };
-    return receiveSharedDocument({ repos: deps.repos, shared: deps.shared, mode: deps.sharedOrders ?? 'own', log: deps.log }, body);
+    return receiveSharedDocument({ repos: deps.repos, shared: deps.shared, mode: deps.sharedOrders ?? 'own', feesMode: deps.sharedFees ?? 'own', log: deps.log }, body);
   }));
   r.post('/billing-state', requireService(platform, 'billing:write'), handle((req) => applyBillingState(deps, messageBody(req), now())));
   r.use((_req, res) => { res.status(404).json({ error: 'Not found' }); });

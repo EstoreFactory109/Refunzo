@@ -28,7 +28,7 @@ export interface EsfStore {
 /** A report file eStore Factory fetched from Amazon and shares (POST /internal/v1/data/documents), waiting for the connection's next fetch run. */
 export interface SharedDocument {
   documentId: string;
-  type: 'orders';
+  type: 'orders' | 'fees';
   marketplaceId: string;
   /** the exact times eStore Factory asked Amazon for (ISO) */
   from: string;
