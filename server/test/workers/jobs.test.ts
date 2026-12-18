@@ -79,6 +79,20 @@ describe.skipIf(!TEST_MYSQL_URL)('scheduler jobs (real MySQL)', () => {
     expect(h.sent.map((m) => m.subject)).toEqual(['Refunzo - Your data has arrived!']);
   });
 
+  it('new-client poll leaves a person waiting for SellerQI\'s first fetch for a later poll', async () => {
+    const p = await person(1);
+    const t1 = await token(1, p.id);
+    await age(t1.id, 0);
+    const h = make();
+    let waiting = true;
+    h.deps.firstFetchWaiting = async (personId) => waiting && personId.toLowerCase() === p.id.toLowerCase();
+    expect(await newClientPoll(h.deps)).toEqual({ started: 0, emailed: 0 });
+    expect(await raw(`SELECT 1 FROM FetchTasks WHERE PersonTokenId = ?`, [t1.id.toLowerCase()])).toEqual([]);
+    expect(h.logs.some((l) => l.includes('waits for SellerQI'))).toBe(true);
+    waiting = false;
+    expect(await newClientPoll(h.deps)).toEqual({ started: 1, emailed: 0 });
+  });
+
   it('weekly status now runs every block: the error-token query no longer throws (fix #42 #55)', async () => {
     const p = await person(1);
     const t = await token(1, p.id);

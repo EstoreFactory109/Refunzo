@@ -34,6 +34,8 @@ const provisionSchema = z.object({
     phone: z.string().trim().max(40).nullable().optional(),
   }),
   amazon: z.object({
+    /** SellerQI's own first fetch for this person still runs: hold Refunzo's first fetch until /accounts/first-fetch-release. */
+    waitForSellerQi: z.boolean().optional(),
     spApi: z.array(z.object({
       marketplaceId: z.string().trim().min(1).max(32),
       country: z.string().max(8).nullable().optional(),
@@ -90,6 +92,22 @@ async function personFor(d: EsfAccountDeps, user: z.infer<typeof provisionSchema
   }
 }
 
+/** Longest Refunzo's first fetch waits for SellerQI's, if the release message never comes. */
+export const FIRST_FETCH_WAIT_MS = 3 * 3_600_000;
+
+/** SellerQI's first fetch finished: start the first fetch held for this person. Unknown person or nothing held: nothing to do. */
+export async function releaseFirstFetch(d: EsfAccountDeps, body: unknown) {
+  const { sfUserId } = parse(z.object({ sfUserId: uuid }), body);
+  const person = await d.repos.persons.getBySfUserId(sfUserId);
+  if (!person) return { released: false };
+  const released = await d.store.releaseFirstFetch(person.id);
+  if (released) {
+    await d.kickNewClients();
+    d.log(`eStore Factory: SellerQI's first fetch of person ${person.id} is done; Refunzo's starts now`);
+  }
+  return { released };
+}
+
 export async function provisionAccount(d: EsfAccountDeps, body: unknown) {
   const { user, amazon } = parse(provisionSchema, body);
   // a token can only be renewed with the client that made it: refuse before anything is written
@@ -125,7 +143,13 @@ export async function provisionAccount(d: EsfAccountDeps, body: unknown) {
   }
 
   if (added.length) {
-    await d.kickNewClients();
+    if (amazon.waitForSellerQi) {
+      // the first fetch starts at the release message, or by itself once the wait runs out (newClientPoll checks every 30 minutes)
+      await d.store.waitFirstFetch(person.id, FIRST_FETCH_WAIT_MS);
+      d.log(`eStore Factory: first fetch of person ${person.id} waits for SellerQI's (at most ${FIRST_FETCH_WAIT_MS / 3_600_000} h)`);
+    } else {
+      await d.kickNewClients();
+    }
     // the same notices the Amazon connect page sends (best effort: a mail problem must not undo the provisioning)
     for (const entry of added) {
       const spId = entry.split(':')[1]!;

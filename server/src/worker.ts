@@ -1,3 +1,4 @@
+import { RedisEsfStore } from './esf/store.js';
 import { Redis } from 'ioredis';
 import { buildContainer } from './container.js';
 import { checkDatabase, formatDbCheck } from './db/connection.js';
@@ -67,7 +68,8 @@ const engine: EngineDeps = {
   },
   sendOpsAlert: (subject, body) => c.email.sendOpsAlert(subject, body),
 };
-const jobs: JobDeps = { repos: c.repos, email: c.email, lwa, lwaCredentials: c.lwaCredentials, state: new RedisJobState(connection), today: todayNaive, sleep, log };
+const esfStore = new RedisEsfStore(connection);
+const jobs: JobDeps = { repos: c.repos, email: c.email, lwa, lwaCredentials: c.lwaCredentials, state: new RedisJobState(connection), firstFetchWaiting: (personId) => esfStore.firstFetchWaiting(personId), today: todayNaive, sleep, log };
 
 // eStore Factory bills the commission: send it each month's reimbursements (needs ESF_BASE_URL + ESF_CLIENT_ID/SECRET)
 const esfCall = c.deps.esf?.platform.call ?? null;

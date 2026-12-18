@@ -113,6 +113,24 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory integration (real MySQL)', () =
     expect(kicks).toBe(1);
   });
 
+  it('holds the first fetch while SellerQI\'s own runs, and starts it at the release message', async () => {
+    const waitBody = body();
+    (waitBody.amazon as Record<string, unknown>).waitForSellerQi = true;
+    await provision(waitBody).expect(200);
+    const p = await person();
+    expect(kicks).toBe(0);
+    expect(await store.firstFetchWaiting(p.id)).toBe(true);
+    const release = (sfUserId: string) => request(app).post('/internal/v1/accounts/first-fetch-release').set('Authorization', `Bearer ${esf.service('accounts:write')}`)
+      .set('Content-Type', 'application/json').send(JSON.stringify({ id: 'x', type: 'first-fetch.release', seq: 1, data: { sfUserId } }));
+    expect((await release(SF).expect(200)).body.data).toEqual({ released: true });
+    expect(kicks).toBe(1);
+    expect(await store.firstFetchWaiting(p.id)).toBe(false);
+    // sent again, or for a person Refunzo does not know: nothing to do
+    expect((await release(SF).expect(200)).body.data).toEqual({ released: false });
+    expect((await release('11111111-2222-3333-4444-555555555555').expect(200)).body.data).toEqual({ released: false });
+    expect(kicks).toBe(1);
+  });
+
   it('stores which client made each token: old = SellerQI\'s original, new = Refunzo\'s own; a reconnect moves it', async () => {
     await provision(body({ amazon: { spApi: [
       { marketplaceId: 'ATVPDKIKX0DER', sellingPartnerId: 'A1SELLER', refreshToken: 'Atzr|na', credentials: 'old' },

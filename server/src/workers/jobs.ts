@@ -29,6 +29,8 @@ export interface JobDeps {
   lwa: LwaClient;
   lwaCredentials: AppLwaCredentials;
   state: JobState;
+  /** The person's first fetch waits for SellerQI's (src/esf/accounts.ts); absent: never waits. */
+  firstFetchWaiting?: (personId: string) => Promise<boolean>;
   today: () => Date;
   sleep: (ms: number) => Promise<void>;
   log: (message: string) => void;
@@ -53,7 +55,12 @@ export async function newClientPoll(d: JobDeps): Promise<{ started: number; emai
   d.log('Starting new clients search...');
   const found = await d.repos.personTokens.getNewClientTokens();
   const newTokens: PersonTokens[] = [];
-  for (const t of found) if (!(await d.state.has(processedKey, t.id.toLowerCase()))) newTokens.push(t);
+  for (const t of found) {
+    if (await d.state.has(processedKey, t.id.toLowerCase())) continue;
+    // not marked processed: a later poll (or the release message) starts it
+    if (await d.firstFetchWaiting?.(t.personId)) { d.log(`New Client ${t.sellerName} ${t.sellerPartnerId} waits for SellerQI's first fetch`); continue; }
+    newTokens.push(t);
+  }
   d.log(`Found ${newTokens.length} New Clients...`);
   for (const token of newTokens) {
     d.log(`Executing New Client ${token.sellerName} ${token.sellerPartnerId} ...`);
