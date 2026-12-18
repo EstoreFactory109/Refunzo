@@ -32,12 +32,7 @@ export function parseRecipients(list: string): { names: string[]; emails: string
 
 /** EmailService. Every method is gated by SPConfigurationManager.IsEmailMethodEnabled (IS_EMAIL_SEND && EMAIL_TOGGLE_<name>). Recipients come from EMAIL_*_RECIPIENTS (defaults: the addresses the original hard-coded). */
 export class EmailService {
-  /**
-   * `sendSignInMails`: sign-in / account mails (password-reset PIN, e-mail verification PIN) are sent by eStore Factory now, so by default their methods
-   * only log "skipped: handled by eStore Factory" (code and templates kept). `true` sends them again (tests of the old PIN flows use it).
-   */
-  constructor(private readonly deps: { repos: Repositories; common: EmailCommon; env: Env; log?: (message: string) => void; sendSignInMails?: boolean }) {}
-  private get signInMailsByEsf(): boolean { return !this.deps.sendSignInMails; }
+  constructor(private readonly deps: { repos: Repositories; common: EmailCommon; env: Env }) {}
 
   private on(name: EmailToggleName): boolean { return isEmailMethodEnabled(name, this.deps.env); }
   /** Recipient lists from config (the original hard-coded them). */
@@ -56,11 +51,6 @@ export class EmailService {
   private send(names: string[], emails: string[], subject: string, body: string) {
     return this.deps.common.trySendingEmail(names, emails, subject, withBrandHeader(body));
   }
-  /** Mails that are no longer sent because eStore Factory does that job now; the code stays, the call only logs. */
-  private skipped(name: EmailToggleName): void {
-    this.log(`E-mail ${name} skipped: handled by eStore Factory`);
-  }
-  private get log(): (message: string) => void { return this.deps.log ?? ((m) => console.info(m)); }
 
   // ---------------------------------------------------------------- Admin / internal
 
@@ -192,19 +182,20 @@ export class EmailService {
   }
 
   /**
-   * NOT SENT ANY MORE (18 Dec 2026): sign-in, password reset and e-mail verification are handled by eStore Factory, which sends its own mails.
-   * The PIN is still created and stored by the caller, so the flow answers as before; only the mail is skipped. `sendSignInMails: true` sends it again.
+   * Password reset PIN. Sent only to people who reset on Refunzo's own page: the callers send none to an eStore Factory customer (sfUserId with
+   * the shared login on), whose reset is on eStore Factory. Admins and everyone else still need it.
    */
   async sendPersonForgotPinEmail(clientName: string, clientEmail: string, pin: number): Promise<void> {
-    if (this.signInMailsByEsf) return this.skipped('SendPersonForgotPinEmail');
     if (this.on('SendPersonForgotPinEmail')) {
       await this.send([clientName], [clientEmail], 'Password Reset Code - eStore Factory', T.SendPersonForgotPinEmail[0](clientName, pin));
     }
   }
 
-  /** NOT SENT ANY MORE (18 Dec 2026): see sendPersonForgotPinEmail. */
+  /**
+   * Sign-up e-mail verification PIN. While sign-up is on eStore Factory (ESF_SELF_SERVE_CLOSED) the route answers 403 SELF_SERVE_CLOSED before
+   * this is called and the page goes to eStore Factory's sign-up, so no code is mailed; otherwise sign-up is here and needs it.
+   */
   async sendVerifyEmail(clientEmail: string, pin: number): Promise<void> {
-    if (this.signInMailsByEsf) return this.skipped('SendVerifyEmail');
     if (this.on('SendVerifyEmail')) {
       await this.send([''], [clientEmail], 'Email Verification Code - eStore Factory', T.SendVerifyEmail[0](pin));
     }

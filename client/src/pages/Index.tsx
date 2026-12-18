@@ -13,7 +13,7 @@ import { exchangeEsfSession, wantsDirect } from '../lib/esfLogin';
 import { BootFallback } from '../ui/BootFallback';
 import { navigateExternal } from '../lib/externalNav';
 import type { AmazonRegionViewModel, CommonBooleanResult, ConsentUrlViewModel, LoginResultViewModel } from '../types/wire';
-import { GENERIC_ERROR, errorMessage, messageForStatus, request } from '../lib/apiErrors';
+import { GENERIC_ERROR, RequestFailed, errorMessage, messageForStatus, request } from '../lib/apiErrors';
 import { PASSWORD_RULE_MESSAGE, isSixDigitOtp, isStrongPassword } from '../lib/passwordRules';
 import {
   APP_STORE_GUID, EMAIL_REGEX, V_OK, ValidationError, ZERO_GUID, followReturnUrl, hardNavigate, isNullOrWhiteSpace, parseQuery,
@@ -164,7 +164,15 @@ export default function Index() {
     setSubscribeErrorMessage('');
     clearInfo();
     if (await validateAll([['email', validateEmail]], storeV)) {
-      const result = await request<boolean>('POST', 'Authentication/Send/VerifyEmail', { email: vm.email });
+      const response = await api.send('POST', 'Authentication/Send/VerifyEmail', { email: vm.email });
+      // sign-up has moved to eStore Factory (server ESF_SELF_SERVE_CLOSED): no code is mailed, go there instead
+      const closed = response.status === 403 ? codeUrl(response.text, 'SELF_SERVE_CLOSED') : null;
+      if (closed) {
+        navigateExternal(closed);
+        return;
+      }
+      if (!response.ok) throw new RequestFailed(response.status, response.text);
+      const result = response.json<boolean>();
       if (result) {
         // ShowInfoMessage("OTP sent successfully! Please check your email.", 100)
         setSubscribeInfoMessage('OTP sent successfully! Please check your email.');

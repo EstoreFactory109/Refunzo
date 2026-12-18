@@ -1,7 +1,7 @@
 /**
  * Sends every e-mail Refunzo can send, one by one, to ONE test address (default ayanm102435@gmail.com), so the eStore Factory branding
  * (From "eStore Factory" <support@estorefactory.com>, the eStore Factory logo as an inline image, red-and-white frame, no product name) can be looked at in
- * a real inbox. The password-reset PIN and e-mail verification mails are not sent any more (eStore Factory sends them): they are listed as skipped.
+ * a real inbox. The password-reset PIN (admins, and people who reset on Refunzo itself) and the sign-up verification code (while sign-up is not on eStore Factory) are sent too.
  *
  *   npx tsx --env-file-if-exists=.env scripts/send-all-test-emails.ts            dry run: builds every mail (and its raw MIME), sends NOTHING
  *   npx tsx --env-file-if-exists=.env scripts/send-all-test-emails.ts --send     really sends through SES (SES_* from .env; sender ESF_FROM_EMAIL)
@@ -103,7 +103,7 @@ const tokenRow = { personName: 'Asha Rao', sellerPartnerId: 'A1SAMPLE', sellerNa
 const ticket = { id: 'sample-ticket', readableTicketId: 1042, ticketSubject: 'Missing units on shipment FBA15XYZ' } as unknown as Tickets;
 
 /** Mails the code deliberately does not send any more: they must build nothing. */
-const SKIPPED = new Set(['PersonForgotPin (not sent: eStore Factory)', 'VerifyEmail (not sent: eStore Factory)']);
+const SKIPPED = new Set<string>();
 const mails: [string, () => Promise<unknown>][] = [
   ['OpsAlert', () => svc.sendOpsAlert('disk 91% full on worker-1', 'Sample ops alert body.')],
   ['SampleTestEMail', () => svc.sampleTestEMail('Sample test e-mail body.')],
@@ -118,8 +118,8 @@ const mails: [string, () => Promise<unknown>][] = [
   ['WeeklyEmailForNonCCClients', () => svc.sendWeeklyEmailForNonCCClients(person)],
   ['EmailAfterDataArrived', () => svc.sendEmailAfterDataArrived('sample-person')],
   ['EmailAfterCCConnected', () => svc.sendEmailAfterCCConnected('sample-person')],
-  ['PersonForgotPin (not sent: eStore Factory)', () => svc.sendPersonForgotPinEmail('Asha Rao', TO, 123456)],
-  ['VerifyEmail (not sent: eStore Factory)', () => svc.sendVerifyEmail(TO, 654321)],
+  ['PersonForgotPin', () => svc.sendPersonForgotPinEmail('Asha Rao', TO, 123456)],
+  ['VerifyEmail', () => svc.sendVerifyEmail(TO, 654321)],
   ['AdminTicketToClient', () => svc.sendAdminTicketEmailToClient('Asha Rao', TO, 'Closed', 'We recovered the missing units.', ticket, env.APP_PUBLIC_URL)],
   ['EmailForTicket(support)', () => svc.sendEmailForTicket('Asha Rao', TO, 'Open', 'Two units are missing from shipment FBA15XYZ.', ticket)],
   ['ClientMonthlyReport(PDF)', async () => {

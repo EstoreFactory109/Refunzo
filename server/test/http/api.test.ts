@@ -42,8 +42,7 @@ describe.skipIf(!TEST_MYSQL_URL)('HTTP API (real MySQL, fake LWA / Stripe / SES)
     };
     app = createApp({
       env, repos: k.repos, otp, lwa, stripe, limiter: new MemoryRateLimiter(), now: () => k.clock.now, lwaCredentials: { clientId: 'cid', clientSecret: 'csec' },
-      // these tests read the PIN from the mail: the old sign-in mails are sent here (production default: skipped, eStore Factory sends them)
-      email: new EmailService({ repos: k.repos, env, common: new EmailCommon(transport, env), sendSignInMails: true }),
+      email: new EmailService({ repos: k.repos, env, common: new EmailCommon(transport, env) }),
     }, { sessionSecret: 's' });
     await k.generic('amazonRegions').insert(newAmazonRegions({ id: uid(), region: 'USA', visibleName: 'United States', sellerCentralUrl: 'https://sellercentral.amazon.com', apiEndpoint: 'x', marketPlaceId: 'M', requestSignedBy: 'NA' }), uid());
   });

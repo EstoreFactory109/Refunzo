@@ -25,9 +25,8 @@ const hasEmoji = (s: string) => EMOJI.test(s) || [...s.matchAll(/&#(x[0-9a-f]+|\
 const OLD_LOOK = /#1F3864|#D9E2F3|refunzo_icon|>by eStore Factory|#0056b3|#dc3545|#333333/i;
 
 /** Every mail EmailService can send, built with a capturing transport; old deployments still have product addresses in EMAIL_FROM etc. */
-async function everyMail(o: { sendSignInMails?: boolean } = {}) {
+async function everyMail() {
   const sent: OutgoingEmail[] = [];
-  const logs: string[] = [];
   const env = loadEnv({ ...base, EMAIL_FROM: 'Refunzo Support <support@refunzo.com>', EMAIL_REPLY_TO: 'info@refunzo.com', MONTHLY_REPORT_FROM: 'Reports <reports@refunzo.com>' });
   const common = new EmailCommon({ send: async (m) => { sent.push(m); } }, env);
   const person = { id: 'P1', name: 'Asha Rao', email: 'asha@example.com' };
@@ -36,7 +35,7 @@ async function everyMail(o: { sendSignInMails?: boolean } = {}) {
     reports: { getClientEmailSummary: async () => ({ numberOfCasesOpened: 3, amountReimbursed: 1234.5 }) },
     monthlyReport: { buildMonthlyReport: async () => fixture() },
   };
-  const svc = new EmailService({ repos: repos as never, env, common, log: (m) => logs.push(m), ...o });
+  const svc = new EmailService({ repos: repos as never, env, common });
   const token = { personId: 'P1' } as never;
   const ticket = { id: 'T1', readableTicketId: 77, ticketSubject: 'Subj' } as Tickets;
   const tokenRow = { personName: 'A', sellerPartnerId: 'SP', sellerName: 'S' } as never;
@@ -59,7 +58,7 @@ async function everyMail(o: { sendSignInMails?: boolean } = {}) {
   await svc.sendAdminTicketEmailToClient('Asha', 'asha@example.com', 'Open', 'msg', ticket, 'https://refunzo.example.com/app');
   await svc.sendEmailForTicket('Asha', 'asha@example.com', 'Open', 'msg', ticket);
   expect(await svc.sendClientMonthlyReportEmail('P1', monthPeriod('2026-11'))).toEqual({ status: 'sent' });
-  return { sent, logs };
+  return { sent };
 }
 
 describe('eStore Factory branding of every e-mail', () => {
@@ -68,7 +67,7 @@ describe('eStore Factory branding of every e-mail', () => {
     expect(ESF_FROM_EMAIL).toBe(process.env.ESF_FROM_EMAIL || 'support@estorefactory.com');
     expect(ESF_SENDER).toBe(`eStore Factory <${ESF_FROM_EMAIL}>`);
     const { sent } = await everyMail();
-    expect(sent).toHaveLength(16); // 15 framed mails + the monthly report; the 2 sign-in mails are skipped
+    expect(sent).toHaveLength(18); // 17 framed mails + the monthly report
     for (const m of sent) {
       expect(m.source, m.subject).toBe(ESF_SENDER);
       expect(m.replyToAddresses, m.subject).toEqual([ESF_FROM_EMAIL]);
@@ -102,7 +101,7 @@ describe('eStore Factory branding of every e-mail', () => {
     expect(hasEmoji('Done &#128202;')).toBe(true);
     expect(hasEmoji('Done &#x1F4CA;')).toBe(true);
     expect(hasEmoji('Done &#39; \u2192 \u2713')).toBe(false);
-    const { sent } = await everyMail({ sendSignInMails: true });
+    const { sent } = await everyMail();
     for (const m of sent) {
       expect(hasEmoji(m.subject), m.subject).toBe(false);
       expect(hasEmoji(m.html), m.subject).toBe(false);
@@ -128,17 +127,15 @@ describe('eStore Factory branding of every e-mail', () => {
     expect(sent.at(-1)!.attachments).toHaveLength(1); // the monthly report keeps its PDF
   });
 
-  it('the PIN and verification mails are not sent any more (eStore Factory sends them); the switch brings them back', async () => {
-    const { sent, logs } = await everyMail();
-    expect(sent.map((m) => m.subject)).not.toContain('Password Reset Code - eStore Factory');
-    expect(sent.map((m) => m.subject)).not.toContain('Email Verification Code - eStore Factory');
-    expect(logs).toEqual(['E-mail SendPersonForgotPinEmail skipped: handled by eStore Factory', 'E-mail SendVerifyEmail skipped: handled by eStore Factory']);
-    const back = await everyMail({ sendSignInMails: true });
-    expect(back.sent).toHaveLength(18);
-    const pin = back.sent.find((m) => m.subject === 'Password Reset Code - eStore Factory')!;
+  it('the PIN mails (admins, and people who reset or sign up on Refunzo itself) go out as eStore Factory', async () => {
+    const { sent } = await everyMail();
+    const pin = sent.find((m) => m.subject === 'Password Reset Code - eStore Factory')!;
     expect(pin.html).toContain("<p class='pin'>123456</p>");
     expect(pin.html).toContain(ESF_LOGO_SRC);
     expect(visible(pin.html)).not.toMatch(/refunzo/i);
+    const verify = sent.find((m) => m.subject === 'Email Verification Code - eStore Factory')!;
+    expect(verify.html).toContain('654321');
+    expect(visible(verify.html)).not.toMatch(/refunzo/i);
   });
 
   it('raw MIME: multipart/related with the logo part whose Content-ID matches the cid, nested inside multipart/mixed when there is an attachment', () => {
