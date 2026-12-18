@@ -131,6 +131,12 @@ const schema = z.object({
   FETCH_SALES_SOURCE: z.enum(['perAsin', 'shadow', 'orders']).default('perAsin'),
   /** PersonTokenIds (comma separated) the orders report is used for; empty = every seller */
   FETCH_SALES_PILOT: z.string().default(''),
+  /**
+   * The orders report eStore Factory (SellerQI) already fetched and shares (POST /internal/v1/data/documents), used only when FETCH_SALES_SOURCE
+   * is shadow or orders: own = ignore it (today); compare = keep asking Amazon and compare it with what was stored, day by day and ASIN (task note);
+   * shared = save it instead of asking Amazon (falls back to asking Amazon when no shared file is waiting).
+   */
+  ESF_SHARED_ORDERS: z.enum(['own', 'compare', 'shared']).default('own'),
   CLIENT_DIST_DIR: z.string().default(''),
   /** Signs the admin session cookie; empty = SESSION_SECRET. */
   ADMIN_SESSION_SECRET: z.string().default(''),

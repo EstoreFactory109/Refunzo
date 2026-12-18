@@ -8,6 +8,7 @@
  *   POST /accounts/first-fetch-release  accounts:write  SellerQI's first fetch is done: start the first fetch held for the person
  *   POST /accounts/data-status  accounts:read    first Amazon fetch in yet? (esf/dataStatus.ts)
  *   POST /accounts/export       accounts:export  the move of existing customers (esf/move.ts), with /accounts/link and /accounts/connections
+ *   POST /data/documents        data:write       a report eStore Factory fetched and shares (esf/sharedDocuments.ts)
  */
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { HttpError } from '../http/httpError.js';
@@ -15,6 +16,7 @@ import { applyBillingState, provisionAccount, releaseFirstFetch, type EsfAccount
 import { dataStatus } from './dataStatus.js';
 import { EsfAuthError } from './esfAuth.js';
 import { exportAccounts, exportConnections, linkAccount } from './move.js';
+import { receiveSharedDocument } from './sharedDocuments.js';
 import type { EsfPlatform } from './platform.js';
 
 const MAX_BODY = 256 * 1024;
@@ -83,6 +85,11 @@ export function esfInternalRoutes(platform: EsfPlatform, deps: EsfAccountDeps, n
   r.post('/accounts/export', requireService(platform, 'accounts:export'), handle((req) => exportAccounts(deps.repos, jsonBody(req))));
   r.post('/accounts/link', requireService(platform, 'accounts:write'), handle((req) => linkAccount(deps.repos, jsonBody(req))));
   r.post('/accounts/connections', requireService(platform, 'accounts:export'), handle((req) => exportConnections(deps.repos, jsonBody(req))));
+  r.post('/data/documents', requireService(platform, 'data:write'), handle(async (req) => {
+    const body = messageBody(req);
+    if (!deps.shared) return { stored: false, reason: 'shared reports are not used here' };
+    return receiveSharedDocument({ repos: deps.repos, shared: deps.shared, mode: deps.sharedOrders ?? 'own', log: deps.log }, body);
+  }));
   r.post('/billing-state', requireService(platform, 'billing:write'), handle((req) => applyBillingState(deps, messageBody(req), now())));
   r.use((_req, res) => { res.status(404).json({ error: 'Not found' }); });
   return r;

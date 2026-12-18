@@ -1,4 +1,4 @@
-import { RedisEsfStore } from './esf/store.js';
+import { RedisEsfStore, RedisSharedDocumentStore } from './esf/store.js';
 import { Redis } from 'ioredis';
 import { buildContainer } from './container.js';
 import { checkDatabase, formatDbCheck } from './db/connection.js';
@@ -48,6 +48,8 @@ const engine: EngineDeps = {
   firstCollectDelayMs: env.FETCH_FIRST_COLLECT_MINUTES * 60_000,
   collectRetryMs: env.FETCH_COLLECT_RETRY_MINUTES * 60_000,
   reportGiveUpMs: 24 * 3_600_000,
+  // orders reports eStore Factory shares (needs ESF_BASE_URL; ESF_SHARED_ORDERS own = not used)
+  ...(env.ESF_BASE_URL && env.ESF_SHARED_ORDERS !== 'own' ? { shared: { mode: env.ESF_SHARED_ORDERS, store: new RedisSharedDocumentStore(connection), baseUrl: env.ESF_BASE_URL.replace(/\/+$/, '') } } : {}),
   unitsSoldChunk: 200,
   sales: {
     source: env.FETCH_SALES_SOURCE,

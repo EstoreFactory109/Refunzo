@@ -9,6 +9,7 @@ import { TokenCache } from '../../src/workers/tokenCache.js';
 import { Pacer } from '../../src/workers/pacer.js';
 import { computeGroupPlan, currentSlots, executeTask, finishRuns, planDay, readyTasks, type EngineDeps } from '../../src/workers/fetchEngine.js';
 import { streamReportPieces } from '../../src/workers/stages.js';
+import { MemorySharedDocumentStore, type SharedDocument } from '../../src/esf/store.js';
 import { gzipSync as gz } from 'node:zlib';
 import v8 from 'node:v8';
 import vm from 'node:vm';
@@ -697,6 +698,104 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     await e.drain(300);
     expect(a.requests()).toBe(6);
     expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'requestReport:ORDERS'`))[0].s).toBe('failed');
+  });
+
+  // ---------------------------------------------------------------- orders files eStore Factory shares (ESF_SHARED_ORDERS)
+  const ESF = 'https://esf.example/app/platform';
+  /** A SellerQI window of the US marketplace day 2026-03-01 (Pacific, 08:00 UTC to 07:59:59 next day) plus a day: whole UTC day 2026-03-01 only. */
+  const sharedDoc = (n: number, over: Partial<SharedDocument> = {}): SharedDocument => ({
+    documentId: `${'a'.repeat(23)}${n}`, type: 'orders', marketplaceId: 'ATVPDKIKX0DER', from: '2026-02-28T08:00:00.000Z', to: '2026-03-02T07:59:59.999Z',
+    rows: 2, path: `/internal/v1/data/documents/${'a'.repeat(23)}${n}`, token: 'shared-token-xxxxxxxxxxxxxxxx', expiresAt: '2999-01-01T00:00:00.000Z', gzip: true, ...over,
+  });
+  function sharedOn(e: ReturnType<typeof engine>, mode: 'compare' | 'shared', files: Record<string, string | Error>) {
+    const store = new MemorySharedDocumentStore();
+    e.d.shared = { mode, store, baseUrl: ESF };
+    const own = e.d.http.getBytes;
+    const fetched: { url: string; auth?: string }[] = [];
+    e.d.http = { getBytes: async (url, headers) => {
+      if (!url.startsWith(ESF)) return own(url, headers);
+      fetched.push({ url, auth: headers?.Authorization });
+      const f = files[url.slice(ESF.length)];
+      if (f instanceof Error) throw f;
+      if (f === undefined) throw new Error(`no file ${url}`);
+      return gzipSync(Buffer.from(f));
+    } };
+    return { store, fetched };
+  }
+
+  it('compare: Amazon is still asked, each shared file is compared day by day and ASIN with what was stored, then forgotten', async () => {
+    const t = await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    const same = sharedDoc(1), other = sharedDoc(2, { to: '2026-03-02T08:00:00.000Z' });
+    const sh = sharedOn(e, 'compare', {
+      [same.path]: ordersTsv(['o1', '2026-03-01T10:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '5', '20']),
+      [other.path]: ordersTsv(['o1', '2026-03-01T10:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '6', '20']),
+    });
+    await sh.store.addShared(t.id, same);
+    await sh.store.addShared(t.id, other);
+    await planDay(e.d);
+    await e.drain(200);
+    expect(a.requests()).toBe(13); // Refunzo's own fetch as before
+    const n = await note('sharedOrders');
+    expect(n).toContain(`${same.documentId}: 1 days compared, 1 same, 0 differ`);
+    expect(n).toContain(`${other.documentId}: 1 days compared, 0 same, 1 differ (2026-03-01 A1 shared 6 own 5)`);
+    expect(sh.fetched.map((f) => f.auth)).toEqual(['Bearer shared-token-xxxxxxxxxxxxxxxx', 'Bearer shared-token-xxxxxxxxxxxxxxxx']);
+    expect(await sh.store.sharedFor(t.id)).toEqual([]);
+    expect(await units()).toEqual({ A1: 8, A2: 0 }); // compare writes nothing
+  });
+
+  it('shared: a waiting file is saved instead of asking Amazon for orders; only its whole UTC days', async () => {
+    const t = await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    const doc = sharedDoc(1);
+    const sh = sharedOn(e, 'shared', { [doc.path]: ordersTsv(
+      ['o1', '2026-03-01T10:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '5', '20'],
+      ['o2', '2026-02-28T20:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '2', '20'], // UTC day 02-28 is only partly in the window: left alone
+    ) });
+    await sh.store.addShared(t.id, doc);
+    await planDay(e.d);
+    await e.drain(200);
+    expect(a.requests()).toBe(0);
+    expect(await note('salesSync')).toContain('Amazon not asked');
+    expect(await note('sharedOrders')).toContain(`${doc.documentId}: 1 days saved (7 units)`);
+    expect(await raw(`SELECT DATE_FORMAT(Day, '%Y-%m-%d') d, Asin a, Units u FROM SalesDaily ORDER BY Day, Asin`)).toEqual([{ d: '2026-03-01', a: '', u: 0 }, { d: '2026-03-01', a: 'A1', u: 5 }]);
+    expect(await note('salesTotals')).toContain('catch-up: 1 of 365 days');
+  });
+
+  it('shared with no file waiting asks Amazon as before', async () => {
+    await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    sharedOn(e, 'shared', {});
+    await planDay(e.d);
+    await e.drain(200);
+    expect(a.requests()).toBe(13);
+    expect(await note('salesSync')).toContain('no file shared by eStore Factory, Amazon asked');
+    expect(await units()).toEqual({ A1: 8, A2: 0 });
+  });
+
+  it('a shared file eStore Factory no longer has (410) is forgotten; a passing download error is tried again', async () => {
+    const t = await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    const gone = sharedDoc(1), flaky = sharedDoc(2);
+    const sh = sharedOn(e, 'compare', {
+      [gone.path]: new Error('Response status code does not indicate success: 410 (Gone).'),
+      [flaky.path]: new Error('No data received for 60 seconds: esf.example'),
+    });
+    await sh.store.addShared(t.id, gone);
+    await sh.store.addShared(t.id, flaky);
+    await planDay(e.d);
+    await e.drain(200);
+    expect((await sh.store.sharedFor(t.id)).map((x) => x.documentId)).toEqual([flaky.documentId]);
+    expect(sh.fetched.filter((f) => f.url.endsWith(flaky.path)).length).toBe(3); // MAX_ATTEMPTS
+    expect(await note('sharedOrders')).toContain('download failed');
   });
 
   it('an EMPTY report document is "no data": done, no error, not on the review list, and the day goes on', async () => {

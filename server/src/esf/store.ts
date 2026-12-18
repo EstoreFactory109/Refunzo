@@ -25,6 +25,57 @@ export interface EsfStore {
   releaseFirstFetch(personId: string): Promise<boolean>;
 }
 
+/** A report file eStore Factory fetched from Amazon and shares (POST /internal/v1/data/documents), waiting for the connection's next fetch run. */
+export interface SharedDocument {
+  documentId: string;
+  type: 'orders';
+  marketplaceId: string;
+  /** the exact times eStore Factory asked Amazon for (ISO) */
+  from: string;
+  to: string;
+  rows: number;
+  /** download path under ESF_BASE_URL and its bearer token */
+  path: string;
+  token: string;
+  expiresAt: string;
+  gzip: boolean;
+}
+
+/** Shared files per connection (PersonTokens.Id), kept until used or until they expire (3 days). */
+export interface SharedDocumentStore {
+  addShared(personTokenId: string, doc: SharedDocument): Promise<void>;
+  /** Oldest window end first. */
+  sharedFor(personTokenId: string): Promise<SharedDocument[]>;
+  dropShared(personTokenId: string, documentId: string): Promise<void>;
+}
+
+const SHARED_TTL_SECONDS = 3 * 86_400;
+const byEnd = (a: SharedDocument, b: SharedDocument) => a.to.localeCompare(b.to);
+
+export class RedisSharedDocumentStore implements SharedDocumentStore {
+  constructor(private readonly redis: Redis, private readonly prefix = 'refunds:esf:shared:') {}
+  async addShared(personTokenId: string, doc: SharedDocument) {
+    const key = `${this.prefix}${id(personTokenId)}`;
+    await this.redis.hset(key, doc.documentId, JSON.stringify(doc));
+    await this.redis.expire(key, SHARED_TTL_SECONDS);
+  }
+  async sharedFor(personTokenId: string) {
+    const all = await this.redis.hgetall(`${this.prefix}${id(personTokenId)}`);
+    return Object.values(all).map((v) => JSON.parse(v) as SharedDocument).sort(byEnd);
+  }
+  async dropShared(personTokenId: string, documentId: string) { await this.redis.hdel(`${this.prefix}${id(personTokenId)}`, documentId); }
+}
+
+export class MemorySharedDocumentStore implements SharedDocumentStore {
+  readonly docs = new Map<string, Map<string, SharedDocument>>();
+  async addShared(personTokenId: string, doc: SharedDocument) {
+    const m = this.docs.get(id(personTokenId)) ?? this.docs.set(id(personTokenId), new Map()).get(id(personTokenId))!;
+    m.set(doc.documentId, doc);
+  }
+  async sharedFor(personTokenId: string) { return [...(this.docs.get(id(personTokenId))?.values() ?? [])].sort(byEnd); }
+  async dropShared(personTokenId: string, documentId: string) { this.docs.get(id(personTokenId))?.delete(documentId); }
+}
+
 const id = (personId: string) => personId.toLowerCase();
 
 export class RedisEsfStore implements EsfStore {

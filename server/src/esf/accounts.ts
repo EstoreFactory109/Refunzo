@@ -8,7 +8,8 @@ import { HttpError } from '../http/httpError.js';
 import type { Repositories } from '../repositories/index.js';
 import type { EmailService } from '../services/emailService.js';
 import { ESF_SYSTEM_ID } from './platform.js';
-import type { EsfStore } from './store.js';
+import type { EsfStore, SharedDocumentStore } from './store.js';
+import type { SharedOrdersMode } from './sharedDocuments.js';
 import { dataStatus } from './dataStatus.js';
 
 export interface EsfAccountDeps {
@@ -22,6 +23,9 @@ export interface EsfAccountDeps {
   log: (message: string) => void;
   /** SellerQI's original SP-API client is set (SELLERQI_OLD_LWA_CLIENT_ID/SECRET): needed to store tokens pushed marked old. */
   sellerQiOldConfigured?: boolean;
+  /** Reports eStore Factory shares (POST /data/documents, esf/sharedDocuments.ts); absent = not used. */
+  shared?: SharedDocumentStore;
+  sharedOrders?: SharedOrdersMode;
 }
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'not a uuid');

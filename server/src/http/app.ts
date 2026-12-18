@@ -69,7 +69,7 @@ export function createApp(deps: AppDeps, opts: AppOptions): Express {
   // eStore Factory's calls to Refunzo (service tokens, no session): mounted before the sessions so they never start one.
   if (deps.esf) {
     const log = (m: string) => console.log(`${new Date().toISOString()} ${m}`);
-    app.use('/internal/v1', esfInternalRoutes(deps.esf.platform, { repos: deps.repos, clock: deps.now, store: deps.esf.store, kickNewClients: deps.esf.kickNewClients, email: deps.email, log, sellerQiOldConfigured: Boolean(deps.lwaCredentials.sellerQiOld) }));
+    app.use('/internal/v1', esfInternalRoutes(deps.esf.platform, { repos: deps.repos, clock: deps.now, store: deps.esf.store, kickNewClients: deps.esf.kickNewClients, email: deps.email, log, sellerQiOldConfigured: Boolean(deps.lwaCredentials.sellerQiOld), shared: deps.esf.shared, sharedOrders: deps.esf.sharedOrders }));
   }
   const customerSession = session({
     name: SESSION_COOKIE,

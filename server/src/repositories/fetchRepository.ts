@@ -97,6 +97,18 @@ export class FetchRepository {
     return new Map(rows.map((r) => [String(r.Asin), dbNum(r.u)]));
   }
   /** Units of this connection in [from, to] (included): the "did it sell recently" check of an empty report. */
+  /** Units per day and ASIN stored for [from, to] (both included). */
+  async salesByDay(personTokenId: string, from: string, to: string): Promise<Map<string, Map<string, number>>> {
+    const out = new Map<string, Map<string, number>>();
+    const rows = await this.rows<{ Day: unknown; Asin: string; Units: unknown }>(sql`SELECT Day, Asin, Units FROM SalesDaily
+      WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND Asin <> '' AND Day BETWEEN ${from} AND ${to}`);
+    for (const r of rows) {
+      const day = ymd(r.Day as Date);
+      const m = out.get(day) ?? out.set(day, new Map()).get(day)!;
+      m.set(String(r.Asin), (m.get(String(r.Asin)) ?? 0) + dbNum(r.Units));
+    }
+    return out;
+  }
   async salesUnits(personTokenId: string, from: string, to: string): Promise<number> {
     return dbNum((await this.rows<{ u: unknown }>(sql`SELECT COALESCE(SUM(Units), 0) AS u FROM SalesDaily WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND Day BETWEEN ${from} AND ${to}`))[0]?.u);
   }
