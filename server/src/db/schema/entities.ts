@@ -880,6 +880,8 @@ export interface Persons {
   sfLinkedAt: Date | null;
   /** Held only so Refunzo fetches the person's data for eStore Factory (central fetch): not a client (no e-mails, no commission). */
   dataOnly: boolean;
+  /** When a data-only person started Refunzo: reimbursements Amazon approved before it are not billed. */
+  dataOnlyEndedAt: Date | null;
 }
 /** new Persons() with the C# property initialisers / default(T) values. */
 export function newPersons(init: Partial<Persons> = {}): Persons {
@@ -900,6 +902,7 @@ export function newPersons(init: Partial<Persons> = {}): Persons {
     sfUserId: null,
     sfLinkedAt: null,
     dataOnly: false,
+    dataOnlyEndedAt: null,
     ...init,
   };
 }

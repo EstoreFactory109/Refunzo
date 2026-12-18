@@ -149,12 +149,13 @@ export class PersonsRepository extends CommonRepository<Persons> {
   private clock(): Date { return (this.deps.now ?? nowNaive)(); }
 
   /**
-   * A data-only person (central fetch) starts Refunzo from eStore Factory: now a client. Commission starts here, so reimbursements
-   * recorded while they were data-only are not billed (the usage push only sends reports made at or after SfLinkedAt).
+   * A data-only person (central fetch) starts Refunzo from eStore Factory: now a client. Commission starts here: the usage push only
+   * sends reports made at or after SfLinkedAt, and a report only counts reimbursements Amazon approved at or after DataOnlyEndedAt.
    */
   async activateDataOnly(p: Persons): Promise<void> {
     p.dataOnly = false;
     p.sfLinkedAt = this.clock();
+    p.dataOnlyEndedAt = p.sfLinkedAt;
     await this.update(p, ZERO_GUID);
   }
 

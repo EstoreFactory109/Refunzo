@@ -82,6 +82,17 @@ export class ReportsRepository extends CommonRepository<Reports> {
     const amountIndex = headers.indexOf('amount-total');
     const itemIndex = headers.indexOf('quantity-reimbursed-total');
     if (caseIdIndex === -1 || amountIndex === -1 || itemIndex === -1) throw new Error('Missing required columns in the tab data.');
+    // A person who was data-only (central fetch) is billed only from the day they started Refunzo: a reimbursement Amazon approved
+    // before it (or with no readable approval date) is left out of the report, its total and the commission.
+    const dateIndex = headers.indexOf('approval-date');
+    const endedRows = await rawRows<{ DataOnlyEndedAt: Date | string | null }>(this.deps.db,
+      sql`SELECT DataOnlyEndedAt FROM Persons WHERE Id = ${token.personId.toLowerCase()} LIMIT 1`);
+    const billFrom = endedRows[0]?.DataOnlyEndedAt ? dbDate(endedRows[0].DataOnlyEndedAt).getTime() : null;
+    const beforeBilling = (cells: string[]): boolean => {
+      if (billFrom === null) return false;
+      const approved = dateIndex === -1 ? NaN : Date.parse(dotnetTrim(listAt(cells, dateIndex)));
+      return !(approved >= billFrom);
+    };
 
     const tok = token.id.toLowerCase();
     const union = sql.join(ORDER_MAIN.map((k) => sql`SELECT CaseId FROM ${id(T[k])} WHERE IsActive = 1 AND PersonTokenId = ${tok}`), sql` UNION `);
@@ -95,7 +106,7 @@ export class ReportsRepository extends CommonRepository<Reports> {
       const amount = !isNullOrWhiteSpace(amountCell) ? convertToDouble(amountCell) : 0;
       const itemCell = dotnetTrim(listAt(tData, itemIndex));
       const item = !isNullOrWhiteSpace(itemCell) ? convertToDouble(itemCell) : 0;
-      if (!isNullOrWhiteSpace(cas) && caseIds.includes(cas)) {
+      if (!isNullOrWhiteSpace(cas) && caseIds.includes(cas) && !beforeBilling(tData)) {
         finalAmount = finalAmount + amount;
         finalItems = finalItems + item;
         dbTabData = dbTabData + tabLines[count] + NEW_LINE;
