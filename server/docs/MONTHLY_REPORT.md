@@ -3,7 +3,7 @@
 On the 6th of each month, every active client (`Persons.IsClient = 1`, with at least one active Amazon account) gets an eStore Factory email for the month before. A PDF report is attached.
 
 The email and PDF use the same look as the eStore Factory reports SellerQI sends:
-- **Email:** navy `#1F3864` banner, Arial.
+- **Email:** the eStore Factory frame (white card, red `#B3261E` accent, eStore Factory logo as an inline `cid:` image, "© eStore Factory" footer; src/common/emailBrand.ts), Arial. Sent from `"eStore Factory" <support@estorefactory.com>`; no product name anywhere in the mail or the attachment name.
 - **PDF:** blue `#0B4F8C` with a red accent, Poppins font, the eStore Factory logo.
 
 ## What the PDF contains
@@ -40,7 +40,7 @@ The job records each client it has sent to in Redis (`refunds:state:monthly-repo
 |---|---|
 | `EMAIL_TOGGLE_SendClientMonthlyReportEmail` | The on/off switch. `IS_EMAIL_SEND` must also be `true`. |
 | `MONTHLY_REPORT_CRON` | When the job runs, in `APP_TZ`. Default `0 8 6 * *`. Amazon's report for the month before is requested from the 4th. |
-| `MONTHLY_REPORT_FROM` | Sender, e.g. `eStore Factory <reports@estorefactory.com>`. The domain must be verified in SES. Empty means `EMAIL_FROM`. |
+| `ESF_FROM_EMAIL` | Sender and Reply-To of every mail, the report included (`MONTHLY_REPORT_FROM` is no longer used). Default `support@estorefactory.com`; the domain must be verified in SES. |
 | `MONTHLY_REPORT_TEST_RECIPIENT` | Testing only: every report goes to this address instead of the client. |
 
 ## Running it by hand

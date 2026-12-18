@@ -43,7 +43,7 @@ describe('monthly report: PDF and e-mail', () => {
       trend: { currency: 'USD', months: ['Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov'].map((label) => ({ label, value: null })) },
     });
     expect((await renderMonthlyReportPdf(empty)).subarray(0, 5).toString()).toBe('%PDF-');
-    expect(monthlyReportFilename(empty)).toBe('eStoreFactory-Refunzo-Report-2026-11.pdf');
+    expect(monthlyReportFilename(empty)).toBe('eStoreFactory-Recovery-Report-2026-11.pdf');
   });
 
   it('the takeaway sums up the month and asks for a reconnect when an account is broken', () => {
@@ -59,17 +59,20 @@ describe('monthly report: PDF and e-mail', () => {
     const d = fixture();
     const html = monthlyReportEmailHtml(d, 'https://members.refunzo.com/app');
     expect(monthlyReportSubject(d)).toBe('Your eStore Factory monthly recovery report: November 2026');
-    expect(html).toContain('alt="Refunzo"');
-    expect(html).toContain('by eStore Factory');
-    expect(html).not.toContain('ESTORE FACTORY');
-    expect(html).toContain('background:#1F3864');
+    // only the eStore Factory logo (inline cid image), the red-and-white look, no product name outside link targets
+    expect(html).toContain('<img src="cid:esf-logo@estorefactory" width="200" alt="eStore Factory"');
+    expect(html).not.toMatch(/>by eStore Factory|#1F3864|refunzo_icon/i);
+    expect(html.replace(/(?:href|src)="[^"]*"/g, '')).not.toMatch(/refunzo/i);
+    expect(monthlyReportEmailText(d, 'https://x')).not.toMatch(/refunzo/i);
+    expect(html).toContain('border-top:4px solid #B3261E');
+    expect(html).toContain('background:#B3261E;color:#FFFFFF'); // the button
     expect(html).toContain('Hello Asha,');
     expect(html).not.toContain('<b>Rao</b>');
     expect(html).toContain('$1,234.50');
     expect(html).toContain('$15,000.00 + €210.00');
     expect(html).toContain('Please reconnect your Amazon account');
     expect(html).toContain('href="https://members.refunzo.com/app"');
-    expect(html).toContain('&copy; Refunzo by eStore Factory');
+    expect(html).toContain('&copy; eStore Factory</td>');
     expect(monthlyReportEmailText(d, 'https://x')).toContain('- Cases worked by our team: 5');
     const pending = fixture({ amazon: { rows: [], totals: [], units: 0, pending: 2 } });
     expect(monthlyReportEmailHtml(pending, 'u')).toContain('Amazon&#39;s report is not in yet');

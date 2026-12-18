@@ -1,6 +1,6 @@
 import { s as esc } from '../../services/emailTemplates.generated.js';
 import type { Tickets } from '../../db/schema/entities.js';
-import { ESF_TEAM } from '../../common/emailBrand.js';
+import { ESF_COLORS, ESF_TEAM, esfRecolor } from '../../common/emailBrand.js';
 
 /**
  * The ticket e-mail of the admin tool (EmailService.SendEmailForTicket of eStore.Refunds.Backend): it goes to the CLIENT, with a "View Ticket" button
@@ -8,13 +8,15 @@ import { ESF_TEAM } from '../../common/emailBrand.js';
  */
 export function adminTicketMailBody(clientName: string, status: string | null, valueMessage: string | null, model: Tickets, appPublicUrl: string): string {
   const ticketUrl = `${appPublicUrl}?returnUrl=/app/edittickets/${model.id}`;
-  return `
+  // eStore Factory palette (same rules as the generated templates); the logo frame around it comes from EmailService.send
+  return esfRecolor(`
 <!DOCTYPE html>
 <html lang='en'>
 <head>
     <style>
         body { font-family: Arial, sans-serif; line-height: 1.6; color: #333333; }
-        .container { width: 80%; margin: auto; padding: 20px; border: 1px solid #dddddd; border-radius: 10px; background-color: #f9f9f9; }
+        .container { margin: 0; padding: 0; }
+        h2 { margin: 0 0 12px; color: ${ESF_COLORS.heading}; }
         table { width: 100%; border-collapse: collapse; }
         table, th, td { border: 1px solid #ddd; }
         th, td { padding: 10px; text-align: left; }
@@ -45,5 +47,5 @@ export function adminTicketMailBody(clientName: string, status: string | null, v
         <p><em>This is an automated email, please do not reply.</em></p>
     </div>
 </body>
-</html>`;
+</html>`);
 }

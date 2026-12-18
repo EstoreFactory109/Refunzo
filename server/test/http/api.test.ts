@@ -42,7 +42,8 @@ describe.skipIf(!TEST_MYSQL_URL)('HTTP API (real MySQL, fake LWA / Stripe / SES)
     };
     app = createApp({
       env, repos: k.repos, otp, lwa, stripe, limiter: new MemoryRateLimiter(), now: () => k.clock.now, lwaCredentials: { clientId: 'cid', clientSecret: 'csec' },
-      email: new EmailService({ repos: k.repos, env, common: new EmailCommon(transport, env) }),
+      // these tests read the PIN from the mail: the old sign-in mails are sent here (production default: skipped, eStore Factory sends them)
+      email: new EmailService({ repos: k.repos, env, common: new EmailCommon(transport, env), sendSignInMails: true }),
     }, { sessionSecret: 's' });
     await k.generic('amazonRegions').insert(newAmazonRegions({ id: uid(), region: 'USA', visibleName: 'United States', sellerCentralUrl: 'https://sellercentral.amazon.com', apiEndpoint: 'x', marketPlaceId: 'M', requestSignedBy: 'NA' }), uid());
   });
@@ -182,7 +183,7 @@ describe.skipIf(!TEST_MYSQL_URL)('HTTP API (real MySQL, fake LWA / Stripe / SES)
     expect(transport.sent).toHaveLength(1);
     const code = Number(/class='pin'>(\d{6})</.exec(transport.sent[0]!.html)![1]);
     expect(transport.sent[0]!.toAddresses).toEqual(['new@example.com']); // no empty display name any more (fix #51)
-    expect(transport.sent[0]!.subject).toBe('Email Verification Code - Refunzo');
+    expect(transport.sent[0]!.subject).toBe('Email Verification Code - eStore Factory');
     expect((await request(app).post(`${BASE}/Authentication/Person/VerifyEmailOTP`).send({ email: 'new@example.com', otp: code + 1 })).body).toBe(false);
     expect((await request(app).post(`${BASE}/Authentication/Person/VerifyEmailOTP`).send({ email: 'new@example.com', otp: code })).body).toBe(true);
     expect((await request(app).post(`${BASE}/Authentication/Person/VerifyEmailOTP`).send({ email: 'new@example.com', otp: code })).body).toBe(false);
@@ -235,7 +236,7 @@ describe.skipIf(!TEST_MYSQL_URL)('HTTP API (real MySQL, fake LWA / Stripe / SES)
     const toks = (await a.get(`${BASE}/Authentication/person/tokens`)).body;
     expect(toks).toHaveLength(1);
     expect(toks[0].sellerPartnerId ?? toks[0].sellingPartnerId).toBe('SP9');
-    expect(transport.sent.map((m) => m.subject)).toEqual(['Thank you for adding Amazon Account to Refunzo']);
+    expect(transport.sent.map((m) => m.subject)).toEqual(['Thank you for adding your Amazon Account to eStore Factory']);
     expect(transport.sent[0]!.html).toContain('SP9');
   });
 
@@ -311,7 +312,7 @@ describe.skipIf(!TEST_MYSQL_URL)('HTTP API (real MySQL, fake LWA / Stripe / SES)
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     await new Promise((r) => setTimeout(r, 50));
     expect(transport.sent).toHaveLength(1);
-    expect(transport.sent[0]!.subject).toMatch(/^Open Ticket - \[ \d+ \] - Refunzo$|^.* Ticket - \[ \d+ \] - Refunzo$/);
+    expect(transport.sent[0]!.subject).toMatch(/^Open Ticket - \[ \d+ \] - eStore Factory$|^.* Ticket - \[ \d+ \] - eStore Factory$/);
     expect(transport.sent[0]!.html).toContain('Help &lt;b&gt;me&lt;/b&gt;'); // escaped (fix #29)
     expect(transport.sent[0]!.html).not.toContain('<b>me</b>');
     const before = transport.sent.length;

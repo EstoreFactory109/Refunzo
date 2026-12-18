@@ -38,7 +38,8 @@ export function makeApps(k: Kit, opts: { cache?: GridCache } = {}) {
   const limiter = new MemoryRateLimiter();
   const repoDeps = { db: k.t.db, crypto, now: () => k.clock.now, stripe: k.stripe, images: k.images };
   const admin = new AdminRepositories(repoDeps, k.repos);
-  const email = new EmailService({ repos: k.repos, env, common: new EmailCommon(transport, env) });
+  // the admin forgot-password test reads the PIN from the mail: the old sign-in mails are sent here (production default: skipped)
+  const email = new EmailService({ repos: k.repos, env, common: new EmailCommon(transport, env), sendSignInMails: true });
   const adminDeps: AdminDeps = { env, repos: k.repos, admin, email, otp, limiter, now: () => k.clock.now, cache: opts.cache };
   const lwa: LwaClient = { getAccessToken: async () => ({ accessToken: 'AT', refreshToken: 'RT' }) };
   const stripe: StripeApi = {

@@ -8,6 +8,7 @@
  * `{item.CreatedOn}` (DateTime.ToString()) becomes `${dt(item.createdOn)}`. `{{` / `}}` are literal braces, `""` is a quote.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+import { esfTemplateText } from '../src/common/emailBrand.js';
 
 const SRC = process.argv[2] ?? '../eStore.Refunds/eStore.Refunds.Services/EmailService.cs';
 const text = readFileSync(SRC, 'utf8').replace(/^﻿/, '');
@@ -21,12 +22,15 @@ const mapExpr = (expr: string): string => {
 };
 
 /**
- * eStore Factory branding applied to the text of the C# source (the C# still says "Team Refunzo"): a sign-off that presents the sender as the company
- * becomes "The eStore Factory team" (keep ESF_TEAM in src/common/emailBrand.ts in step). Sentences about the product stay. The "Refunzo / by eStore Factory"
- * header is NOT part of the templates: EmailService.send puts it on every mail (src/common/emailBrand.ts). Edit these rules, never the generated file only.
+ * eStore Factory branding applied to the text of the C# source (esfTemplateText, src/common/emailBrand.ts): every mail reads as eStore Factory's, so
+ *  - the product name appears nowhere: sign-offs become "The eStore Factory team", product e-mail addresses shown as text become "reply to this email",
+ *    any other "Refunzo" becomes "eStore Factory";
+ *  - the colours become the eStore Factory red-and-white palette (the PIN figure red, text grey, borders light grey);
+ *  - the boxed `.container` (grey card with border) goes: every mail already sits in the eStore Factory white card.
+ * The logo header and "© eStore Factory" footer are NOT part of the templates: EmailService.send puts every mail in that frame.
+ * Edit those rules, never the generated file only.
  */
-const ESF_TEAM = 'The eStore Factory team';
-const brand = (text: string): string => text.replace(/Team Refunzo/g, ESF_TEAM).replace(/Refunzo Team/g, ESF_TEAM);
+const brand = esfTemplateText;
 
 function convert(body: string, interpolated: boolean, holes: Set<string>): string {
   let s = brand(body.replace(/""/g, '"'));
