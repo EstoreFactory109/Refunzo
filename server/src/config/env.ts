@@ -89,6 +89,8 @@ const schema = z.object({
   ESF_SHARED_LOGIN: bool.default(false),
   /** true (with ESF_BASE_URL set): new accounts are created on eStore Factory; account/create answers 403 SELF_SERVE_CLOSED. */
   ESF_SELF_SERVE_CLOSED: bool.default(false),
+  /** Tell eStore Factory (SellerQI) about each ledger / reimbursement report fetched, so it reads it instead of asking Amazon (central fetch). */
+  ESF_SHARE_REFUNDS: bool.default(false),
   /** Optional: the Refunzo admin (BackendPersons.Id, IsAdmin = 1) that eStore Factory's admin opens when the e-mails differ; empty = same e-mail. */
   ESF_ADMIN_PERSON_ID: z.string().default(''),
 

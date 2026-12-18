@@ -1,3 +1,4 @@
+import type { AnnouncedReport } from '../../src/workers/stages.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { gzipSync } from 'node:zlib';
 import { Redis } from 'ioredis';
@@ -796,6 +797,48 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect((await sh.store.sharedFor(t.id)).map((x) => x.documentId)).toEqual([flaky.documentId]);
     expect(sh.fetched.filter((f) => f.url.endsWith(flaky.path)).length).toBe(3); // MAX_ATTEMPTS
     expect(await note('sharedOrders')).toContain('download failed');
+  });
+
+  // ---------------------------------------------------------------- ledger / reimbursement reports told to eStore Factory (ESF_SHARE_REFUNDS)
+  const SF = '6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f';
+  it('tells eStore Factory about each ledger and reimbursement report of an eStore Factory customer, once', async () => {
+    const t = await seller();
+    await raw('UPDATE Persons SET SfUserId = ? WHERE Id = ?', [SF, t.personId]);
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    const told: AnnouncedReport[] = [];
+    e.d.announce = async (r) => { told.push(r); };
+    await planDay(e.d);
+    await e.drain(200);
+    expect(told.map((r) => r.type).sort()).toEqual(['ledger_detail', 'ledger_summary', 'reimbursements']);
+    for (const r of told) {
+      expect(r).toMatchObject({ sfUserId: SF, region: 'NA', marketplaceId: 'ATVPDKIKX0DER' });
+      expect(r.reportId).toBeTruthy();
+      expect(r.reportDocumentId).toBeTruthy();
+      expect(new Date(r.from).getTime()).toBeLessThan(new Date(r.to).getTime());
+    }
+    expect(await note('collectReport:LEDGER_SUMMARY')).toContain('shared with eStore Factory');
+  });
+
+  it('tells nothing about a Refunzo-only person', async () => {
+    await seller();
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    const told: AnnouncedReport[] = [];
+    e.d.announce = async (r) => { told.push(r); };
+    await planDay(e.d);
+    await e.drain(200);
+    expect(told).toEqual([]);
+    expect(await note('collectReport:LEDGER_SUMMARY') ?? '').not.toContain('eStore Factory');
+  });
+
+  it('a refused announcement never fails the report', async () => {
+    const t = await seller();
+    await raw('UPDATE Persons SET SfUserId = ? WHERE Id = ?', [SF, t.personId]);
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.announce = async () => { throw new Error('eStore Factory answered HTTP 503'); };
+    await planDay(e.d);
+    await e.drain(200);
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'collectReport:LEDGER_SUMMARY'`))[0].s).toBe('done');
+    expect(await note('collectReport:LEDGER_SUMMARY')).toContain('not shared with eStore Factory (eStore Factory answered HTTP 503)');
   });
 
   // ---------------------------------------------------------------- fee estimate files eStore Factory shares (ESF_SHARED_FEES)

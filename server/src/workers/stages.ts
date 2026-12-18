@@ -78,6 +78,8 @@ export interface StageDeps {
   /** orders reports eStore Factory already fetched and shares (ESF_SHARED_ORDERS; absent or own = not used) */
   /** files eStore Factory shares: mode = orders (ESF_SHARED_ORDERS), fees = ESF_SHARED_FEES (unset = own) */
   shared?: { mode: SharedOrdersMode; fees?: SharedOrdersMode; store: SharedDocumentStore; baseUrl: string };
+  /** Central fetch (ESF_SHARE_REFUNDS): tells eStore Factory about a ledger / reimbursement report just collected; never fails the stage. */
+  announce?: (report: AnnouncedReport) => Promise<void>;
 }
 
 export type SalesSource = 'perAsin' | 'shadow' | 'orders';
@@ -139,6 +141,44 @@ export async function* streamReportPieces(bytes: Buffer, gzip: boolean, max: num
 }
 
 export interface StageContext { task: FetchTask; token: PersonTokens; region: AmazonRegionViewModel }
+
+/** What eStore Factory is told about a report Refunzo collected: SellerQI downloads the same Amazon document with its own token. */
+export interface AnnouncedReport {
+  sfUserId: string;
+  type: 'ledger_summary' | 'ledger_detail' | 'reimbursements';
+  region: 'NA' | 'EU' | 'FE';
+  marketplaceId: string;
+  reportId: string;
+  reportDocumentId: string;
+  from: string;
+  to: string;
+}
+const ANNOUNCED: Partial<Record<ReportType, AnnouncedReport['type']>> = { LEDGER_SUMMARY: 'ledger_summary', LEDGER_DETAIL: 'ledger_detail', FBA_REIMB: 'reimbursements' };
+/** NA / EU / FE: the region row's RequestSignedBy, else read from its API address. */
+const regionCodeOf = (r: AmazonRegionViewModel): AnnouncedReport['region'] | null => {
+  const signed = (r.requestSignedBy ?? '').trim().toUpperCase();
+  if (signed === 'NA' || signed === 'EU' || signed === 'FE') return signed;
+  const m = /-(na|eu|fe)\./i.exec(r.apiEndpoint ?? '');
+  return m?.[1] ? (m[1].toUpperCase() as AnnouncedReport['region']) : null;
+};
+
+/** Tells eStore Factory about this report when the person is an eStore Factory customer; a failure is only noted. */
+async function announceReport(ctx: StageContext, d: StageDeps, type: ReportType, reportId: string, reportDocumentId: string): Promise<string> {
+  const kind = ANNOUNCED[type];
+  if (!d.announce || !kind) return '';
+  try {
+    const person = await d.repos.persons.getPersonById(ctx.token.personId);
+    if (!person?.sfUserId) return '';
+    const region = regionCodeOf(ctx.region);
+    if (!region) return `not shared with eStore Factory: unknown region ${ctx.region.region}`;
+    const range = reportRange(d, type);
+    await d.announce({ sfUserId: person.sfUserId, type: kind, region, marketplaceId: ctx.region.marketPlaceId, reportId, reportDocumentId, from: range.startText, to: range.endText });
+    return 'shared with eStore Factory';
+  } catch (e) {
+    d.log(`${ctx.token.id} ${type}: eStore Factory not told (${errText(e)})`);
+    return `not shared with eStore Factory (${errText(e)})`;
+  }
+}
 
 export type StageOutcome =
   | { kind: 'done'; note?: string; spawn?: NewTask[] }
@@ -457,7 +497,8 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
       compared = line;
     }
   }
-  const withCompare = (note?: string) => [note, compared].filter(Boolean).join(' | ') || undefined;
+  const told = empty ? '' : await announceReport(ctx, d, type, req.reportId, got.reportDocumentId as string);
+  const withCompare = (note?: string) => [note, compared, told].filter(Boolean).join(' | ') || undefined;
   if (problems.length) return { kind: 'done', note: withCompare(`stored with problems: ${problems.join('; ')}`), spawn };
   return empty ? { kind: 'done', note: withCompare('empty report: Amazon has no data for this period'), spawn } : { kind: 'done', note: withCompare(), spawn };
 }

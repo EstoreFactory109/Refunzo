@@ -77,6 +77,8 @@ const jobs: JobDeps = { repos: c.repos, email: c.email, lwa, lwaCredentials: c.l
 
 // eStore Factory bills the commission: send it each month's reimbursements (needs ESF_BASE_URL + ESF_CLIENT_ID/SECRET)
 const esfCall = c.deps.esf?.platform.call ?? null;
+// Central fetch: tell eStore Factory about each ledger / reimbursement report, so SellerQI reads it instead of asking Amazon
+if (esfCall && env.ESF_SHARE_REFUNDS) engine.announce = async (report) => { await esfCall('POST', '/data/reports', { ...report }); };
 const esfUsage = esfCall ? () => pushUsage({ repos: c.repos, call: esfCall, state: jobs.state, now: () => new Date(), log }) : undefined;
 const workers = startWorkers({ connection, queues, jobs, engine, esfUsage, concurrency: { api: env.FETCH_MAX_API, reportRequest: env.FETCH_MAX_REPORT_REQUEST, reportCollect: env.FETCH_MAX_REPORT_COLLECT } });
 await registerSchedulers(queues, env.APP_TZ, { esfUsage: Boolean(esfUsage), monthlyReportCron: env.MONTHLY_REPORT_CRON });
