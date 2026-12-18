@@ -230,7 +230,8 @@ export function authenticationRoutes(d: AppDeps): Router {
     }
   }));
 
-  r.post('/Send/VerifyEmail', action(async (ctx) => {
+  // the first step of sign-up: once sign-up is on eStore Factory (ESF_SELF_SERVE_CLOSED) no code is mailed, the page goes there instead
+  r.post('/Send/VerifyEmail', esfSignUpGuard(d), action(async (ctx) => {
     const email = bodyFields(ctx.req).str('email');
     await enforce(d.limiter, `mail-ip:${ctx.req.ip}`, LIMITS.sendEmailIp);
     await enforce(d.limiter, `mail:${email.toLowerCase()}`, LIMITS.sendEmail);

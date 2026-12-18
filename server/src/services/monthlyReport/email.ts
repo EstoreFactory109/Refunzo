@@ -1,14 +1,16 @@
 /**
  * The e-mail that carries the monthly report PDF. A copy of the eStore Factory reports e-mail SellerQI sends (server/Emails/EsfReportsEmailTemplate.html
- * there): tables and inline styles only, because Outlook ignores <style> blocks; navy banner, one row per headline figure, a navy button, grey footer.
+ * there): tables and inline styles only, because Outlook ignores <style> blocks; the eStore Factory frame (white card, red accent rule, the eStore Factory
+ * logo as an inline image, "© eStore Factory" footer: src/common/emailBrand.ts), one row per headline figure, a red button.
  * Every interpolated value is HTML-escaped.
  */
 import { s as esc } from '../emailTemplates.generated.js';
+import { ESF_COLORS as C, ESF_FOOTER, brandFrameHtml } from '../../common/emailBrand.js';
 import { formatMoneyList, formatNumber } from './money.js';
 import type { MonthlyReportData } from './types.js';
 
 const FONT = 'Arial,Helvetica,sans-serif';
-const TONE = { good: '#1E7E34', watch: '#C00000', plain: '#111' } as const;
+const TONE = { good: '#1E7E34', watch: C.red, plain: C.heading } as const;
 
 interface Row { name: string; detail: string; value: string; tone: keyof typeof TONE }
 
@@ -55,15 +57,51 @@ function rows(d: MonthlyReportData): Row[] {
 function rowHtml(r: Row): string {
   return `
                 <tr>
-                  <td style="padding:11px 14px;border-bottom:1px solid #E6E9EE;">
-                    <div style="font:600 14px ${FONT};color:#1F3864;">${esc(r.name)}</div>
-                    <div style="font:12px ${FONT};color:#6B7280;margin-top:2px;">${esc(r.detail)}</div>
+                  <td style="padding:11px 14px;border-bottom:1px solid ${C.border};">
+                    <div style="font:600 14px ${FONT};color:${C.heading};">${esc(r.name)}</div>
+                    <div style="font:12px ${FONT};color:${C.muted};margin-top:2px;">${esc(r.detail)}</div>
                   </td>
-                  <td align="right" style="padding:11px 14px;border-bottom:1px solid #E6E9EE;font:bold 13px ${FONT};color:${TONE[r.tone]};">${esc(r.value)}</td>
+                  <td align="right" style="padding:11px 14px;border-bottom:1px solid ${C.border};font:bold 13px ${FONT};color:${TONE[r.tone]};">${esc(r.value)}</td>
                 </tr>`;
 }
 
 export function monthlyReportEmailHtml(d: MonthlyReportData, portalUrl: string): string {
+  const content = `
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:0;">
+          <tr>
+            <td style="padding:22px 28px 0;">
+              <div style="font:bold 12px ${FONT};color:${C.red};letter-spacing:.6px;text-transform:uppercase;">Your monthly recovery report · ${esc(d.period.label)}</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:14px 28px 8px;">
+              <p style="margin:0 0 12px;font:15px ${FONT};color:${C.heading};">Hello ${esc(firstName(d.person.name))},</p>
+              <p style="margin:0 0 18px;font:14px/1.6 ${FONT};color:${C.body};">
+                Your eStore Factory recovery report for ${esc(d.period.label)} is attached to this email as a PDF. It covers what Amazon reimbursed, the cases our team
+                worked for you, what is still in progress and the state of your Amazon data. Here are the headlines.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:0 28px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${C.border};border-left:3px solid ${C.redBright};border-radius:4px;">${rows(d).map(rowHtml).join('')}
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:20px 28px 4px;">
+              <a href="${esc(portalUrl)}" style="display:inline-block;background:${C.red};color:#FFFFFF;text-decoration:none;font:bold 14px ${FONT};padding:12px 22px;border-radius:6px;">Open your dashboard</a>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:16px 28px 24px;">
+              <p style="margin:0;font:12px/1.6 ${FONT};color:${C.muted};">
+                Amounts are shown in each marketplace's own currency. Your dashboard has the live figures and every case in full.
+                Questions about this report? Just reply to this email.
+              </p>
+            </td>
+          </tr>
+          </table>`;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -71,65 +109,19 @@ export function monthlyReportEmailHtml(d: MonthlyReportData, portalUrl: string):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(monthlyReportSubject(d))}</title>
 </head>
-<body style="margin:0;padding:0;background:#F4F5F7;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F4F5F7;padding:24px 12px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:6px;overflow:hidden;">
-          <tr>
-            <td style="background:#1F3864;padding:22px 24px;">
-              <div style="font:bold 19px ${FONT};color:#FFFFFF;letter-spacing:.3px;">ESTORE FACTORY</div>
-              <div style="font:italic 13px ${FONT};color:#D9E2F3;margin-top:4px;">Your monthly recovery report · ${esc(d.period.label)}</div>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:24px 24px 8px;">
-              <p style="margin:0 0 12px;font:15px ${FONT};color:#111;">Hello ${esc(firstName(d.person.name))},</p>
-              <p style="margin:0 0 18px;font:14px/1.6 ${FONT};color:#374151;">
-                Your Refunzo report for ${esc(d.period.label)} is attached to this email as a PDF. It covers what Amazon reimbursed, the cases our team
-                worked for you, what is still in progress and the state of your Amazon data. Here are the headlines.
-              </p>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:0 24px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #E6E9EE;border-radius:4px;">${rows(d).map(rowHtml).join('')}
-              </table>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:20px 24px 4px;">
-              <a href="${esc(portalUrl)}" style="display:inline-block;background:#1F3864;color:#FFFFFF;text-decoration:none;font:bold 14px ${FONT};padding:12px 22px;border-radius:6px;">Open your dashboard</a>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:16px 24px 24px;">
-              <p style="margin:0;font:12px/1.6 ${FONT};color:#6B7280;">
-                Amounts are shown in each marketplace's own currency. Your dashboard has the live figures and every case in full.
-                Questions about this report? Just reply to this email.
-              </p>
-            </td>
-          </tr>
-          <tr>
-            <td style="background:#F9FAFB;border-top:1px solid #E6E9EE;padding:16px 24px;">
-              <p style="margin:0;font:11px/1.6 ${FONT};color:#9CA3AF;">
-                Sent by eStore Factory because your account is managed by our team.<br>
-                &copy; ${d.generatedOn.getUTCFullYear()} eStore Factory
-              </p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
+<body style="margin:0;padding:0;background:${C.page};">
+${brandFrameHtml(content, { padded: false, footerNote: 'Sent by eStore Factory because your account is managed by our team.' })}
 </body>
 </html>`;
 }
 
-/** The plain-text part of the same e-mail. */
-export function monthlyReportEmailText(d: MonthlyReportData, portalUrl: string): string {
+/**
+ * The plain-text part of the same e-mail. It does not print the dashboard URL: a plain-text URL is visible text and the portal's host names the
+ * product; the HTML part links it behind "Open your dashboard".
+ */
+export function monthlyReportEmailText(d: MonthlyReportData, _portalUrl: string): string {
   return `Hello ${firstName(d.person.name)},\n\n`
-    + `Your Refunzo report for ${d.period.label} is attached as a PDF.\n\n`
+    + `Your eStore Factory recovery report for ${d.period.label} is attached as a PDF.\n\n`
     + rows(d).map((r) => `- ${r.name}: ${r.value} (${r.detail})`).join('\n')
-    + `\n\nOpen your dashboard: ${portalUrl}\n\neStore Factory\n`;
+    + `\n\nYour dashboard, opened from your eStore Factory account, has the live figures and every case in full.\n\n${ESF_FOOTER}\n`;
 }

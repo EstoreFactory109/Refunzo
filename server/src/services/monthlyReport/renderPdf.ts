@@ -354,5 +354,5 @@ export async function renderMonthlyReportPdf(d: MonthlyReportData): Promise<Buff
   return pdfmake.createPdf(buildMonthlyReportDoc(d)).getBuffer();
 }
 
-/** "eStoreFactory-Refunzo-Report-2026-11.pdf" */
-export const monthlyReportFilename = (d: MonthlyReportData): string => `eStoreFactory-Refunzo-Report-${d.period.key}.pdf`;
+/** "eStoreFactory-Recovery-Report-2026-11.pdf" (the attachment name never shows the product name: the mail is eStore Factory's) */
+export const monthlyReportFilename = (d: MonthlyReportData): string => `eStoreFactory-Recovery-Report-${d.period.key}.pdf`;

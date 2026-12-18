@@ -8,6 +8,7 @@
  * `{item.CreatedOn}` (DateTime.ToString()) becomes `${dt(item.createdOn)}`. `{{` / `}}` are literal braces, `""` is a quote.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+import { esfTemplateText } from '../src/common/emailBrand.js';
 
 const SRC = process.argv[2] ?? '../eStore.Refunds/eStore.Refunds.Services/EmailService.cs';
 const text = readFileSync(SRC, 'utf8').replace(/^﻿/, '');
@@ -20,8 +21,19 @@ const mapExpr = (expr: string): string => {
   return e.endsWith('.CreatedOn') ? `\${dt(${path})}` : `\${s(${path})}`;
 };
 
+/**
+ * eStore Factory branding applied to the text of the C# source (esfTemplateText, src/common/emailBrand.ts): every mail reads as eStore Factory's, so
+ *  - the product name appears nowhere: sign-offs become "The eStore Factory team", product e-mail addresses shown as text become "reply to this email",
+ *    any other "Refunzo" becomes "eStore Factory";
+ *  - the colours become the eStore Factory red-and-white palette (the PIN figure red, text grey, borders light grey);
+ *  - the boxed `.container` (grey card with border) goes: every mail already sits in the eStore Factory white card.
+ * The logo header and "© eStore Factory" footer are NOT part of the templates: EmailService.send puts every mail in that frame.
+ * Edit those rules, never the generated file only.
+ */
+const brand = esfTemplateText;
+
 function convert(body: string, interpolated: boolean, holes: Set<string>): string {
-  let s = body.replace(/""/g, '"');
+  let s = brand(body.replace(/""/g, '"'));
   let out = '';
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;
