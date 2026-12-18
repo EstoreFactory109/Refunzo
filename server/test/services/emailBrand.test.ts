@@ -19,6 +19,9 @@ const base: Record<string, string> = {
 
 /** The text a reader sees: the HTML without its link / image targets (those keep working URLs). */
 const visible = (html: string) => html.replace(/\b(?:href|src)\s*=\s*(?:"[^"]*"|'[^']*')/gi, '');
+/** Pictographs, dingbats, check/cross/star marks and the emoji variation selector, as characters or as HTML numeric entities. */
+const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{26FF}\u{2705}\u{2728}\u{274C}\u{2B50}\u{FE0F}]/u;
+const hasEmoji = (s: string) => EMOJI.test(s) || [...s.matchAll(/&#(x[0-9a-f]+|\d+);/gi)].some((m) => EMOJI.test(String.fromCodePoint(m[1]!.toLowerCase().startsWith('x') ? parseInt(m[1]!.slice(1), 16) : parseInt(m[1]!, 10))));
 const OLD_LOOK = /#1F3864|#D9E2F3|refunzo_icon|>by eStore Factory|#0056b3|#dc3545|#333333/i;
 
 /** Every mail EmailService can send, built with a capturing transport; old deployments still have product addresses in EMAIL_FROM etc. */
@@ -92,6 +95,23 @@ describe('eStore Factory branding of every e-mail', () => {
     const welcome = sent.find((m) => m.subject.startsWith('Thank you for adding'))!;
     expect(welcome.html).toContain(`or email on ${ESF_FROM_EMAIL}.`);
     expect(sent.find((m) => m.subject.endsWith('One Last Step!'))!.html).toContain(`Please note that ${ESF_FROM_EMAIL} is your designated email`);
+  });
+
+  it('no mail contains an emoji: not in the subject, the HTML or the plain text; neither do the templates', async () => {
+    expect(hasEmoji('Done \u2705')).toBe(true);
+    expect(hasEmoji('Done &#128202;')).toBe(true);
+    expect(hasEmoji('Done &#x1F4CA;')).toBe(true);
+    expect(hasEmoji('Done &#39; \u2192 \u2713')).toBe(false);
+    const { sent } = await everyMail({ sendSignInMails: true });
+    for (const m of sent) {
+      expect(hasEmoji(m.subject), m.subject).toBe(false);
+      expect(hasEmoji(m.html), m.subject).toBe(false);
+      expect(hasEmoji(m.text ?? ''), m.subject).toBe(false);
+      const raw = buildRawMime(m);
+      expect(hasEmoji(Buffer.from(raw.split('Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n')[1]!.split('\r\n--')[0]!.replace(/\r\n/g, ''), 'base64').toString('utf8')), m.subject).toBe(false);
+    }
+    const every = Object.values(templates).flat().map((t) => (typeof t === 'function' ? (t as (...a: unknown[]) => string)({ personName: 'x', createdOn: new Date() }, 'x', 'x', 'x') : t));
+    for (const html of every) expect(hasEmoji(html)).toBe(false);
   });
 
   it('every mail carries only the eStore Factory logo, as an inline cid image, in the red-and-white frame', async () => {
