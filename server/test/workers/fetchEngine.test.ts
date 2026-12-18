@@ -10,6 +10,7 @@ import { TokenCache } from '../../src/workers/tokenCache.js';
 import { Pacer } from '../../src/workers/pacer.js';
 import { computeGroupPlan, currentSlots, executeTask, finishRuns, planDay, readyTasks, type EngineDeps } from '../../src/workers/fetchEngine.js';
 import { splitReportText, streamReportPieces } from '../../src/workers/stages.js';
+import { reportRowsFor } from '../../src/esf/reportRows.js';
 import { MemorySharedDocumentStore, type SharedDocument } from '../../src/esf/store.js';
 import { gzipSync as gz } from 'node:zlib';
 import v8 from 'node:v8';
@@ -878,6 +879,22 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect(await note('collectReport:LEDGER_SUMMARY')).toContain('raw lines kept for eStore Factory');
     // the claim writers ran as before
     expect(await raw(`SELECT ASIN a, DiscrepancyUnits u FROM BackendDisposedInventory`)).toEqual([{ a: 'A1', u: 4 }]);
+  });
+
+  it('eStore Factory reads the kept lines back through POST /data/report-rows, paged, exactly as stored', async () => {
+    const t = await seller();
+    await raw('UPDATE Persons SET SfUserId = ? WHERE Id = ?', [SF, t.personId]);
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.keepReportRows = true;
+    await planDay(e.d);
+    await e.drain(200);
+    const page1 = await reportRowsFor(e.d.repos, { sfUserId: SF, type: 'reimbursements', sellerPartnerId: 'SP1', limit: 1 });
+    expect(page1.set?.header).toContain('approval-date');
+    expect(page1.lines).toHaveLength(1);
+    const page2 = await reportRowsFor(e.d.repos, { sfUserId: SF, type: 'reimbursements', sellerPartnerId: 'SP1', setId: page1.set!.id, after: page1.next!, limit: 1 });
+    expect([...page1.lines, ...page2.lines]).toEqual(await keptLines('FBA_REIMB'));
+    const page3 = await reportRowsFor(e.d.repos, { sfUserId: SF, type: 'reimbursements', sellerPartnerId: 'SP1', setId: page1.set!.id, after: page2.next ?? 999, limit: 1 });
+    expect(page3.lines).toEqual([]);
   });
 
   it('a big ledger kept in pieces has every line once; the next day replaces it, never duplicates', async () => {
