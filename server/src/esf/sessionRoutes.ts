@@ -68,6 +68,8 @@ export function esfSessionRoutes(d: AppDeps): Router {
     const person = await d.repos.persons.getBySfUserId(sfUserId);
     if (!person) return fail(res, 404, 'ESF_NOT_PROVISIONED', 'Your Refunzo account is still being set up. Please try again in a minute.');
     if (person.isActive !== true) return fail(res, 403, 'ESF_NOT_ALLOWED', 'This Refunzo account is deactivated.');
+    // held only for eStore Factory's central fetch: becomes theirs when they start Refunzo (that message may still be on its way)
+    if (person.dataOnly) return fail(res, 404, 'ESF_NOT_PROVISIONED', 'Your Refunzo account is still being set up. Please try again in a minute.');
 
     // a new session id for the signed-in person (no fixation), with the same values the password login sets
     await new Promise<void>((done, reject) => req.session.regenerate((e) => (e ? reject(e) : done())));

@@ -7,7 +7,8 @@ import type { StripeApi } from '../integrations/stripeGateway.js';
 import type { Repositories } from '../repositories/index.js';
 import type { GridCache } from '../cache/gridCache.js';
 import type { EsfPlatform } from '../esf/platform.js';
-import type { EsfStore } from '../esf/store.js';
+import type { EsfStore, SharedDocumentStore } from '../esf/store.js';
+import type { SharedOrdersMode } from '../esf/sharedDocuments.js';
 
 /** eStore Factory (src/esf): present when ESF_BASE_URL is set. */
 export interface EsfDeps {
@@ -15,6 +16,10 @@ export interface EsfDeps {
   store: EsfStore;
   /** Starts the new-client fetch now (adds the new-client-poll job). */
   kickNewClients: () => Promise<void>;
+  /** Reports eStore Factory shares (esf/sharedDocuments.ts) and what is done with the orders ones (ESF_SHARED_ORDERS). */
+  shared?: SharedDocumentStore;
+  sharedOrders?: SharedOrdersMode;
+  sharedFees?: SharedOrdersMode;
 }
 
 /** Everything the controllers need; built once at start-up (src/server.ts) and by the tests. */

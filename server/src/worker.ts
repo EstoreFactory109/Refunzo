@@ -1,3 +1,4 @@
+import { RedisEsfStore, RedisSharedDocumentStore } from './esf/store.js';
 import { Redis } from 'ioredis';
 import { buildContainer } from './container.js';
 import { checkDatabase, formatDbCheck } from './db/connection.js';
@@ -47,6 +48,10 @@ const engine: EngineDeps = {
   firstCollectDelayMs: env.FETCH_FIRST_COLLECT_MINUTES * 60_000,
   collectRetryMs: env.FETCH_COLLECT_RETRY_MINUTES * 60_000,
   reportGiveUpMs: 24 * 3_600_000,
+  // orders and fee files eStore Factory shares (needs ESF_BASE_URL; ESF_SHARED_ORDERS / ESF_SHARED_FEES own = not used)
+  ...(env.ESF_BASE_URL && (env.ESF_SHARED_ORDERS !== 'own' || env.ESF_SHARED_FEES !== 'own')
+    ? { shared: { mode: env.ESF_SHARED_ORDERS, fees: env.ESF_SHARED_FEES, store: new RedisSharedDocumentStore(connection), baseUrl: env.ESF_BASE_URL.replace(/\/+$/, '') } }
+    : {}),
   unitsSoldChunk: 200,
   sales: {
     source: env.FETCH_SALES_SOURCE,
@@ -67,10 +72,14 @@ const engine: EngineDeps = {
   },
   sendOpsAlert: (subject, body) => c.email.sendOpsAlert(subject, body),
 };
-const jobs: JobDeps = { repos: c.repos, email: c.email, lwa, lwaCredentials: c.lwaCredentials, state: new RedisJobState(connection), today: todayNaive, sleep, log };
+const esfStore = new RedisEsfStore(connection);
+const jobs: JobDeps = { repos: c.repos, email: c.email, lwa, lwaCredentials: c.lwaCredentials, state: new RedisJobState(connection), firstFetchWaiting: (personId) => esfStore.firstFetchWaiting(personId), today: todayNaive, sleep, log };
 
 // eStore Factory bills the commission: send it each month's reimbursements (needs ESF_BASE_URL + ESF_CLIENT_ID/SECRET)
 const esfCall = c.deps.esf?.platform.call ?? null;
+// Central fetch: tell eStore Factory about each ledger / reimbursement report, so SellerQI reads it instead of asking Amazon
+engine.keepReportRows = env.ESF_KEEP_REPORT_ROWS;
+if (esfCall && env.ESF_SHARE_REFUNDS) engine.announce = async (report) => { await esfCall('POST', '/data/reports', { ...report }); };
 const esfUsage = esfCall ? () => pushUsage({ repos: c.repos, call: esfCall, state: jobs.state, now: () => new Date(), log }) : undefined;
 const workers = startWorkers({ connection, queues, jobs, engine, esfUsage, concurrency: { api: env.FETCH_MAX_API, reportRequest: env.FETCH_MAX_REPORT_REQUEST, reportCollect: env.FETCH_MAX_REPORT_COLLECT } });
 await registerSchedulers(queues, env.APP_TZ, { esfUsage: Boolean(esfUsage), monthlyReportCron: env.MONTHLY_REPORT_CRON });

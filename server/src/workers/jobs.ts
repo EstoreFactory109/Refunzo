@@ -29,6 +29,8 @@ export interface JobDeps {
   lwa: LwaClient;
   lwaCredentials: AppLwaCredentials;
   state: JobState;
+  /** The person's first fetch waits for SellerQI's (src/esf/accounts.ts); absent: never waits. */
+  firstFetchWaiting?: (personId: string) => Promise<boolean>;
   today: () => Date;
   sleep: (ms: number) => Promise<void>;
   log: (message: string) => void;
@@ -53,7 +55,12 @@ export async function newClientPoll(d: JobDeps): Promise<{ started: number; emai
   d.log('Starting new clients search...');
   const found = await d.repos.personTokens.getNewClientTokens();
   const newTokens: PersonTokens[] = [];
-  for (const t of found) if (!(await d.state.has(processedKey, t.id.toLowerCase()))) newTokens.push(t);
+  for (const t of found) {
+    if (await d.state.has(processedKey, t.id.toLowerCase())) continue;
+    // not marked processed: a later poll (or the release message) starts it
+    if (await d.firstFetchWaiting?.(t.personId)) { d.log(`New Client ${t.sellerName} ${t.sellerPartnerId} waits for SellerQI's first fetch`); continue; }
+    newTokens.push(t);
+  }
   d.log(`Found ${newTokens.length} New Clients...`);
   for (const token of newTokens) {
     d.log(`Executing New Client ${token.sellerName} ${token.sellerPartnerId} ...`);
@@ -68,6 +75,8 @@ export async function newClientPoll(d: JobDeps): Promise<{ started: number; emai
     const tasks = await d.repos.fetch.tasksOfSeller(runDate, tokenId);
     if (tasks.some((t) => t.status === 'pending' || t.status === 'queued' || t.status === 'running')) continue;
     await d.state.remove(WAITING, entry);
+    // a data-only person (central fetch) is not told: they did not sign up for Refunzo
+    if ((await d.repos.persons.getPersonById(personId))?.dataOnly) continue;
     if (!(await d.state.has('newclient:emailsent', personId))) {
       await d.email.sendEmailAfterDataArrived(personId);
       await d.state.add('newclient:emailsent', personId, 4 * 86400);
@@ -83,7 +92,10 @@ export async function newClientPoll(d: JobDeps): Promise<{ started: number; emai
  */
 export async function weeklyStatus(d: JobDeps): Promise<void> {
   const { repos, email, log } = d;
-  for (const token of await repos.personTokens.getAllTokensWithoutError()) {
+  // data-only people (eStore Factory's central fetch) are fetched like clients but are not clients: no mail to them or about them
+  const dataOnly = await repos.persons.dataOnlyIds();
+  const isClient = (t: PersonTokens) => !dataOnly.has(t.personId.toLowerCase());
+  for (const token of (await repos.personTokens.getAllTokensWithoutError()).filter(isClient)) {
     log(`Sending weekly status email for: ${token.sellerName} - ${token.sellerPartnerId}`);
     await email.sendClientWeeklySummaryEmail(token);
     await d.sleep(1000);
@@ -109,8 +121,8 @@ export async function weeklyStatus(d: JobDeps): Promise<void> {
       }
       await d.sleep(1000);
     }
-    await email.sendAdminWeeklyDoneProcessTokenSummaryEmail(failed, 'failed while process');
-    await email.sendAdminWeeklyDoneProcessTokenSummaryEmail(completed, 'completed while process');
+    await email.sendAdminWeeklyDoneProcessTokenSummaryEmail(failed.filter(isClient), 'failed while process');
+    await email.sendAdminWeeklyDoneProcessTokenSummaryEmail(completed.filter(isClient), 'completed while process');
   }
   const noSeller = await repos.personTokens.getNullSellerPartnerId();
   if (noSeller.length > 0) {

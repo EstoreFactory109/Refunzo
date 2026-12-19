@@ -80,15 +80,31 @@ export class FetchRepository {
   async salesFetchedDays(personTokenId: string, from: string, to: string): Promise<Set<string>> {
     return new Set((await this.rows(sql`SELECT Day FROM SalesDaily WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND Asin = '' AND Day BETWEEN ${from} AND ${to}`)).map((r) => ymd(r.Day)));
   }
-  /** Replaces the days [from, to] of this connection: the units per day and ASIN, plus a marker row for every day of the range. */
-  async salesReplaceDays(personTokenId: string, from: string, to: string, days: Map<string, Map<string, number>>, everyDay: string[]): Promise<void> {
+  /**
+   * Replaces the days `everyDay` (all within [from, to]) of this connection: the units per day and ASIN, plus a marker row for every
+   * one of those days carrying when its numbers were fetched (`fetchedAt`: the shared file's time, else now). Days of [from, to] not in
+   * `everyDay` are left as they are.
+   */
+  async salesReplaceDays(personTokenId: string, from: string, to: string, days: Map<string, Map<string, number>>, everyDay: string[], fetchedAt?: Date): Promise<void> {
     const id = personTokenId.toLowerCase();
-    const rows: SQL[] = everyDay.map((d) => sql`(${id}, ${d}, '', 0)`);
-    for (const [d, perAsin] of days) if (d >= from && d <= to) for (const [asin, units] of perAsin) rows.push(sql`(${id}, ${d}, ${asin}, ${units})`);
+    const wanted = new Set(everyDay.filter((d) => d >= from && d <= to));
+    if (wanted.size === 0) return;
+    const at = fetchedAt ?? this.deps.now?.() ?? new Date();
+    const rows: SQL[] = [...wanted].map((d) => sql`(${id}, ${d}, '', 0, ${at})`);
+    for (const [d, perAsin] of days) if (wanted.has(d)) for (const [asin, units] of perAsin) rows.push(sql`(${id}, ${d}, ${asin}, ${units}, NULL)`);
+    const list = [...wanted];
     await this.deps.db.transaction(async (tx) => {
-      await tx.execute(sql`DELETE FROM SalesDaily WHERE PersonTokenId = ${id} AND Day BETWEEN ${from} AND ${to}`);
-      for (let i = 0; i < rows.length; i += 1000) await tx.execute(sql`INSERT INTO SalesDaily (PersonTokenId, Day, Asin, Units) VALUES ${sql.join(rows.slice(i, i + 1000), sql`, `)}`);
+      for (let i = 0; i < list.length; i += 500) {
+        await tx.execute(sql`DELETE FROM SalesDaily WHERE PersonTokenId = ${id} AND Day IN (${sql.join(list.slice(i, i + 500).map((d) => sql`${d}`), sql`, `)})`);
+      }
+      for (let i = 0; i < rows.length; i += 1000) await tx.execute(sql`INSERT INTO SalesDaily (PersonTokenId, Day, Asin, Units, FetchedAt) VALUES ${sql.join(rows.slice(i, i + 1000), sql`, `)}`);
     });
+  }
+  /** When each fetched day of [from, to] was fetched (null = before FetchedAt existed). */
+  async salesFetchedAt(personTokenId: string, from: string, to: string): Promise<Map<string, Date | null>> {
+    const rows = await this.rows<{ Day: unknown; FetchedAt: unknown }>(sql`SELECT Day, FetchedAt FROM SalesDaily
+      WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND Asin = '' AND Day BETWEEN ${from} AND ${to}`);
+    return new Map(rows.map((r) => [ymd(r.Day as Date), r.FetchedAt ? new Date(r.FetchedAt as string | Date) : null]));
   }
   /** Units per ASIN of this connection from `from` (included) to `to` (excluded). */
   async salesTotals(personTokenId: string, from: string, to: string): Promise<Map<string, number>> {
@@ -97,6 +113,18 @@ export class FetchRepository {
     return new Map(rows.map((r) => [String(r.Asin), dbNum(r.u)]));
   }
   /** Units of this connection in [from, to] (included): the "did it sell recently" check of an empty report. */
+  /** Units per day and ASIN stored for [from, to] (both included). */
+  async salesByDay(personTokenId: string, from: string, to: string): Promise<Map<string, Map<string, number>>> {
+    const out = new Map<string, Map<string, number>>();
+    const rows = await this.rows<{ Day: unknown; Asin: string; Units: unknown }>(sql`SELECT Day, Asin, Units FROM SalesDaily
+      WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND Asin <> '' AND Day BETWEEN ${from} AND ${to}`);
+    for (const r of rows) {
+      const day = ymd(r.Day as Date);
+      const m = out.get(day) ?? out.set(day, new Map()).get(day)!;
+      m.set(String(r.Asin), (m.get(String(r.Asin)) ?? 0) + dbNum(r.Units));
+    }
+    return out;
+  }
   async salesUnits(personTokenId: string, from: string, to: string): Promise<number> {
     return dbNum((await this.rows<{ u: unknown }>(sql`SELECT COALESCE(SUM(Units), 0) AS u FROM SalesDaily WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND Day BETWEEN ${from} AND ${to}`))[0]?.u);
   }

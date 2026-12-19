@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { TEST_MYSQL_URL } from '../db/testDb.js';
-import { newAmazonRegions, newBackendShipments, newShipmentUploads } from '../../src/db/schema/entities.js';
+import { newAmazonRegions, newBackendShipments, newPersons, newShipmentUploads } from '../../src/db/schema/entities.js';
 import { createKit, uid, type Kit } from '../repositories/kit.js';
 import { ADMIN_BASE, makeApps, type Apps } from './harness.js';
 
@@ -34,6 +34,15 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: shipments (real MySQL)', () => {
     await x.adminAgent()[verb](`${S}/${route}`).send({}).expect(401);
     const c = await x.loginCustomer();
     await c.agent[verb](`${S}/${route}`).send({}).expect(401);
+  });
+  it('a data-only person\'s shipments are not listed', async () => {
+    const client = uid(), dataOnly = uid();
+    await k.repos.persons.insert(newPersons({ id: dataOnly, name: 'D', email: `${dataOnly}@example.com`, password: Buffer.from('x'), dataOnly: true }), dataOnly);
+    const a = await shipment(client, 'FBA1');
+    await shipment(dataOnly, 'FBA2');
+    const { agent } = await x.loginAdmin();
+    const list = (await agent.get(`${S}/grid/view/model`).expect(200)).body as Record<string, unknown>[];
+    expect(list.map((r) => r.personTokenId)).toEqual([a.tokenId]);
   });
   it('highlight is POST only', async () => {
     const { agent } = await x.loginAdmin();

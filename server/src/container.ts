@@ -19,7 +19,7 @@ import { GridCache, RedisCacheStore } from './cache/gridCache.js';
 import { setWriteObserver } from './cache/writeObserver.js';
 import { Queue } from 'bullmq';
 import { createEsfPlatform } from './esf/platform.js';
-import { RedisEsfStore } from './esf/store.js';
+import { RedisEsfStore, RedisSharedDocumentStore } from './esf/store.js';
 import { QUEUE_SCHEDULER } from './queues/index.js';
 
 /** Wires every real dependency from the environment (the only place that does). */
@@ -46,6 +46,9 @@ export async function buildContainer(env: Env = getEnv()) {
   const esf = esfPlatform ? {
     platform: esfPlatform,
     store: new RedisEsfStore(redis),
+    shared: new RedisSharedDocumentStore(redis),
+    sharedOrders: env.ESF_SHARED_ORDERS,
+    sharedFees: env.ESF_SHARED_FEES,
     // the worker's new-client poll (src/workers/jobs.ts) picks up tokens stored in the last day and starts their first fetch
     kickNewClients: async () => {
       scheduler ??= new Queue(QUEUE_SCHEDULER, { connection: redis, prefix: 'refunds' });

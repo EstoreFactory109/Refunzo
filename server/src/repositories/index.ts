@@ -7,6 +7,7 @@ import { BackendShipmentsRepository } from './backendShipmentsRepository.js';
 import { BackendUnderpaidRepository } from './backendUnderpaidRepository.js';
 import { FeeProtectorRepository } from './feeProtectorRepository.js';
 import { FetchRepository } from './fetchRepository.js';
+import { EsfReportRowsRepository } from './esfReportRowsRepository.js';
 import { ReportsRepository } from './reportsRepository.js';
 import { MonthlyReportRepository } from './monthlyReportRepository.js';
 import { ListingItemsRepository } from './listingItemsRepository.js';
@@ -55,6 +56,7 @@ export class Repositories {
   readonly listingItems: ListingItemsRepository;
   readonly reports: ReportsRepository;
   readonly fetch: FetchRepository;
+  readonly esfReportRows: EsfReportRowsRepository;
   readonly monthlyReport: MonthlyReportRepository;
 
   constructor(deps: RepoDeps) {
@@ -82,6 +84,7 @@ export class Repositories {
     this.listingItems = new ListingItemsRepository(deps);
     this.reports = new ReportsRepository(deps, this);
     this.fetch = new FetchRepository(deps);
+    this.esfReportRows = new EsfReportRowsRepository(deps);
     this.monthlyReport = new MonthlyReportRepository(deps, this);
   }
 }

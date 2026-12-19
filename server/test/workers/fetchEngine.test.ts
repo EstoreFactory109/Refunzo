@@ -1,3 +1,4 @@
+import type { AnnouncedReport } from '../../src/workers/stages.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { gzipSync } from 'node:zlib';
 import { Redis } from 'ioredis';
@@ -8,7 +9,9 @@ import type { SpApiRequest } from '../../src/integrations/spapi.js';
 import { TokenCache } from '../../src/workers/tokenCache.js';
 import { Pacer } from '../../src/workers/pacer.js';
 import { computeGroupPlan, currentSlots, executeTask, finishRuns, planDay, readyTasks, type EngineDeps } from '../../src/workers/fetchEngine.js';
-import { streamReportPieces } from '../../src/workers/stages.js';
+import { splitReportText, streamReportPieces } from '../../src/workers/stages.js';
+import { reportRowsFor } from '../../src/esf/reportRows.js';
+import { MemorySharedDocumentStore, type SharedDocument } from '../../src/esf/store.js';
 import { gzipSync as gz } from 'node:zlib';
 import v8 from 'node:v8';
 import vm from 'node:vm';
@@ -621,8 +624,8 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     // the year is fetched already except the last 7 days; A1 sold on the day before them
     const days = [];
     for (let t = Date.parse('2025-03-04'); t <= Date.parse('2026-03-03'); t += 86_400_000) days.push(new Date(t).toISOString().slice(0, 10));
-    for (const d of days.slice(0, -7)) await raw(`INSERT INTO SalesDaily VALUES (?, ?, '', 0)`, [TOK.toLowerCase(), d]);
-    await raw(`INSERT INTO SalesDaily VALUES (?, '2026-02-24', 'A1', 2)`, [TOK.toLowerCase()]);
+    for (const d of days.slice(0, -7)) await raw(`INSERT INTO SalesDaily (PersonTokenId, Day, Asin, Units) VALUES (?, ?, '', 0)`, [TOK.toLowerCase(), d]);
+    await raw(`INSERT INTO SalesDaily (PersonTokenId, Day, Asin, Units) VALUES (?, '2026-02-24', 'A1', 2)`, [TOK.toLowerCase()]);
     const a = ordersAmazon({ orders: (n) => (n === 1 ? ordersTsv() : yearOfOrders) });
     const e = engine(a.handler, { downloads: a.downloads });
     salesOn(e, 'orders');
@@ -635,7 +638,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
   const seedFetched = async (skip: (day: string) => boolean) => { // marker rows for every day of the window except those `skip` says
     for (let t = Date.parse('2025-03-04'); t <= Date.parse('2026-03-03'); t += 86_400_000) {
       const d = new Date(t).toISOString().slice(0, 10);
-      if (!skip(d)) await raw(`INSERT INTO SalesDaily VALUES (?, ?, '', 0)`, [TOK.toLowerCase(), d]);
+      if (!skip(d)) await raw(`INSERT INTO SalesDaily (PersonTokenId, Day, Asin, Units) VALUES (?, ?, '', 0)`, [TOK.toLowerCase(), d]);
     }
   };
 
@@ -656,7 +659,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     await seller();
     // fetched: everything except Jan 2 .. Jan 31 and the last 7 days; A1 sold on Feb 1, right after the gap (catch-up runs newest first)
     await seedFetched((d) => (d >= '2026-01-02' && d <= '2026-01-31') || d >= '2026-02-25');
-    await raw(`INSERT INTO SalesDaily VALUES (?, '2026-02-01', 'A1', 3)`, [TOK.toLowerCase()]);
+    await raw(`INSERT INTO SalesDaily (PersonTokenId, Day, Asin, Units) VALUES (?, '2026-02-01', 'A1', 3)`, [TOK.toLowerCase()]);
     const a = ordersAmazon({ orders: (n) => (n === 1 ? yearOfOrders : '') }); // 1st request = the last 7 days, the gap comes back empty every time
     const e = engine(a.handler, { downloads: a.downloads });
     salesOn(e, 'orders');
@@ -697,6 +700,318 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     await e.drain(300);
     expect(a.requests()).toBe(6);
     expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'requestReport:ORDERS'`))[0].s).toBe('failed');
+  });
+
+  // ---------------------------------------------------------------- orders files eStore Factory shares (ESF_SHARED_ORDERS)
+  const ESF = 'https://esf.example/app/platform';
+  /** A SellerQI window of the US marketplace day 2026-03-01 (Pacific, 08:00 UTC to 07:59:59 next day) plus a day: whole UTC day 2026-03-01 only. */
+  const sharedDoc = (n: number, over: Partial<SharedDocument> = {}): SharedDocument => ({
+    documentId: `${'a'.repeat(23)}${n}`, type: 'orders', marketplaceId: 'ATVPDKIKX0DER', from: '2026-02-28T08:00:00.000Z', to: '2026-03-02T07:59:59.999Z',
+    rows: 2, path: `/internal/v1/data/documents/${'a'.repeat(23)}${n}`, token: 'shared-token-xxxxxxxxxxxxxxxx', expiresAt: '2999-01-01T00:00:00.000Z', gzip: true, ...over,
+  });
+  function sharedOn(e: ReturnType<typeof engine>, mode: 'compare' | 'shared', files: Record<string, string | Error>) {
+    const store = new MemorySharedDocumentStore();
+    e.d.shared = { mode, store, baseUrl: ESF };
+    const own = e.d.http.getBytes;
+    const fetched: { url: string; auth?: string }[] = [];
+    e.d.http = { getBytes: async (url, headers) => {
+      if (!url.startsWith(ESF)) return own(url, headers);
+      fetched.push({ url, auth: headers?.Authorization });
+      const f = files[url.slice(ESF.length)];
+      if (f instanceof Error) throw f;
+      if (f === undefined) throw new Error(`no file ${url}`);
+      return gzipSync(Buffer.from(f));
+    } };
+    return { store, fetched };
+  }
+
+  it('compare: Amazon is still asked, each shared file is compared day by day and ASIN with what was stored, then forgotten', async () => {
+    const t = await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    const same = sharedDoc(1), other = sharedDoc(2, { to: '2026-03-02T08:00:00.000Z' });
+    const sh = sharedOn(e, 'compare', {
+      [same.path]: ordersTsv(['o1', '2026-03-01T10:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '5', '20']),
+      [other.path]: ordersTsv(['o1', '2026-03-01T10:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '6', '20']),
+    });
+    await sh.store.addShared(t.id, same);
+    await sh.store.addShared(t.id, other);
+    await planDay(e.d);
+    await e.drain(200);
+    expect(a.requests()).toBe(13); // Refunzo's own fetch as before
+    const n = await note('sharedOrders');
+    expect(n).toContain(`${same.documentId}: 1 days compared, 1 same, 0 differ`);
+    expect(n).toContain(`${other.documentId}: 1 days compared, 0 same, 1 differ (2026-03-01 A1 shared 6 own 5)`);
+    expect(sh.fetched.map((f) => f.auth)).toEqual(['Bearer shared-token-xxxxxxxxxxxxxxxx', 'Bearer shared-token-xxxxxxxxxxxxxxxx']);
+    expect(await sh.store.sharedFor(t.id)).toEqual([]);
+    expect(await units()).toEqual({ A1: 8, A2: 0 }); // compare writes nothing
+  });
+
+  it('shared: a waiting file is saved first; Amazon is asked only for the days still missing, never for the file\'s days', async () => {
+    const t = await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    const doc = sharedDoc(1);
+    const sh = sharedOn(e, 'shared', { [doc.path]: ordersTsv(
+      ['o1', '2026-03-01T10:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '5', '20'],
+      ['o2', '2026-02-28T20:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '2', '20'], // UTC day 02-28 is only partly in the file: left alone
+    ) });
+    await sh.store.addShared(t.id, doc);
+    await planDay(e.d);
+    await e.drain(400);
+    expect(await note('salesSync')).toContain(`${doc.documentId}: 1 days saved (7 units in the file)`);
+    expect(a.requests()).toBeGreaterThan(0); // the rest of the 12 months
+    // the file's day is kept as the file said: Amazon's reports cover only the other days
+    expect(await raw(`SELECT Asin a, Units u FROM SalesDaily WHERE Day = '2026-03-01' ORDER BY Asin`)).toEqual([{ a: '', u: 0 }, { a: 'A1', u: 5 }]);
+    expect(await sh.store.sharedFor(t.id)).toEqual([]);
+  });
+
+  it('shared: a file never overwrites a day Refunzo fetched itself after the file was made', async () => {
+    const t = await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders', { resyncDays: 0 }); // no re-fetch of recent days from Amazon in this test
+    const id = '600000000000000000000003'; // made in 2021
+    const doc = sharedDoc(3, { documentId: id, path: `/internal/v1/data/documents/${id}` });
+    const sh = sharedOn(e, 'shared', { [doc.path]: ordersTsv(['o1', '2026-03-01T10:00:00+00:00', 'Shipped', 'Amazon.com', 'A1', '5', '20']) });
+    await raw(`INSERT INTO SalesDaily (PersonTokenId, Day, Asin, Units, FetchedAt) VALUES (?, '2026-03-01', '', 0, '2026-03-03 10:00:00'), (?, '2026-03-01', 'A1', 9, NULL)`, [TOK.toLowerCase(), TOK.toLowerCase()]);
+    await sh.store.addShared(t.id, doc);
+    await planDay(e.d);
+    await e.drain(400);
+    expect(await note('salesSync')).toContain(`${id}: 0 days saved (5 units in the file), 1 fetched by Refunzo after the file was made kept`);
+    expect(await raw(`SELECT Units u FROM SalesDaily WHERE Day = '2026-03-01' AND Asin = 'A1'`)).toEqual([{ u: 9 }]);
+  });
+
+  it('shared with no file waiting asks Amazon as before', async () => {
+    await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    sharedOn(e, 'shared', {});
+    await planDay(e.d);
+    await e.drain(200);
+    expect(a.requests()).toBe(13);
+    expect(await note('salesSync')).toContain('shared files: none waiting, Amazon asked');
+    expect(await units()).toEqual({ A1: 8, A2: 0 });
+  });
+
+  it('a shared file eStore Factory no longer has (410) is forgotten; a passing download error is tried again', async () => {
+    const t = await seller();
+    const a = ordersAmazon();
+    const e = engine(a.handler, { downloads: a.downloads });
+    salesOn(e, 'orders');
+    const gone = sharedDoc(1), flaky = sharedDoc(2);
+    const sh = sharedOn(e, 'compare', {
+      [gone.path]: new Error('Response status code does not indicate success: 410 (Gone).'),
+      [flaky.path]: new Error('No data received for 60 seconds: esf.example'),
+    });
+    await sh.store.addShared(t.id, gone);
+    await sh.store.addShared(t.id, flaky);
+    await planDay(e.d);
+    await e.drain(200);
+    expect((await sh.store.sharedFor(t.id)).map((x) => x.documentId)).toEqual([flaky.documentId]);
+    expect(sh.fetched.filter((f) => f.url.endsWith(flaky.path)).length).toBe(3); // MAX_ATTEMPTS
+    expect(await note('sharedOrders')).toContain('download failed');
+  });
+
+  // ---------------------------------------------------------------- ledger / reimbursement reports told to eStore Factory (ESF_SHARE_REFUNDS)
+  const SF = '6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f';
+  it('tells eStore Factory about each ledger and reimbursement report of an eStore Factory customer, once', async () => {
+    const t = await seller();
+    await raw('UPDATE Persons SET SfUserId = ? WHERE Id = ?', [SF, t.personId]);
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    const told: AnnouncedReport[] = [];
+    e.d.announce = async (r) => { told.push(r); };
+    await planDay(e.d);
+    await e.drain(200);
+    expect(told.map((r) => r.type).sort()).toEqual(['ledger_detail', 'ledger_summary', 'reimbursements']);
+    for (const r of told) {
+      expect(r).toMatchObject({ sfUserId: SF, region: 'NA', marketplaceId: 'ATVPDKIKX0DER' });
+      expect(r.reportId).toBeTruthy();
+      expect(r.reportDocumentId).toBeTruthy();
+      expect(new Date(r.from).getTime()).toBeLessThan(new Date(r.to).getTime());
+    }
+    expect(await note('collectReport:LEDGER_SUMMARY')).toContain('shared with eStore Factory');
+  });
+
+  it('tells nothing about a Refunzo-only person', async () => {
+    await seller();
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    const told: AnnouncedReport[] = [];
+    e.d.announce = async (r) => { told.push(r); };
+    await planDay(e.d);
+    await e.drain(200);
+    expect(told).toEqual([]);
+    expect(await note('collectReport:LEDGER_SUMMARY') ?? '').not.toContain('eStore Factory');
+  });
+
+  it('a refused announcement never fails the report', async () => {
+    const t = await seller();
+    await raw('UPDATE Persons SET SfUserId = ? WHERE Id = ?', [SF, t.personId]);
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.announce = async () => { throw new Error('eStore Factory answered HTTP 503'); };
+    await planDay(e.d);
+    await e.drain(200);
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'collectReport:LEDGER_SUMMARY'`))[0].s).toBe('done');
+    expect(await note('collectReport:LEDGER_SUMMARY')).toContain('not shared with eStore Factory (eStore Factory answered HTTP 503)');
+  });
+
+  // ---------------------------------------------------------------- raw ledger / reimbursement lines kept for eStore Factory (ESF_KEEP_REPORT_ROWS)
+  const keptSets = () => raw(`SELECT Id id, ReportType t, Status s, Header h, \`RowCount\` n FROM EsfReportSets ORDER BY ReportType, CreatedAt`);
+  const keptLines = async (type: string) => (await raw(`SELECT r.Line l FROM EsfReportRows r JOIN EsfReportSets s ON s.Id = r.SetId
+    WHERE s.ReportType = ? AND s.Status = 'current' ORDER BY r.Id`, [type])).map((r: { l: string }) => r.l);
+
+  it('keeps each ledger and reimbursement report of an eStore Factory customer line by line, as Amazon sent it', async () => {
+    const t = await seller();
+    await raw('UPDATE Persons SET SfUserId = ? WHERE Id = ?', [SF, t.personId]);
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.keepReportRows = true;
+    await planDay(e.d);
+    await e.drain(200);
+    const sets = await keptSets();
+    expect(sets.map((x: { t: string; s: string }) => `${x.t}:${x.s}`)).toEqual(['FBA_REIMB:current', 'LEDGER_DETAIL:current', 'LEDGER_SUMMARY:current']);
+    expect(sets.find((x: { t: string }) => x.t === 'LEDGER_SUMMARY')).toMatchObject({ h: 'MSKU\tFNSKU\tASIN\tFound\tLost', n: 1 });
+    expect(await keptLines('LEDGER_SUMMARY')).toEqual(['sku-1\tFN1\tA1\t1\t-6']);
+    expect(await keptLines('FBA_REIMB')).toHaveLength(2);
+    expect(await keptLines('LEDGER_DETAIL')).toEqual(['"2026-01-02T03:04:05+00:00"\t"ref1"\t"FN1"\t"A1"\t"-4"\t"0"\t"D"\t"SELLABLE"\t"US"']);
+    expect(await note('collectReport:LEDGER_SUMMARY')).toContain('raw lines kept for eStore Factory');
+    // the claim writers ran as before
+    expect(await raw(`SELECT ASIN a, DiscrepancyUnits u FROM BackendDisposedInventory`)).toEqual([{ a: 'A1', u: 4 }]);
+  });
+
+  it('eStore Factory reads the kept lines back through POST /data/report-rows, paged, exactly as stored', async () => {
+    const t = await seller();
+    await raw('UPDATE Persons SET SfUserId = ? WHERE Id = ?', [SF, t.personId]);
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.keepReportRows = true;
+    await planDay(e.d);
+    await e.drain(200);
+    const page1 = await reportRowsFor(e.d.repos, { sfUserId: SF, type: 'reimbursements', sellerPartnerId: 'SP1', limit: 1 });
+    expect(page1.set?.header).toContain('approval-date');
+    expect(page1.lines).toHaveLength(1);
+    const page2 = await reportRowsFor(e.d.repos, { sfUserId: SF, type: 'reimbursements', sellerPartnerId: 'SP1', setId: page1.set!.id, after: page1.next!, limit: 1 });
+    expect([...page1.lines, ...page2.lines]).toEqual(await keptLines('FBA_REIMB'));
+    const page3 = await reportRowsFor(e.d.repos, { sfUserId: SF, type: 'reimbursements', sellerPartnerId: 'SP1', setId: page1.set!.id, after: page2.next ?? 999, limit: 1 });
+    expect(page3.lines).toEqual([]);
+  });
+
+  it('a big ledger kept in pieces has every line once; the next day replaces it, never duplicates', async () => {
+    const t = await seller();
+    await raw('UPDATE Persons SET SfUserId = ? WHERE Id = ?', [SF, t.personId]);
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.keepReportRows = true;
+    e.d.reportPieceBytes = 10;
+    await planDay(e.d);
+    await e.drain(200);
+    const first = await keptLines('LEDGER_DETAIL');
+    expect(first).toHaveLength(1);
+    // the same report kept again (a re-run): one current set, same lines
+    await raw(`UPDATE FetchTasks SET Status = 'pending', Attempts = 0, NotBefore = NULL WHERE Stage = 'collectReport:LEDGER_DETAIL'`);
+    await e.drain(200);
+    expect(await keptLines('LEDGER_DETAIL')).toEqual(first);
+    const detail = (await keptSets()).filter((x: { t: string }) => x.t === 'LEDGER_DETAIL');
+    expect(detail.map((x: { s: string }) => x.s).sort()).toEqual(['current', 'replaced']);
+    expect((await raw(`SELECT COUNT(*) c FROM EsfReportRows r JOIN EsfReportSets s ON s.Id = r.SetId WHERE s.Status = 'replaced'`))[0].c).toBe(0);
+  });
+
+  it('keeps nothing for a Refunzo-only person, or with the switch off', async () => {
+    await seller();
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.keepReportRows = true;
+    await planDay(e.d);
+    await e.drain(200);
+    expect(await keptSets()).toEqual([]);
+  });
+
+  it('a failed line write never fails the report and leaves no half set to read', async () => {
+    const t = await seller();
+    await raw('UPDATE Persons SET SfUserId = ? WHERE Id = ?', [SF, t.personId]);
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    e.d.keepReportRows = true;
+    const real = e.d.repos.esfReportRows.appendLines.bind(e.d.repos.esfReportRows);
+    e.d.repos.esfReportRows.appendLines = async (id, lines) => { if (lines.some((l) => l.startsWith('sku-1\tFN1\tA1\t1'))) throw new Error('disk full'); return real(id, lines); };
+    await planDay(e.d);
+    await e.drain(200);
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'collectReport:LEDGER_SUMMARY'`))[0].s).toBe('done');
+    expect(await note('collectReport:LEDGER_SUMMARY')).toContain('raw lines not kept');
+    expect((await keptSets()).filter((x: { t: string; s: string }) => x.t === 'LEDGER_SUMMARY' && x.s === 'current')).toEqual([]);
+  });
+
+  it('splitReportText: header, then lines without line ends or blanks', () => {
+    expect(splitReportText('a\tb\r\n1\t2\r\n\r\n3\t4')).toEqual({ header: 'a\tb', lines: ['1\t2', '3\t4'] });
+    expect(splitReportText('')).toEqual({ header: null, lines: [] });
+  });
+
+  // ---------------------------------------------------------------- fee estimate files eStore Factory shares (ESF_SHARED_FEES)
+  const sharedFeesTsv = (fee1: string) => [
+    ['sku', 'fnsku', 'asin', 'longest-side', 'median-side', 'shortest-side', 'unit-of-dimension', 'item-package-weight', 'unit-of-weight', 'estimated-fee-total', 'currency', 'sales-price'],
+    ['sku-1', 'FN1', 'A1', '10', '8', '2', 'inches', '1', 'pounds', fee1, 'USD', '20'], ['sku-2', 'FN2', 'A2', '5', '5', '5', 'inches', '2', 'pounds', '3', 'USD', '10'],
+  ].map((r) => r.join('\t')).join('\n');
+  const feesDoc = (n: number) => sharedDoc(n, { type: 'fees', from: '2025-03-04T00:00:00.000Z', to: '2026-03-04T00:00:00.000Z' });
+  const feePosts = (e: ReturnType<typeof engine>) => e.calls.filter((c) => c.method === 'POST' && (c.body as { reportType: string }).reportType === 'GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA').length;
+
+  it('fees shared: the newest waiting fees file is stored instead of asking Amazon, and the day goes on as usual', async () => {
+    const t = await seller();
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    const older = feesDoc(1), newer = feesDoc(2);
+    const sh = sharedOn(e, 'shared', { [older.path]: sharedFeesTsv('9'), [newer.path]: sharedFeesTsv('7') });
+    e.d.shared!.mode = 'own';
+    e.d.shared!.fees = 'shared';
+    await sh.store.addShared(t.id, older);
+    await sh.store.addShared(t.id, { ...newer, to: '2026-03-04T00:00:01.000Z' });
+    await planDay(e.d);
+    await e.drain(200);
+    expect(feePosts(e)).toBe(0);
+    expect(await note('requestReport:FEES')).toBe('fees file shared by eStore Factory: Amazon not asked');
+    expect(await note('collectReport:FEES')).toBe(`fees file ${newer.documentId} shared by eStore Factory: Amazon not asked`);
+    expect((await raw("SELECT Fees f, UnitsSold u FROM FeeProtector WHERE ASIN = 'A1'"))[0]).toEqual({ f: 7, u: 12 });
+    expect(await sh.store.sharedFor(t.id)).toEqual([]); // the older file is dropped too
+    expect((await raw(`SELECT Status s FROM FetchTasks WHERE Stage = 'backendFees'`))[0].s).toBe('done');
+  });
+
+  it('fees shared: a seller whose shipments Amazon refused is still asked for the report, so "no access" is found', async () => {
+    const t = await seller();
+    const e = engine((r) => (r.resource === '/fba/inbound/v0/shipments' || r.method === 'POST' ? { status: 403 } : undefined));
+    const doc = feesDoc(1);
+    const sh = sharedOn(e, 'shared', { [doc.path]: sharedFeesTsv('7') });
+    e.d.shared!.mode = 'own';
+    e.d.shared!.fees = 'shared';
+    await sh.store.addShared(t.id, doc);
+    await planDay(e.d);
+    await e.drain(200);
+    expect((await k.repos.fetch.noAccessSellers()).map((s) => s.personTokenId)).toEqual([TOK.toLowerCase()]);
+  });
+
+  it('fees shared with no file waiting, or a file that cannot be downloaded, asks Amazon as before', async () => {
+    const t = await seller();
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    const gone = feesDoc(1);
+    const sh = sharedOn(e, 'shared', { [gone.path]: new Error('Response status code does not indicate success: 410 (Gone).') });
+    e.d.shared!.mode = 'own';
+    e.d.shared!.fees = 'shared';
+    await sh.store.addShared(t.id, gone);
+    await planDay(e.d);
+    await e.drain(200);
+    expect(feePosts(e)).toBe(1);
+    expect((await raw("SELECT Fees f FROM FeeProtector WHERE ASIN = 'A1'"))[0]).toEqual({ f: 4 });
+    expect(await sh.store.sharedFor(t.id)).toEqual([]);
+  });
+
+  it('fees compare: Amazon is still asked and stored; the shared file is compared SKU by SKU, written nowhere', async () => {
+    const t = await seller();
+    const e = engine(healthyAmazon(), { downloads: fixtures() });
+    const doc = feesDoc(1);
+    const sh = sharedOn(e, 'compare', { [doc.path]: sharedFeesTsv('7') });
+    e.d.shared!.mode = 'own';
+    e.d.shared!.fees = 'compare';
+    await sh.store.addShared(t.id, doc);
+    await planDay(e.d);
+    await e.drain(200);
+    expect(feePosts(e)).toBe(1);
+    expect(await note('collectReport:FEES')).toBe(`fees compare ${doc.documentId}: 2 SKUs in both, 0 only in shared, 0 only in Refunzo, 1 fees differ (sku-1 fee shared 7 own 4)`);
+    expect((await raw("SELECT Fees f FROM FeeProtector WHERE ASIN = 'A1'"))[0]).toEqual({ f: 4 });
   });
 
   it('an EMPTY report document is "no data": done, no error, not on the review list, and the day goes on', async () => {

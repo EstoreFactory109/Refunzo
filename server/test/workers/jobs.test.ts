@@ -79,6 +79,33 @@ describe.skipIf(!TEST_MYSQL_URL)('scheduler jobs (real MySQL)', () => {
     expect(h.sent.map((m) => m.subject)).toEqual(['Refunzo - Your data has arrived!']);
   });
 
+  it('new-client poll leaves a person waiting for SellerQI\'s first fetch for a later poll', async () => {
+    const p = await person(1);
+    const t1 = await token(1, p.id);
+    await age(t1.id, 0);
+    const h = make();
+    let waiting = true;
+    h.deps.firstFetchWaiting = async (personId) => waiting && personId.toLowerCase() === p.id.toLowerCase();
+    expect(await newClientPoll(h.deps)).toEqual({ started: 0, emailed: 0 });
+    expect(await raw(`SELECT 1 FROM FetchTasks WHERE PersonTokenId = ?`, [t1.id.toLowerCase()])).toEqual([]);
+    expect(h.logs.some((l) => l.includes('waits for SellerQI'))).toBe(true);
+    waiting = false;
+    expect(await newClientPoll(h.deps)).toEqual({ started: 1, emailed: 0 });
+  });
+
+  it('data-only people (central fetch) are fetched but get no weekly or reminder mail', async () => {
+    const p = await person(1, { dataOnly: true });
+    const t = await token(1, p.id);
+    await age(t.id, 5);
+    await person(2, { dataOnly: true }); // no token: no "connect Amazon" reminder either
+    expect((await k.repos.personTokens.getAllTokensWithoutError()).map((x) => x.id.toLowerCase())).toContain(t.id.toLowerCase());
+    const h = make();
+    await weeklyStatus(h.deps);
+    expect(h.sent.filter((m) => m.toAddresses.some((a) => a.endsWith('@example.com')))).toEqual([]);
+    expect(h.sent.map((m) => m.subject)).not.toContain('Refunzo - Pending Amazon Account Integration');
+    expect(h.sent.map((m) => m.subject)).not.toContain('[UPDATE] Weekly Work Update - Refunzo');
+  });
+
   it('weekly status now runs every block: the error-token query no longer throws (fix #42 #55)', async () => {
     const p = await person(1);
     const t = await token(1, p.id);

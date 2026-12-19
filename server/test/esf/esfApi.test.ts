@@ -113,6 +113,93 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory integration (real MySQL)', () =
     expect(kicks).toBe(1);
   });
 
+  it('data-only (central fetch): fetched but not a client, until eStore Factory says they started Refunzo', async () => {
+    await provision({ ...body(), dataOnly: true }).expect(200);
+    const p = await person();
+    expect(p.dataOnly).toBe(true);
+    expect(kicks).toBe(1); // their data is fetched
+    expect(transport.sent).toEqual([]); // but nobody is told
+    const linkedAt = p.sfLinkedAt;
+    // a commission state for them changes nothing (it could pause their fetch)
+    const st = await billing({ sfUserId: SF, seq: 1, status: 'payment_failed', unpaid: [] }).expect(200);
+    expect(st.body.data.applied).toBe(false);
+    expect((await person()).isClient).toBe(1);
+    expect((await k.repos.persons.dataOnlyIds()).has(p.id.toLowerCase())).toBe(true);
+
+    k.clock.now = new Date(k.clock.now.getTime() + 86_400_000);
+    const res = await provision().expect(200); // no dataOnly: they started Refunzo
+    expect(res.body.data.activated).toBe(true);
+    const after = await person();
+    expect(after.dataOnly).toBe(false);
+    expect(after.sfLinkedAt!.getTime()).toBeGreaterThan(linkedAt!.getTime()); // commission only from now
+    expect(transport.sent.length).toBeGreaterThan(0); // the welcome notices, once
+    const mailed = transport.sent.length;
+    await provision().expect(200);
+    expect(transport.sent.length).toBe(mailed);
+    // a client is never turned back into a data-only person
+    await provision({ ...body(), dataOnly: true }).expect(200);
+    expect((await person()).dataOnly).toBe(false);
+  });
+
+  it('closes a data-only person eStore Factory deleted (tokens and person switched off, nothing deleted), never a client', async () => {
+    const close = (sfUserId: string) => request(app).post('/internal/v1/accounts/close').set('Authorization', `Bearer ${esf.service('accounts:write')}`)
+      .send({ sfUserId });
+    expect((await close(SF).expect(200)).body.data).toEqual({ closed: false, reason: 'unknown' });
+    await provision({ ...body(), dataOnly: true }).expect(200);
+    const p = await person();
+    expect((await k.repos.personTokens.getTokensForPerson(p.id)).length).toBeGreaterThan(0);
+    const res = await close(SF).expect(200);
+    expect(res.body.data.closed).toBe(true);
+    expect(await k.repos.personTokens.getTokensForPerson(p.id)).toEqual([]);
+    expect((await k.repos.persons.getBySfUserId(SF))!.isActive).toBe(false);
+    expect((await close(SF).expect(200)).body.data.closed).toBe(true); // twice is fine
+
+    const client = body();
+    await provision({ ...client, user: { ...client.user, sfUserId: SF2, email: 'joe@example.com' } }).expect(200); // a Refunzo client
+    expect((await close(SF2).expect(200)).body.data).toEqual({ closed: false, reason: 'client' });
+    expect((await k.repos.persons.getBySfUserId(SF2))!.isActive).toBe(true);
+  });
+
+  it('served marks: unknown person is no error, served lifts the one-time pause, a pushed connection lifts it too', async () => {
+    const served = (payload: unknown) => request(app).post('/internal/v1/accounts/served').set('Authorization', `Bearer ${esf.service('accounts:write')}`)
+      .set('Content-Type', 'application/json').send(JSON.stringify(payload));
+    expect((await served({ sfUserId: SF, served: true }).expect(200)).body.data).toEqual({ applied: false, reason: 'unknown' });
+    await served({ sfUserId: SF }).expect(400);
+    await provision().expect(200);
+    const id = (await person()).id;
+    const pause = () => k.t.pool.query('UPDATE Persons SET FetchPausedAt = UTC_TIMESTAMP() WHERE Id = ?', [id]);
+    const pausedAt = async () => (((await k.t.pool.query('SELECT FetchPausedAt AS v FROM Persons WHERE Id = ?', [id])) as any)[0][0].v);
+
+    await pause();
+    expect((await served({ id: 'm1', type: 'account.served', data: { sfUserId: SF, served: true } }).expect(200)).body.data).toEqual({ applied: true, changed: true });
+    expect(await pausedAt()).toBeNull();
+    expect((await person()).esfServedAt).not.toBeNull();
+    expect((await served({ sfUserId: SF, served: false }).expect(200)).body.data).toEqual({ applied: true, changed: true });
+    expect((await person()).esfServedAt).toBeNull();
+
+    await pause();
+    await provision().expect(200); // eStore Factory pushing the connection again is a reconnect
+    expect(await pausedAt()).toBeNull();
+  });
+
+  it('holds the first fetch while SellerQI\'s own runs, and starts it at the release message', async () => {
+    const waitBody = body();
+    (waitBody.amazon as Record<string, unknown>).waitForSellerQi = true;
+    await provision(waitBody).expect(200);
+    const p = await person();
+    expect(kicks).toBe(0);
+    expect(await store.firstFetchWaiting(p.id)).toBe(true);
+    const release = (sfUserId: string) => request(app).post('/internal/v1/accounts/first-fetch-release').set('Authorization', `Bearer ${esf.service('accounts:write')}`)
+      .set('Content-Type', 'application/json').send(JSON.stringify({ id: 'x', type: 'first-fetch.release', seq: 1, data: { sfUserId } }));
+    expect((await release(SF).expect(200)).body.data).toEqual({ released: true });
+    expect(kicks).toBe(1);
+    expect(await store.firstFetchWaiting(p.id)).toBe(false);
+    // sent again, or for a person Refunzo does not know: nothing to do
+    expect((await release(SF).expect(200)).body.data).toEqual({ released: false });
+    expect((await release('11111111-2222-3333-4444-555555555555').expect(200)).body.data).toEqual({ released: false });
+    expect(kicks).toBe(1);
+  });
+
   it('stores which client made each token: old = SellerQI\'s original, new = Refunzo\'s own; a reconnect moves it', async () => {
     await provision(body({ amazon: { spApi: [
       { marketplaceId: 'ATVPDKIKX0DER', sellingPartnerId: 'A1SELLER', refreshToken: 'Atzr|na', credentials: 'old' },

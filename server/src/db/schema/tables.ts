@@ -411,6 +411,10 @@ export const persons = mysqlTable("Persons", {
   passwordHash: varchar("PasswordHash", { length: 255 }),
   sfUserId: varchar("SfUserId", { length: 36 }),
   sfLinkedAt: datetime("SfLinkedAt", { mode: 'date' }),
+  dataOnly: boolean("DataOnly").notNull().default(false),
+  dataOnlyEndedAt: datetime("DataOnlyEndedAt", { mode: 'date' }),
+  fetchPausedAt: datetime("FetchPausedAt", { mode: 'date' }),
+  esfServedAt: datetime("EsfServedAt", { mode: 'date' }),
 });
 
 export const reports = mysqlTable("Reports", {
