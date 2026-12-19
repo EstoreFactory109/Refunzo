@@ -116,6 +116,20 @@ export async function closeAccount(d: EsfAccountDeps, body: unknown) {
   return { closed: true, tokens };
 }
 
+/**
+ * eStore Factory starts or stops serving the person (their SellerQI user is Pro with a working Seller Central connection, so SellerQI
+ * reads their refund data from Refunzo). Served lifts the one-time cleanup's pause; not served only removes the mark. An unknown
+ * person is not an error (nothing to do), so the outbox does not retry it.
+ */
+export async function setServed(d: EsfAccountDeps, body: unknown) {
+  const { sfUserId, served } = parse(z.object({ sfUserId: uuid, served: z.boolean() }), body);
+  const person = await d.repos.persons.getBySfUserId(sfUserId);
+  if (!person) return { applied: false, reason: 'unknown' };
+  const changed = await d.repos.persons.setServed(person.id, served);
+  if (changed) d.log(`eStore Factory: person ${person.id} ${served ? 'is now' : 'is no longer'} served`);
+  return { applied: true, changed };
+}
+
 /** Longest Refunzo's first fetch waits for SellerQI's, if the release message never comes. */
 export const FIRST_FETCH_WAIT_MS = 3 * 3_600_000;
 
@@ -162,6 +176,8 @@ export async function provisionAccount(d: EsfAccountDeps, body: unknown) {
     if (isNew) added.push(`${region.region}:${sp.sellingPartnerId}`);
   }
   if (skipped.length) d.log(`eStore Factory: no Refunzo region for marketplaces ${skipped.join(', ')} (person ${person.id})`);
+  // eStore Factory pushing a connection is a reconnect: it lifts the one-time cleanup's pause
+  if (stored.length && await d.repos.persons.resumeFetch(person.id)) d.log(`eStore Factory: person ${person.id} is fetched again (connection pushed)`);
 
   // A connection sent again replaces one Amazon may have refused: clear its no-access mark so the next daily run fetches it
   // again instead of waiting for the weekly check. If Amazon still refuses, that run marks it again.

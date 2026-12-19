@@ -22,6 +22,9 @@ export interface PersonTokenWithPersonName extends PersonTokens {
  */
 const daysSinceCreated = sql`DATEDIFF(UTC_TIMESTAMP(), ${personTokens.createdOn})`;
 
+/** The token's person is not paused by the one-time cleanup (Persons.FetchPausedAt); a token without a person row stays in. */
+const notPaused = sql`NOT EXISTS (SELECT 1 FROM Persons pp WHERE pp.Id = ${personTokens.personId} AND pp.FetchPausedAt IS NOT NULL)`;
+
 /** PersonTokenDatabase */
 export class PersonTokensRepository extends CommonRepository<PersonTokens> {
   constructor(private readonly deps: RepoDeps) {
@@ -85,7 +88,8 @@ export class PersonTokensRepository extends CommonRepository<PersonTokens> {
       .select({ t: personTokens })
       .from(personTokens)
       .innerJoin(persons, eq(personTokens.personId, persons.id))
-      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, false), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`), eq(persons.isClient, 1)))
+      // a person the one-time cleanup paused (FetchPausedAt) is not fetched and gets no weekly summary until they reconnect
+      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, false), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`), eq(persons.isClient, 1), isNull(persons.fetchPausedAt)))
       .orderBy(desc(personTokens.createdOn), asc(personTokens.id))
       .then((rows) => rows.map((r) => r.t as PersonTokens));
   }
@@ -98,7 +102,8 @@ export class PersonTokensRepository extends CommonRepository<PersonTokens> {
     return this.deps.db
       .select({ t: personTokens })
       .from(personTokens)
-      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, true), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`)))
+      // a paused person's tokens are not retried weekly (a retry is not a reconnect: it would not resume them either)
+      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, true), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`), notPaused))
       .orderBy(desc(personTokens.createdOn), asc(personTokens.id))
       .then((rows) => rows.map((r) => r.t as PersonTokens));
   }
@@ -113,7 +118,7 @@ export class PersonTokensRepository extends CommonRepository<PersonTokens> {
       .from(personTokens)
       .innerJoin(persons, eq(personTokens.personId, persons.id))
       // data-only people (central fetch) are not clients: kept out of the mail (their tokens are still renewed)
-      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, true), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`), eq(persons.dataOnly, false)))
+      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, true), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`), eq(persons.dataOnly, false), isNull(persons.fetchPausedAt)))
       .orderBy(desc(personTokens.createdOn), asc(personTokens.id));
     return rows.map((r) => ({ ...(r.t as PersonTokens), personName: r.personName }));
   }

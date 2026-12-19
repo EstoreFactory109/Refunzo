@@ -413,6 +413,8 @@ export const persons = mysqlTable("Persons", {
   sfLinkedAt: datetime("SfLinkedAt", { mode: 'date' }),
   dataOnly: boolean("DataOnly").notNull().default(false),
   dataOnlyEndedAt: datetime("DataOnlyEndedAt", { mode: 'date' }),
+  fetchPausedAt: datetime("FetchPausedAt", { mode: 'date' }),
+  esfServedAt: datetime("EsfServedAt", { mode: 'date' }),
 });
 
 export const reports = mysqlTable("Reports", {

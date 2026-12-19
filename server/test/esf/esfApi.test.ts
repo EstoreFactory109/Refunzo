@@ -160,6 +160,28 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory integration (real MySQL)', () =
     expect((await k.repos.persons.getBySfUserId(SF2))!.isActive).toBe(true);
   });
 
+  it('served marks: unknown person is no error, served lifts the one-time pause, a pushed connection lifts it too', async () => {
+    const served = (payload: unknown) => request(app).post('/internal/v1/accounts/served').set('Authorization', `Bearer ${esf.service('accounts:write')}`)
+      .set('Content-Type', 'application/json').send(JSON.stringify(payload));
+    expect((await served({ sfUserId: SF, served: true }).expect(200)).body.data).toEqual({ applied: false, reason: 'unknown' });
+    await served({ sfUserId: SF }).expect(400);
+    await provision().expect(200);
+    const id = (await person()).id;
+    const pause = () => k.t.pool.query('UPDATE Persons SET FetchPausedAt = UTC_TIMESTAMP() WHERE Id = ?', [id]);
+    const pausedAt = async () => (((await k.t.pool.query('SELECT FetchPausedAt AS v FROM Persons WHERE Id = ?', [id])) as any)[0][0].v);
+
+    await pause();
+    expect((await served({ id: 'm1', type: 'account.served', data: { sfUserId: SF, served: true } }).expect(200)).body.data).toEqual({ applied: true, changed: true });
+    expect(await pausedAt()).toBeNull();
+    expect((await person()).esfServedAt).not.toBeNull();
+    expect((await served({ sfUserId: SF, served: false }).expect(200)).body.data).toEqual({ applied: true, changed: true });
+    expect((await person()).esfServedAt).toBeNull();
+
+    await pause();
+    await provision().expect(200); // eStore Factory pushing the connection again is a reconnect
+    expect(await pausedAt()).toBeNull();
+  });
+
   it('holds the first fetch while SellerQI\'s own runs, and starts it at the release message', async () => {
     const waitBody = body();
     (waitBody.amazon as Record<string, unknown>).waitForSellerQi = true;

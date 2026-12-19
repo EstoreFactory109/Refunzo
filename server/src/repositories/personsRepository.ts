@@ -4,7 +4,7 @@ import { isNullOrWhiteSpace } from '../common/dotnetString.js';
 import type { PasswordCrypto } from '../common/encryption.js';
 import { argon2Hasher, type PasswordHasher } from '../common/passwordHash.js';
 import { toLowerNet, toTitleCase } from '../common/titleCase.js';
-import { nowNaive } from '../common/dates.js';
+import { nowNaive, toMySqlDateTime } from '../common/dates.js';
 import { CommonRepository } from '../db/commonRepository.js';
 import { ZERO_GUID } from '../db/csharpDefaults.js';
 import { InvalidOperationError } from '../db/errors.js';
@@ -157,6 +157,32 @@ export class PersonsRepository extends CommonRepository<Persons> {
     p.sfLinkedAt = this.clock();
     p.dataOnlyEndedAt = p.sfLinkedAt;
     await this.update(p, ZERO_GUID);
+  }
+
+  private async affected(q: ReturnType<typeof sql>): Promise<number> {
+    const res = (await this.deps.db.execute(q)) as unknown;
+    const head = (Array.isArray(res) ? res[0] : res) as { affectedRows?: number };
+    return head.affectedRows ?? 0;
+  }
+
+  /**
+   * Daily fetching starts again for a person the one-time cleanup paused (FetchPausedAt): they reconnected Amazon, or eStore Factory
+   * pushed their connection. -> true when they were paused. Not called by the weekly error-token retry (that is not a reconnect).
+   */
+  async resumeFetch(personId: string): Promise<boolean> {
+    return (await this.affected(sql`UPDATE Persons SET FetchPausedAt = NULL WHERE Id = ${personId.toLowerCase()} AND FetchPausedAt IS NOT NULL`)) > 0;
+  }
+
+  /**
+   * eStore Factory starts (served) or stops serving the person. Served: EsfServedAt is stamped and any pause is lifted, so they are fetched.
+   * Not served: only the mark goes; nobody is paused by it (the pause was a one-time cleanup). -> true when the row changed.
+   */
+  async setServed(personId: string, served: boolean): Promise<boolean> {
+    const id = personId.toLowerCase();
+    return (await this.affected(served
+      ? sql`UPDATE Persons SET EsfServedAt = COALESCE(EsfServedAt, ${toMySqlDateTime(this.clock())}), FetchPausedAt = NULL
+             WHERE Id = ${id} AND (EsfServedAt IS NULL OR FetchPausedAt IS NOT NULL)`
+      : sql`UPDATE Persons SET EsfServedAt = NULL WHERE Id = ${id} AND EsfServedAt IS NOT NULL`)) > 0;
   }
 
   /** eStore Factory deleted the person: a data-only person is switched off (IsActive = 0), never deleted. */

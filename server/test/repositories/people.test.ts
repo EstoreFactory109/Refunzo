@@ -202,6 +202,38 @@ describe.skipIf(!TEST_MYSQL_URL)('PersonsRepository + PersonTokensRepository (re
       expect((await k.repos.personTokens.getAllTokensWithoutError()).map((t) => t.id)).toEqual([U(1), U(3), U(7)]);
     });
 
+    it('a person the one-time cleanup paused is not fetched, emailed or retried until resumed (FetchPausedAt)', async () => {
+      const active = await mkPerson('a@x.com', { name: 'Active' });
+      const paused = await mkPerson('p@x.com', { name: 'Paused' });
+      const mk = async (id: string, owner: string, inError = false) => {
+        await k.repos.personTokens.insert(newPersonTokens({ id, personId: owner, region: 'USA', sellerPartnerId: id, isInError: inError }), owner);
+        await k.t.pool.query('UPDATE PersonTokens SET CreatedOn = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 5 DAY) WHERE Id = ?', [id]);
+      };
+      await mk(U(1), active.id); await mk(U(2), paused.id); await mk(U(3), active.id, true); await mk(U(4), paused.id, true);
+      await k.t.pool.query('UPDATE Persons SET FetchPausedAt = UTC_TIMESTAMP() WHERE Id = ?', [paused.id]);
+      expect((await k.repos.personTokens.getAllTokensWithoutError()).map((t) => t.id)).toEqual([U(1)]);
+      expect((await k.repos.personTokens.getAllTokensWithError()).map((t) => t.id)).toEqual([U(3)]);
+      expect((await k.repos.personTokens.getAllErrorTokensForEmail()).map((t) => t.id)).toEqual([U(3)]);
+
+      expect(await k.repos.persons.resumeFetch(paused.id.toUpperCase())).toBe(true);
+      expect(await k.repos.persons.resumeFetch(paused.id)).toBe(false); // not paused any more
+      expect((await k.repos.personTokens.getAllTokensWithoutError()).map((t) => t.id).sort()).toEqual([U(1), U(2)]);
+    });
+
+    it('setServed: served lifts a pause and keeps the first stamp; not served only removes the mark', async () => {
+      const p = await mkPerson('s@x.com');
+      await k.t.pool.query('UPDATE Persons SET FetchPausedAt = UTC_TIMESTAMP() WHERE Id = ?', [p.id]);
+      expect(await k.repos.persons.setServed(p.id, true)).toBe(true);
+      const [first] = await raw('SELECT FetchPausedAt, EsfServedAt FROM Persons WHERE Id = ?', [p.id]);
+      expect(first.FetchPausedAt).toBeNull();
+      expect(first.EsfServedAt).not.toBeNull();
+      expect(await k.repos.persons.setServed(p.id, true)).toBe(false); // already served, nothing to change
+      expect(await k.repos.persons.setServed(p.id, false)).toBe(true);
+      const [after] = await raw('SELECT FetchPausedAt, EsfServedAt FROM Persons WHERE Id = ?', [p.id]);
+      expect(after).toEqual({ FetchPausedAt: null, EsfServedAt: null }); // never paused by losing the mark
+      expect(await k.repos.persons.setServed(p.id, false)).toBe(false);
+    });
+
     it('getNewClientTokens: created within one day boundary either way', async () => {
       const client = await mkPerson('c@x.com');
       const mk = async (id: string) => { await k.repos.personTokens.insert(newPersonTokens({ id, personId: client.id, region: 'USA', sellerPartnerId: id }), client.id); };

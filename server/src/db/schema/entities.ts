@@ -882,6 +882,10 @@ export interface Persons {
   dataOnly: boolean;
   /** When a data-only person started Refunzo: reimbursements Amazon approved before it are not billed. */
   dataOnlyEndedAt: Date | null;
+  /** Daily fetching paused by the one-time cleanup of existing accounts (sql/migrations/014): not fetched, no weekly mail, until a reconnect. */
+  fetchPausedAt: Date | null;
+  /** Since when eStore Factory serves this person (its SellerQI user is Pro with a working Seller Central connection): never paused. */
+  esfServedAt: Date | null;
 }
 /** new Persons() with the C# property initialisers / default(T) values. */
 export function newPersons(init: Partial<Persons> = {}): Persons {
@@ -903,6 +907,8 @@ export function newPersons(init: Partial<Persons> = {}): Persons {
     sfLinkedAt: null,
     dataOnly: false,
     dataOnlyEndedAt: null,
+    fetchPausedAt: null,
+    esfServedAt: null,
     ...init,
   };
 }

@@ -48,6 +48,7 @@ export function authenticationRoutes(d: AppDeps): Router {
     let client = null;
     if (!guidEq(personId, ZERO_GUID)) {
       await d.repos.personTokens.storeToken(personId, region, tokens.refreshToken, tokens.accessToken, vm.sellingPartnerId);
+      await d.repos.persons.resumeFetch(personId); // a reconnect lifts the one-time cleanup's pause
       client = await d.repos.persons.getPersonById(personId);
     }
     setString(s, 'AuthenticationToken', tokens.accessToken);
@@ -200,6 +201,7 @@ export function authenticationRoutes(d: AppDeps): Router {
     });
     if (!guidEq(vm.personId, ZERO_GUID)) {
       await d.repos.personTokens.storeToken(vm.personId, vm.region, tokens.refreshToken, tokens.accessToken, vm.sellingPartnerId);
+      await d.repos.persons.resumeFetch(vm.personId);
     }
     return ZERO_GUID;
   }));
