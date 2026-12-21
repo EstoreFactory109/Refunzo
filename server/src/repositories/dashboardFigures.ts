@@ -7,7 +7,8 @@ import { dbNum, rawRows } from './support.js';
  * 28 + 7 x months queries one after another; now 21, all at once).
  *
  * Each value is exactly what the old per-figure query returned:
- *   expected   `SELECT SUM(ExpectedAmount) WHERE base AND created`              -> CASE gives NULL outside the window, and SUM skips NULLs (NULL when nothing matches)
+ *   expected   `SELECT SUM(ExpectedAmount) WHERE base AND created`              -> CASE gives NULL outside the window, and SUM skips NULLs (NULL when nothing matches);
+ *              `created` = the claim happened inside the window, or has no day (claimDates.ts)
  *   open       `SELECT COUNT(*) WHERE base AND RTRIM(CaseStatus)='Open' AND saved`
  *   reimbursed `SELECT COALESCE(SUM(COALESCE(ReimbursedAmount,0)),0) WHERE base AND saved`
  *   withCase   `SELECT COUNT(*) WHERE base AND <CaseId not blank> AND saved`
@@ -54,9 +55,15 @@ export async function tableFigures(db: Db, table: string, base: SQL, created: SQ
   };
 }
 
-/** The figures of several tables, read in parallel, by table key. */
-export async function allTableFigures<K extends string>(db: Db, tables: Record<K, string>, base: SQL, created: SQL, saved: SQL): Promise<Record<K, TableFigures>> {
+/**
+ * The figures of several tables, read in parallel, by table key. `created` (the expected-refund window) may be one condition for every table or one
+ * per table: each claim kind has its own "day it happened" (claimDates.ts).
+ */
+export async function allTableFigures<K extends string>(
+  db: Db, tables: Record<K, string>, base: SQL, created: SQL | ((key: K) => SQL), saved: SQL,
+): Promise<Record<K, TableFigures>> {
   const keys = Object.keys(tables) as K[];
-  const got = await Promise.all(keys.map((k) => tableFigures(db, tables[k], base, created, saved)));
+  const createdFor = (k: K): SQL => (typeof created === 'function' ? created(k) : created);
+  const got = await Promise.all(keys.map((k) => tableFigures(db, tables[k], base, createdFor(k), saved)));
   return Object.fromEntries(keys.map((k, i) => [k, got[i]!])) as Record<K, TableFigures>;
 }

@@ -15,6 +15,7 @@ import {
 } from '../models/viewModels.js';
 import { dbDate, dbNum, rawRows, type RepoDeps } from './support.js';
 import { allTableFigures } from './dashboardFigures.js';
+import { claimInWindow } from './claimDates.js';
 import { NEW_LINE, splitLines } from './importSupport.js';
 import type { Repositories } from './index.js';
 
@@ -209,7 +210,8 @@ export class ReportsRepository extends CommonRepository<Reports> {
   }
 
   /**
-   * Dashboard. With a MerchantToken everything is limited to that token, otherwise to the person. Windows: ExpectedRefund uses CreatedOn, every other
+   * Dashboard. With a MerchantToken everything is limited to that token, otherwise to the person. Windows: ExpectedRefund uses the day each claim
+   * happened, open balances always (claimDates.ts), every other
    * figure CaseLastSavedOn (rows without a case save time never count). Money is summed in the original table order and cast with
    * (int)Math.Round (banker's rounding). The chart has one point per calendar month between StartDate and EndDate (a month whose start month is
    * after the end month in the same year yields nothing).
@@ -225,7 +227,8 @@ export class ReportsRepository extends CommonRepository<Reports> {
       : sql`PersonId = ${pid} AND IsActive = 1`;
     const start = toMySqlDateTime(viewModel.startDate);
     const end = toMySqlDateTime(viewModel.endDate);
-    const created = sql`CreatedOn >= ${start} AND CreatedOn <= ${end}`;
+    // expected refund: the claims that happened inside the window, plus the open balances (claimDates.ts); was the day Refunzo created the row
+    const created = (k: TableKey) => claimInWindow(k, start, end);
     const saved = sql`CaseLastSavedOn IS NOT NULL AND CaseLastSavedOn >= ${start} AND CaseLastSavedOn <= ${end}`;
     const f = await allTableFigures(this.deps.db, T, base, created, saved); // every table at once (was 28 + 7 x months queries in a row)
     let expectedSum = 0; // unrounded total of the expected amounts, for the success ratio

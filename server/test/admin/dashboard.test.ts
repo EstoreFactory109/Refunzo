@@ -14,10 +14,10 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
   beforeAll(async () => { k = await createKit(); });
   afterAll(async () => { await k?.t.drop(); });
 
-  const put = async (table: Parameters<Kit['generic']>[0], make: (o: object) => unknown, personId: string, tokenId: string, o: { expected?: number | null; reimbursed?: number | null; caseId?: string; status?: string | null; saved?: string | null; created?: string; active?: boolean }) => {
+  const put = async (table: Parameters<Kit['generic']>[0], make: (o: object) => unknown, personId: string, tokenId: string, o: { expected?: number | null; reimbursed?: number | null; caseId?: string; status?: string | null; saved?: string | null; created?: string; active?: boolean; name?: string }) => {
     k.clock.now = new Date(o.created ?? '2026-03-10T12:00:00Z');
     const row = make({
-      id: uid(), personId, personTokenId: tokenId, region: 'USA', shipmentId: 'S', expectedAmount: o.expected ?? null, reimbursedAmount: o.reimbursed ?? null,
+      id: uid(), personId, personTokenId: tokenId, region: 'USA', shipmentId: 'S', ...(o.name ? { shipmentName: o.name } : {}), expectedAmount: o.expected ?? null, reimbursedAmount: o.reimbursed ?? null,
       caseId: o.caseId ?? null, caseStatus: o.status ?? null, caseLastSavedOn: o.saved ? new Date(o.saved) : null,
     }) as { isActive: boolean };
     await k.generic(table).insert(row as never, personId);
@@ -27,7 +27,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
   beforeEach(async () => {
     await k.reset(); x = makeApps(k);
     // client A, merchant A1
-    await put('backendShipments', (o) => E.newBackendShipments(o), A, A1, { expected: 10.5, reimbursed: 2.5, caseId: 'C1', status: 'Open', saved: '2026-03-12T10:00:00Z' });
+    await put('backendShipments', (o) => E.newBackendShipments(o), A, A1, { expected: 10.5, reimbursed: 2.5, caseId: 'C1', status: 'Open', saved: '2026-03-12T10:00:00Z', name: 'FBA STA (03/10/2026 12:00)-TCY1' });
     await put('backendLostInventory', (o) => E.newBackendLostInventory(o as never), A, A1, { expected: 2.5 });
     await put('backendFees', (o) => E.newBackendFees(o as never), A, A1, { expected: 7, reimbursed: 4, caseId: 'C2', status: 'Resolved', saved: '2026-04-02T10:00:00Z' });
     // client A, merchant A2
@@ -35,11 +35,11 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
     // client B, merchant B1 (+ a lower-case status)
     await put('backendDamagedInventory', (o) => E.newBackendDamagedInventory(o as never), B, B1, { expected: 100, reimbursed: 50, caseId: 'C4', status: 'Open', saved: '2026-03-15T10:00:00Z' });
     await put('backendMissingInventory', (o) => E.newBackendMissingInventory(o as never), B, B1, { expected: null, reimbursed: null, caseId: '   ', status: 'open', saved: '2026-03-05T10:00:00Z' });
-    // never counted: inactive; created before the range; saved after the range (its case figures are out, it has no expected amount); negative expected
+    // never counted: inactive; happened before the range (the date in its name); saved after the range (its case figures are out, it has no expected amount); negative expected
     await put('backendShipments', (o) => E.newBackendShipments(o), A, A1, { expected: 999, reimbursed: 999, caseId: 'X1', status: 'Open', saved: '2026-03-12T10:00:00Z', active: false });
-    await put('backendShipments', (o) => E.newBackendShipments(o), A, A1, { expected: 888, created: '2026-02-28T10:00:00Z' });
+    await put('backendShipments', (o) => E.newBackendShipments(o), A, A1, { expected: 888, name: 'FBA STA (02/28/2026 10:00)-TCY1' });
     await put('backendShipments', (o) => E.newBackendShipments(o), A, A1, { expected: null, reimbursed: 777, caseId: 'X2', status: 'Open', saved: '2026-05-02T10:00:00Z' });
-    await put('backendShipments', (o) => E.newBackendShipments(o), A, A1, { expected: -5 });
+    await put('backendShipments', (o) => E.newBackendShipments(o), A, A1, { expected: -5, name: 'FBA STA (03/11/2026 10:00)-TCY1' });
   });
 
   const ask = async (body: Record<string, unknown>) => (await (await x.loginAdmin()).agent.post(D).send({ ...range, ...body }).expect(200)).body as Record<string, unknown>;
@@ -88,14 +88,15 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
   it('another client / merchant sees only its own rows; an empty range gives zeros', async () => {
     expect(await ask({ personId: B, personTokenId: B1 })).toMatchObject({ expectedRefund: { damaged: 100, total: 100 }, openCases: 2, totalReimbursements: 50, totalCases: 1 });
     expect(await ask({ personId: B, personTokenId: A1 })).toMatchObject({ expectedRefund: { total: 0 }, openCases: 0, totalReimbursements: 0, totalCases: 0 });
+    // a range where nothing happened: no cases, and only the open balances (lost inventory and fees have no day, so they count in every window)
     const none = await ask({ personId: A, personTokenId: A1, startDate: '2030-01-01T00:00:00', endDate: '2030-01-31T00:00:00' });
-    expect(none).toMatchObject({ expectedRefund: { total: 0 }, openCases: 0, totalReimbursements: 0, totalCases: 0, chartLables: ['Jan, 2030'], chartDataPoints: [0] });
+    expect(none).toMatchObject({ expectedRefund: { shipments: 0, lost: 2, fee: 7, total: 9 }, openCases: 0, totalReimbursements: 0, totalCases: 0, chartLables: ['Jan, 2030'], chartDataPoints: [0] });
   });
 
   it('date edges are inclusive and the chart counts only saves inside the chosen days', async () => {
     const d = await ask({ personId: A, personTokenId: A1, startDate: '2026-03-12T10:00:00', endDate: '2026-04-02T10:00:00' });
     expect(d).toMatchObject({ openCases: 1, totalReimbursements: 6, totalCases: 2 }); // both saves sit exactly on the edges
-    expect(d.expectedRefund).toMatchObject({ shipments: 0, fee: 0, total: 0 }); // created 2026-03-10: before this range
+    expect(d.expectedRefund).toMatchObject({ shipments: 0, lost: 2, fee: 7, total: 9 }); // the shipment happened 2026-03-10, before this range; lost and fees always count
     const narrow = await ask({ personId: A, personTokenId: A1, startDate: '2026-03-12T10:01:00', endDate: '2026-04-02T09:59:00' });
     expect(narrow).toMatchObject({ openCases: 0, totalReimbursements: 0, totalCases: 0, chartDataPoints: [0, 0] });
   });
