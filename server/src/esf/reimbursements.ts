@@ -11,7 +11,7 @@
  *   count   claims with something to claim (ExpectedAmount > 0) in the same days
  *   claimTotal  the money of those claims only (no negative rows)
  *   days    { day: [total, count, claimTotal] }, so SellerQI can add up any window inside from..to the same way
- *   items   those claims (itemsFrom..to), newest first, in SellerQI's own field names; `truncated` when there were more
+ *   items   those claims (itemsFrom..to, and open balances), highest value first, in SellerQI's own field names; `truncated` when there were more
  * plus `state` / `amazon` of this marketplace's connection (Refunzo keeps one connection per marketplace; the pure rules of
  * esf/dataStatus.ts), so SellerQI can say "loading" or "connect / reconnect" instead of showing 0. An unknown person is 404.
  */
