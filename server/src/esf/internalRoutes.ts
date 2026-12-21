@@ -10,6 +10,7 @@
  *   POST /accounts/export       accounts:export  the move of existing customers (esf/move.ts), with /accounts/link and /accounts/connections
  *   POST /data/documents        data:write       a report eStore Factory fetched and shares (esf/sharedDocuments.ts)
  *   POST /data/state            data:write       the shared "data up to" day per marketplace (esf/dataThrough.ts)
+ *   POST /data/reimbursements   data:read        Refunzo's findings per claim kind, for SellerQI's reimbursement pages (esf/reimbursements.ts)
  */
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { receiveDataState } from './dataThrough.js';
@@ -21,6 +22,7 @@ import { exportAccounts, exportConnections, linkAccount } from './move.js';
 import { receiveSharedDocument } from './sharedDocuments.js';
 import { shipmentItemsFor } from './sharedShipments.js';
 import { reportRowsFor } from './reportRows.js';
+import { reimbursementsFor } from './reimbursements.js';
 import type { EsfPlatform } from './platform.js';
 
 const MAX_BODY = 256 * 1024;
@@ -99,6 +101,7 @@ export function esfInternalRoutes(platform: EsfPlatform, deps: EsfAccountDeps, n
   r.post('/data/state', requireService(platform, 'data:write'), handle((req) => receiveDataState(deps, messageBody(req))));
   r.post('/data/shipment-items', requireService(platform, 'data:read'), handle((req) => shipmentItemsFor(deps.repos, jsonBody(req))));
   r.post('/data/report-rows', requireService(platform, 'data:read'), handle((req) => reportRowsFor(deps.repos, jsonBody(req))));
+  r.post('/data/reimbursements', requireService(platform, 'data:read'), handle((req) => reimbursementsFor(deps.repos, jsonBody(req))));
   r.post('/billing-state', requireService(platform, 'billing:write'), handle((req) => applyBillingState(deps, messageBody(req), now())));
   r.use((_req, res) => { res.status(404).json({ error: 'Not found' }); });
   return r;
