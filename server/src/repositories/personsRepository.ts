@@ -4,7 +4,7 @@ import { isNullOrWhiteSpace } from '../common/dotnetString.js';
 import type { PasswordCrypto } from '../common/encryption.js';
 import { argon2Hasher, type PasswordHasher } from '../common/passwordHash.js';
 import { toLowerNet, toTitleCase } from '../common/titleCase.js';
-import { nowNaive } from '../common/dates.js';
+import { nowNaive, toMySqlDateTime } from '../common/dates.js';
 import { CommonRepository } from '../db/commonRepository.js';
 import { ZERO_GUID } from '../db/csharpDefaults.js';
 import { InvalidOperationError } from '../db/errors.js';
@@ -136,16 +136,60 @@ export class PersonsRepository extends CommonRepository<Persons> {
   }
 
   /** A person created by eStore Factory: no Refunzo password (they sign in through eStore Factory), a client from the start. */
-  async createFromEsf(input: { sfUserId: string; name: string; email: string; mobileNumber: string }): Promise<Persons> {
+  async createFromEsf(input: { sfUserId: string; name: string; email: string; mobileNumber: string; dataOnly?: boolean }): Promise<Persons> {
     const p = newPersons({
       id: newGuid(), name: toTitleCase(toLowerNet(input.name)).slice(0, 200), email: input.email, password: Buffer.alloc(0), passwordHash: null,
       countryCode: '', mobileNumber: input.mobileNumber.slice(0, 20), sfUserId: input.sfUserId.toLowerCase(), isClient: 1, sfLinkedAt: this.clock(),
+      dataOnly: input.dataOnly === true,
     });
     await this.insert(p, ZERO_GUID);
     return p;
   }
 
   private clock(): Date { return (this.deps.now ?? nowNaive)(); }
+
+  /**
+   * A data-only person (central fetch) starts Refunzo from eStore Factory: now a client. Commission starts here: the usage push only
+   * sends reports made at or after SfLinkedAt, and a report only counts reimbursements Amazon approved at or after DataOnlyEndedAt.
+   */
+  async activateDataOnly(p: Persons): Promise<void> {
+    p.dataOnly = false;
+    p.sfLinkedAt = this.clock();
+    p.dataOnlyEndedAt = p.sfLinkedAt;
+    await this.update(p, ZERO_GUID);
+  }
+
+  private async affected(q: ReturnType<typeof sql>): Promise<number> {
+    const res = (await this.deps.db.execute(q)) as unknown;
+    const head = (Array.isArray(res) ? res[0] : res) as { affectedRows?: number };
+    return head.affectedRows ?? 0;
+  }
+
+  /**
+   * Daily fetching starts again for a person the one-time cleanup paused (FetchPausedAt): they reconnected Amazon, or eStore Factory
+   * pushed their connection. -> true when they were paused. Not called by the weekly error-token retry (that is not a reconnect).
+   */
+  async resumeFetch(personId: string): Promise<boolean> {
+    return (await this.affected(sql`UPDATE Persons SET FetchPausedAt = NULL WHERE Id = ${personId.toLowerCase()} AND FetchPausedAt IS NOT NULL`)) > 0;
+  }
+
+  /**
+   * eStore Factory starts (served) or stops serving the person. Served: EsfServedAt is stamped and any pause is lifted, so they are fetched.
+   * Not served: only the mark goes; nobody is paused by it (the pause was a one-time cleanup). -> true when the row changed.
+   */
+  async setServed(personId: string, served: boolean): Promise<boolean> {
+    const id = personId.toLowerCase();
+    return (await this.affected(served
+      ? sql`UPDATE Persons SET EsfServedAt = COALESCE(EsfServedAt, ${toMySqlDateTime(this.clock())}), FetchPausedAt = NULL
+             WHERE Id = ${id} AND (EsfServedAt IS NULL OR FetchPausedAt IS NOT NULL)`
+      : sql`UPDATE Persons SET EsfServedAt = NULL WHERE Id = ${id} AND EsfServedAt IS NOT NULL`)) > 0;
+  }
+
+  /** eStore Factory deleted the person: a data-only person is switched off (IsActive = 0), never deleted. */
+  async closeDataOnly(p: Persons): Promise<void> {
+    p.isActive = false;
+    await this.update(p, ZERO_GUID);
+  }
 
   /** Links a person who signed up on Refunzo before to their eStore Factory account. From now on eStore Factory bills their commission. */
   async linkSfUser(p: Persons, sfUserId: string): Promise<void> {
@@ -176,13 +220,19 @@ export class PersonsRepository extends CommonRepository<Persons> {
     await this.update(p, userId);
   }
 
+  /** Ids (lower-case) of the people held only for eStore Factory's central fetch: fetched, but sent no e-mails. */
+  async dataOnlyIds(): Promise<Set<string>> {
+    const rows = await rawRows<{ Id: string }>(this.deps.db, sql`SELECT Id FROM Persons WHERE DataOnly = 1`);
+    return new Set(rows.map((r) => r.Id.toLowerCase()));
+  }
+
   /** Clients (IsClient = 1) with no PersonTokens row at all (inactive tokens count as tokens). */
   async getPersonsWithoutAnyToken(): Promise<Persons[]> {
     return this.deps.db
       .select(getTableColumns(persons))
       .from(persons)
       .leftJoin(personTokens, eq(persons.id, personTokens.personId))
-      .where(and(isNull(personTokens.id), eq(persons.isActive, true), eq(persons.isClient, 1)))
+      .where(and(isNull(personTokens.id), eq(persons.isActive, true), eq(persons.isClient, 1), eq(persons.dataOnly, false)))
       .orderBy(persons.id) as unknown as Promise<Persons[]>;
   }
 
@@ -196,7 +246,7 @@ export class PersonsRepository extends CommonRepository<Persons> {
       .from(persons)
       .innerJoin(personTokens, eq(persons.id, personTokens.personId))
       .innerJoin(personCreditCards, eq(persons.id, personCreditCards.personId))
-      .where(and(eq(persons.isActive, true), eq(personTokens.isActive, true), or(isNull(personCreditCards.last4Digits), sql`RTRIM(${personCreditCards.last4Digits}) = ''`)))
+      .where(and(eq(persons.isActive, true), eq(persons.dataOnly, false), eq(personTokens.isActive, true), or(isNull(personCreditCards.last4Digits), sql`RTRIM(${personCreditCards.last4Digits}) = ''`)))
       .orderBy(persons.id, personTokens.id, personCreditCards.id) as unknown as Promise<Persons[]>;
   }
 

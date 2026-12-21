@@ -45,7 +45,7 @@ export class MonthlyReportRepository {
   async recipients(): Promise<{ id: string; name: string; email: string }[]> {
     const rows = await this.rows<{ Id: string; Name: string; Email: string }>(sql`
       SELECT p.Id, p.Name, p.Email FROM Persons p
-      WHERE p.IsActive = 1 AND p.IsClient = 1 AND RTRIM(p.Email) <> ''
+      WHERE p.IsActive = 1 AND p.IsClient = 1 AND p.DataOnly = 0 AND RTRIM(p.Email) <> ''
         AND EXISTS (SELECT 1 FROM PersonTokens t WHERE t.PersonId = p.Id AND t.IsActive = 1)
       ORDER BY p.Id`);
     return rows.map((r) => ({ id: r.Id.toLowerCase(), name: r.Name, email: r.Email.trim() }));

@@ -8,7 +8,7 @@ import type { RepoDeps } from '../../repositories/support.js';
 import { allTableFigures } from '../../repositories/dashboardFigures.js';
 import { newAdminDashboardDataViewModel, type AdminDashboardDataViewModel, type AdminDashboardRequestViewModel } from '../models/viewModels.js';
 import type { AdminCoreRepos } from './index.js';
-import { SCOPE_ALL, scopeRawSql, type AdminScope } from '../scope.js';
+import { notDataOnlyRawSql, SCOPE_ALL, scopeRawSql, type AdminScope } from '../scope.js';
 
 const T = {
   shipments: tableMeta.backendShipments.table,
@@ -48,7 +48,7 @@ export class AdminDashboardRepository {
       : hasPerson && hasToken
       ? sql`PersonId = ${viewModel.personId!.toLowerCase()} AND IsActive = 1 AND PersonTokenId = ${viewModel.personTokenId!.toLowerCase()}`
       : hasPerson ? sql`PersonId = ${viewModel.personId!.toLowerCase()} AND IsActive = 1` : sql`IsActive = 1`;
-    const base: SQL = sql`${baseRequested} AND ${scopeRawSql(scope, 'PersonTokenId')}`;
+    const base: SQL = sql`${baseRequested} AND ${scopeRawSql(scope, 'PersonTokenId')} AND ${notDataOnlyRawSql}`;
     const start = toMySqlDateTime(viewModel.startDate);
     const end = toMySqlDateTime(viewModel.endDate);
     const created = sql`ExpectedAmount >= 0 AND CreatedOn >= ${start} AND CreatedOn <= ${end}`;

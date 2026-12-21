@@ -27,9 +27,11 @@ import {
 import type { FetchTask, NewTask, TaskStatus } from '../repositories/fetchRepository.js';
 import type { Repositories } from '../repositories/index.js';
 import { getSellerUrl, tryDecompressGzip } from './amazonMarketplace.js';
-import { addDaysText, chunkRange, daysBetween, daysPerReport, parseOrders, planRanges, rangeChunk, salesChannelOf, salesChannelsOf } from './ordersReport.js';
+import { addDaysText, chunkRange, dayStartIn, daysBetween, daysPerReport, fullDaysIn, orderDayZone, parseOrders, planRanges, rangeChunk, salesChannelOf, salesChannelsOf } from './ordersReport.js';
 import type { Pacer } from './pacer.js';
 import type { TokenCache } from './tokenCache.js';
+import { compareDays, type SharedOrdersMode } from '../esf/sharedDocuments.js';
+import type { SharedDocumentStore } from '../esf/store.js';
 
 export const REPORT_TYPES = ['FEES', 'LEDGER_SUMMARY', 'FBA_REIMB', 'LEDGER_DETAIL', 'MONTHLY_REIMB'] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
@@ -73,6 +75,13 @@ export interface StageDeps {
   sales?: SalesConfig;
   /** a downloaded report larger than this is stored in pieces of about this size (Node cannot hold more than ~512 MB of text in one string) */
   reportPieceBytes?: number;
+  /** orders reports eStore Factory already fetched and shares (ESF_SHARED_ORDERS; absent or own = not used) */
+  /** files eStore Factory shares: mode = orders (ESF_SHARED_ORDERS), fees = ESF_SHARED_FEES (unset = own) */
+  shared?: { mode: SharedOrdersMode; fees?: SharedOrdersMode; store: SharedDocumentStore; baseUrl: string };
+  /** Central fetch (ESF_SHARE_REFUNDS): tells eStore Factory about a ledger / reimbursement report just collected; never fails the stage. */
+  announce?: (report: AnnouncedReport) => Promise<void>;
+  /** Central fetch step 2 (ESF_KEEP_REPORT_ROWS): keep the raw ledger / reimbursement lines of eStore Factory-linked people for SellerQI to read. */
+  keepReportRows?: boolean;
 }
 
 export type SalesSource = 'perAsin' | 'shadow' | 'orders';
@@ -135,6 +144,105 @@ export async function* streamReportPieces(bytes: Buffer, gzip: boolean, max: num
 
 export interface StageContext { task: FetchTask; token: PersonTokens; region: AmazonRegionViewModel }
 
+/** What eStore Factory is told about a report Refunzo collected: SellerQI downloads the same Amazon document with its own token. */
+export interface AnnouncedReport {
+  sfUserId: string;
+  type: 'ledger_summary' | 'ledger_detail' | 'reimbursements';
+  region: 'NA' | 'EU' | 'FE';
+  marketplaceId: string;
+  reportId: string;
+  reportDocumentId: string;
+  from: string;
+  to: string;
+}
+const ANNOUNCED: Partial<Record<ReportType, AnnouncedReport['type']>> = { LEDGER_SUMMARY: 'ledger_summary', LEDGER_DETAIL: 'ledger_detail', FBA_REIMB: 'reimbursements' };
+/** NA / EU / FE: the region row's RequestSignedBy, else read from its API address. */
+const regionCodeOf = (r: AmazonRegionViewModel): AnnouncedReport['region'] | null => {
+  const signed = (r.requestSignedBy ?? '').trim().toUpperCase();
+  if (signed === 'NA' || signed === 'EU' || signed === 'FE') return signed;
+  const m = /-(na|eu|fe)\./i.exec(r.apiEndpoint ?? '');
+  return m?.[1] ? (m[1].toUpperCase() as AnnouncedReport['region']) : null;
+};
+
+/** Tells eStore Factory about this report when the person is an eStore Factory customer; a failure is only noted. */
+async function announceReport(ctx: StageContext, d: StageDeps, type: ReportType, reportId: string, reportDocumentId: string): Promise<string> {
+  const kind = ANNOUNCED[type];
+  if (!d.announce || !kind) return '';
+  try {
+    const person = await d.repos.persons.getPersonById(ctx.token.personId);
+    if (!person?.sfUserId) return '';
+    const region = regionCodeOf(ctx.region);
+    if (!region) return `not shared with eStore Factory: unknown region ${ctx.region.region}`;
+    const range = reportRange(d, type);
+    await d.announce({ sfUserId: person.sfUserId, type: kind, region, marketplaceId: ctx.region.marketPlaceId, reportId, reportDocumentId, from: range.startText, to: range.endText });
+    return 'shared with eStore Factory';
+  } catch (e) {
+    d.log(`${ctx.token.id} ${type}: eStore Factory not told (${errText(e)})`);
+    return `not shared with eStore Factory (${errText(e)})`;
+  }
+}
+
+/** Raw lines of one report text: [header, lines] (line ends removed, empty lines left out). */
+export function splitReportText(text: string): { header: string | null; lines: string[] } {
+  const all = text.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
+  const header = all.length && all[0]!.trim() !== '' ? all[0]! : null;
+  return { header, lines: header === null ? [] : all.slice(1).filter((l) => l.trim() !== '') };
+}
+
+/**
+ * Keeps a downloaded ledger / reimbursement report's raw lines for eStore Factory (central fetch step 2), after the claim writers ran.
+ * Only with ESF_KEEP_REPORT_ROWS and for people linked to eStore Factory. Never fails the stage: a broken write drops the new set and
+ * the previous complete one stays readable.
+ */
+class ReportRowsWriter {
+  private setId: string | null = null;
+  private broken = false;
+  constructor(private readonly ctx: StageContext, private readonly d: StageDeps, private readonly type: ReportType, private readonly reportId: string, private readonly documentId: string) {}
+
+  static async open(ctx: StageContext, d: StageDeps, type: ReportType, reportId: string, documentId: string): Promise<ReportRowsWriter | null> {
+    if (!d.keepReportRows || !ANNOUNCED[type]) return null;
+    try {
+      const person = await d.repos.persons.getPersonById(ctx.token.personId);
+      if (!person?.sfUserId) return null;
+    } catch (e) {
+      d.log(`${ctx.token.id} ${type}: raw lines not kept (${errText(e)})`);
+      return null;
+    }
+    return new ReportRowsWriter(ctx, d, type, reportId, documentId);
+  }
+
+  async add(text: string): Promise<void> {
+    if (this.broken) return;
+    try {
+      const { header, lines } = splitReportText(text);
+      if (header === null) return;
+      if (!this.setId) {
+        const range = reportRange(this.d, this.type);
+        this.setId = await this.d.repos.esfReportRows.startSet({ personTokenId: this.ctx.token.id, personId: this.ctx.token.personId, reportType: this.type,
+          amazonReportId: this.reportId, documentId: this.documentId, rangeFrom: range.startText, rangeTo: range.endText });
+        await this.d.repos.esfReportRows.setHeader(this.setId, header);
+      }
+      await this.d.repos.esfReportRows.appendLines(this.setId, lines);
+    } catch (e) {
+      this.broken = true;
+      this.d.log(`${this.ctx.token.id} ${this.type}: raw lines not kept (${errText(e)})`);
+    }
+  }
+
+  /** '' when nothing was kept, else a note for the task. */
+  async finish(): Promise<string> {
+    if (!this.setId) return '';
+    try {
+      if (this.broken) { await this.d.repos.esfReportRows.abandonSet(this.setId); return 'raw lines not kept (write failed)'; }
+      await this.d.repos.esfReportRows.finishSet(this.setId);
+      return 'raw lines kept for eStore Factory';
+    } catch (e) {
+      this.d.log(`${this.ctx.token.id} ${this.type}: raw lines not kept (${errText(e)})`);
+      return 'raw lines not kept (write failed)';
+    }
+  }
+}
+
 export type StageOutcome =
   | { kind: 'done'; note?: string; spawn?: NewTask[] }
   /** run again later; countAttempt=false when we only wait for Amazon */
@@ -186,8 +294,10 @@ export function dependenciesMet(task: FetchTask, sellerTasks: FetchTask[]): bool
   if (s === 'collectReport:FEES') return allFinished(sellerTasks, ['shipments', 'shipmentItems', 'salesSync', 'requestReport:ORDERS']);
   if (s === 'salesSync') return allFinished(sellerTasks, ['shipments']);
   if (s === 'requestReport:ORDERS' || s === 'collectReport:ORDERS') return true;
+  // compare: after Refunzo's own orders reports are stored (shared mode spawns none, so this is at once)
+  if (s === 'sharedOrders') return allFinished(sellerTasks, ['salesSync', 'requestReport:ORDERS', 'collectReport:ORDERS']);
   // the totals go into FeeProtector rows, which the FEES import creates; shadow compares with what the per-product step stored, so after it
-  if (s === 'salesTotals') return allFinished(sellerTasks, ['salesSync', 'requestReport:ORDERS', 'collectReport:ORDERS', 'requestReport:FEES', 'collectReport:FEES', 'unitsSold']);
+  if (s === 'salesTotals') return allFinished(sellerTasks, ['salesSync', 'requestReport:ORDERS', 'collectReport:ORDERS', 'sharedOrders', 'requestReport:FEES', 'collectReport:FEES', 'unitsSold']);
   // lost / underpaid / damaged imports value units with BackendShipmentItems.ReimbursementPerUnit, which the FEES import writes (the old pipeline ran fees first)
   if (s === 'collectReport:LEDGER_SUMMARY' || s === 'collectReport:FBA_REIMB' || s === 'collectReport:LEDGER_DETAIL') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES']);
   if (s === 'lostCleanup') return allFinished(sellerTasks, ['requestReport:LEDGER_SUMMARY', 'collectReport:LEDGER_SUMMARY', 'requestReport:FBA_REIMB', 'collectReport:FBA_REIMB']);
@@ -204,6 +314,7 @@ export async function runStage(ctx: StageContext, d: StageDeps): Promise<StageOu
   if (s === 'requestReport:ORDERS') return requestOrders(ctx, d);
   if (s === 'collectReport:ORDERS') return collectOrders(ctx, d);
   if (s === 'salesTotals') return salesTotals(ctx, d);
+  if (s === 'sharedOrders') return sharedOrders(ctx, d);
   if (s.startsWith('requestReport:')) return requestReport(ctx, d, s.slice('requestReport:'.length) as ReportType);
   if (s.startsWith('collectReport:')) return collectReport(ctx, d, s.slice('collectReport:'.length) as ReportType);
   if (s === 'unitsSold') return unitsSold(ctx, d);
@@ -337,6 +448,17 @@ async function requestReport(ctx: StageContext, d: StageDeps, type: ReportType):
     const r = reportRange(d, type);
     if (await d.repos.reports.checkIfReportExists('FBA Reimbursements', r.start!, r.end!, ctx.token)) return { kind: 'done', note: 'already stored this month' };
   }
+  if (type === 'FEES' && d.shared?.fees === 'shared') { // eStore Factory already asked Amazon for this seller's fee estimates
+    // Amazon refused this seller's shipments in this run: ask Amazon for the report too, so a seller with no access is found
+    // ("403 on shipments AND reports") instead of being hidden behind eStore Factory's file
+    const shipmentsRefused = (await d.repos.fetch.tasksOfSeller(ctx.task.runDate, ctx.token.id))
+      .some((t) => t.stage === 'shipments' && t.chunk === '' && t.error?.startsWith('403'));
+    const waiting = (await sharedOfType(d, ctx.token.id, 'fees')).filter((x) => Date.parse(x.expiresAt) > Date.now());
+    if (!shipmentsRefused && waiting.length) {
+      // stored by the collect task, which waits for the shipments and their items like Amazon's own fees report (the import values them)
+      return { kind: 'done', note: 'fees file shared by eStore Factory: Amazon not asked', spawn: [spawnFor(ctx, 'collectReport:FEES', { payload: { shared: true } })] };
+    }
+  }
   const req = await d.repos.fetch.ensureReport(ctx.task.runDate, ctx.token.id, type);
   const created = await createReport(ctx, d, type);
   if (created.status === 403 && type === 'FEES') return (await refused(ctx, d, 'shipments')) ?? { kind: 'done', note: '403 report refused' };
@@ -376,6 +498,22 @@ async function store(ctx: StageContext, d: StageDeps, type: ReportType, text: st
 }
 
 async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType): Promise<StageOutcome> {
+  if (type === 'FEES' && (ctx.task.payload as { shared?: boolean } | null)?.shared) {
+    const file = await sharedFeesText(ctx, d);
+    if (file) {
+      const problems = file.text.trim() === '' ? [] : await store(ctx, d, 'FEES', file.text);
+      const spawn = await unitsSoldSpawn(ctx, d);
+      const note = `fees file ${file.documentId} shared by eStore Factory: Amazon not asked`;
+      return { kind: 'done', note: problems.length ? `${note}; stored with problems: ${problems.join('; ')}` : note, spawn };
+    }
+    // the file is gone (expired, refused, download failed): Amazon is asked, and this task collects that report
+    const req = await d.repos.fetch.ensureReport(ctx.task.runDate, ctx.token.id, type);
+    const created = await createReport(ctx, d, type);
+    if (blank(created.data.reportId)) return { kind: 'failed', error: `shared fees file unusable; create ${AMAZON_REPORT[type]} answered ${created.status}` };
+    await d.repos.fetch.reportRequested(req.id, created.data.reportId, null);
+    await d.repos.fetch.updatePayload(ctx.task.id, null);
+    return { kind: 'later', at: later(d, d.firstCollectDelayMs), countAttempt: false, note: 'shared fees file unusable: Amazon asked' };
+  }
   const req = await d.repos.fetch.getReport(ctx.task.runDate, ctx.token.id, type);
   if (!req?.reportId) return { kind: 'failed', error: 'no requested report to collect' };
   const got = (await api<GetReportResponseViewModel>(ctx, d, 'GET', `${REPORTS}/${req.reportId}`, [], 'GetReportResponseViewModel')).data;
@@ -409,6 +547,7 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
   const gzip = !blank(doc.compressionAlgorithm) && doc.compressionAlgorithm === 'GZIP';
   const problems: string[] = [];
   let empty = true; // Amazon answers "no data for this seller" with an EMPTY document: nothing to store, and not an error
+  const keep = await ReportRowsWriter.open(ctx, d, type, req.reportId, got.reportDocumentId as string);
   if (type === 'LEDGER_DETAIL') {
     // the damaged-inventory store finds and updates existing rows, so a ledger can be stored piece by piece; a few big sellers' ledgers are
     // over 512 MB of text (more than one string can hold), so they are unpacked as a stream and only one piece is in memory at a time
@@ -420,21 +559,32 @@ async function collectReport(ctx: StageContext, d: StageDeps, type: ReportType):
       pieces++;
       chars += piece.length;
       problems.push(...(await store(ctx, d, type, piece)));
+      await keep?.add(piece); // after the claim writers, piece by piece
     }
     if (pieces > 1) d.log(`LEDGER_DETAIL ${ctx.token.sellerPartnerId}: ${pieces} pieces, ${Math.round(chars / 1_048_576)} MB, ${Math.round((Date.now() - started) / 1000)} s`);
   } else {
     const text = (gzip ? gunzipSync(bytes) : bytes).toString('utf8');
-    if (text.trim() !== '') { empty = false; problems.push(...(await store(ctx, d, type, text))); }
+    if (text.trim() !== '') { empty = false; problems.push(...(await store(ctx, d, type, text))); await keep?.add(text); }
   }
+  const kept = keep ? await keep.finish() : '';
   await d.repos.fetch.reportStored(req.id, problems.length ? problems.join('; ').slice(0, 2000) : null);
 
-  const spawn: NewTask[] = [];
-  if (type === 'FEES' && (await perProductSales(ctx, d))) {
-    const asins = await d.repos.feeProtector.getAllASINs(ctx.token.personId);
-    for (let i = 0; i * d.unitsSoldChunk < asins.length; i++) spawn.push(spawnFor(ctx, 'unitsSold', { chunk: String(i), payload: asins.slice(i * d.unitsSoldChunk, (i + 1) * d.unitsSoldChunk) }));
+  const spawn: NewTask[] = type === 'FEES' ? await unitsSoldSpawn(ctx, d) : [];
+  let compared = '';
+  if (type === 'FEES' && d.shared?.fees === 'compare') { // checked against the file eStore Factory shared; nothing written
+    const file = await sharedFeesText(ctx, d);
+    if (file) {
+      const own = gzip ? gunzipSync(bytes).toString('utf8') : bytes.toString('utf8');
+      const r = compareFees(file.text, own);
+      const line = `fees compare ${file.documentId}: ${r.both} SKUs in both, ${r.onlyShared} only in shared, ${r.onlyOwn} only in Refunzo, ${r.feeDiffer} fees differ${r.sample.length ? ` (${r.sample.join('; ')})` : ''}`;
+      d.log(`${ctx.token.id} ${line}`);
+      compared = line;
+    }
   }
-  if (problems.length) return { kind: 'done', note: `stored with problems: ${problems.join('; ')}`, spawn };
-  return empty ? { kind: 'done', note: 'empty report: Amazon has no data for this period', spawn } : { kind: 'done', spawn };
+  const told = empty ? '' : await announceReport(ctx, d, type, req.reportId, got.reportDocumentId as string);
+  const withCompare = (note?: string) => [note, compared, told, kept].filter(Boolean).join(' | ') || undefined;
+  if (problems.length) return { kind: 'done', note: withCompare(`stored with problems: ${problems.join('; ')}`), spawn };
+  return empty ? { kind: 'done', note: withCompare('empty report: Amazon has no data for this period'), spawn } : { kind: 'done', note: withCompare(), spawn };
 }
 
 // ------------------------------------------------------------------ step 6 (one group of ASINs)
@@ -467,6 +617,11 @@ async function salesSync(ctx: StageContext, d: StageDeps): Promise<StageOutcome>
   if (!salesChannelOf(ctx.token.region)) return { kind: 'done', note: `per-product sales numbers: no sales channel known for region "${ctx.token.region}"` };
   const cfg = d.sales!;
   const w = salesWindow(ctx.task.runDate);
+  const sharedMode = d.shared?.mode ?? 'own';
+  // shared: the files eStore Factory already fetched are saved first; Amazon is then asked only for the days still missing
+  // (the 12-month history, days no file covered). A file whose download failed is tried again later by its own task.
+  let fromFiles: SharedFilesResult | null = null;
+  if (sharedMode === 'shared') fromFiles = await useSharedOrderFiles(ctx, d);
   const fetched = await d.repos.fetch.salesFetchedDays(ctx.token.id, w.from, w.last);
   // how busy the seller is decides the days per report: the last 30 fetched days, else the per-product numbers already stored
   const recent = await d.repos.fetch.salesUnits(ctx.token.id, addDaysText(w.last, -29), w.last);
@@ -477,14 +632,161 @@ async function salesSync(ctx: StageContext, d: StageDeps): Promise<StageOutcome>
     for (const r of await d.repos.feeProtector.getAllByPersonId(ctx.token.personId)) seen.set(r.asin, r.unitsSold ?? 0);
     perDay = [...seen.values()].reduce((s, v) => s + v, 0) / 365;
   }
-  const ranges = planRanges({ windowFrom: w.from, yesterday: w.last, fetched, resyncDays: cfg.resyncDays, perReport: daysPerReport(perDay), cap: cfg.maxReports });
+  // a file saved this run already brought the recent days up to date: no re-fetch of them from Amazon
+  const resyncDays = fromFiles && fromFiles.savedDays > 0 ? 0 : cfg.resyncDays;
+  const ranges = planRanges({ windowFrom: w.from, yesterday: w.last, fetched, resyncDays, perReport: daysPerReport(perDay), cap: cfg.maxReports });
   const spawn = ranges.map((r, i) => spawnFor(ctx, 'requestReport:ORDERS', { chunk: rangeChunk(r), ...(i >= ORDERS_BURST ? { notBefore: later(d, (i - ORDERS_BURST + 1) * ORDERS_SPACING_MS) } : {}) }));
   const total = daysBetween(w.from, w.last).length;
-  return { kind: 'done', note: `${ranges.length} orders reports of up to ${daysPerReport(perDay)} days (${fetched.size} of ${total} days fetched before)`, spawn };
+  if (sharedMode === 'compare') spawn.push(spawnFor(ctx, 'sharedOrders'));
+  if (fromFiles?.retry) spawn.push(spawnFor(ctx, 'sharedOrders', { notBefore: later(d, SHARED_RETRY_MS) }));
+  const shared = fromFiles ? `; shared files: ${fromFiles.notes.join(' | ') || 'none waiting, Amazon asked'}` : '';
+  return { kind: 'done', note: `${ranges.length} orders reports of up to ${daysPerReport(perDay)} days (${fetched.size} of ${total} days fetched before)${shared}`, spawn };
+}
+
+/** The waiting files of one type for a connection (a file stored before types existed is an orders file). */
+async function sharedOfType(d: StageDeps, tokenId: string, type: 'orders' | 'fees') {
+  if (!d.shared) return [];
+  return (await d.shared.store.sharedFor(tokenId)).filter((x) => (x.type ?? 'orders') === type);
+}
+
+/**
+ * The newest waiting fees file's text, or null (none, expired, or the download failed: the caller then asks Amazon as before).
+ * Every fees file of the connection is dropped once one was read or found gone, so an older file is never used later.
+ */
+async function sharedFeesText(ctx: StageContext, d: StageDeps): Promise<{ text: string; documentId: string } | null> {
+  const sh = d.shared;
+  if (!sh) return null;
+  const docs = await sharedOfType(d, ctx.token.id, 'fees');
+  const live = docs.filter((x) => Date.parse(x.expiresAt) > Date.now());
+  for (const x of docs) if (!live.includes(x)) await sh.store.dropShared(ctx.token.id, x.documentId);
+  const doc = live[live.length - 1];
+  if (!doc) return null;
+  try {
+    const bytes = await d.http.getBytes(`${sh.baseUrl}${doc.path}`, { Authorization: `Bearer ${doc.token}` });
+    for (const x of live) await sh.store.dropShared(ctx.token.id, x.documentId);
+    return { text: (doc.gzip ? gunzipSync(bytes) : bytes).toString('utf8'), documentId: doc.documentId };
+  } catch (e) {
+    if (goneStatus(e)) await sh.store.dropShared(ctx.token.id, doc.documentId);
+    d.log(`shared fees ${ctx.token.id} ${doc.documentId}: download failed (${errText(e)})`);
+    return null;
+  }
+}
+
+/** SKUs and fee totals (estimated-fee-total) of two fee estimate files. */
+export function compareFees(shared: string, own: string): { both: number; onlyShared: number; onlyOwn: number; feeDiffer: number; sample: string[] } {
+  const read = (text: string) => {
+    const lines = text.split(/\r?\n/).filter((l) => l.trim() !== '');
+    const head = (lines[0] ?? '').split('\t').map((h) => h.trim().toLowerCase());
+    const sku = head.indexOf('sku'), fee = head.indexOf('estimated-fee-total');
+    const out = new Map<string, string>();
+    if (sku < 0) return out;
+    for (const l of lines.slice(1)) { const c = l.split('\t'); if (c[sku]) out.set(c[sku]!.trim(), fee >= 0 ? (c[fee] ?? '').trim() : ''); }
+    return out;
+  };
+  const a = read(shared), b = read(own);
+  const r = { both: 0, onlyShared: 0, onlyOwn: 0, feeDiffer: 0, sample: [] as string[] };
+  for (const [k, v] of a) {
+    if (!b.has(k)) { r.onlyShared++; if (r.sample.length < 5) r.sample.push(`${k} only in shared`); continue; }
+    r.both++;
+    const x = Number(v), y = Number(b.get(k));
+    if (v !== b.get(k) && !(Number.isFinite(x) && Number.isFinite(y) && Math.abs(x - y) < 0.005)) { r.feeDiffer++; if (r.sample.length < 5) r.sample.push(`${k} fee shared ${v || '-'} own ${b.get(k) || '-'}`); }
+  }
+  for (const k of b.keys()) if (!a.has(k)) { r.onlyOwn++; if (r.sample.length < 5) r.sample.push(`${k} only in Refunzo`); }
+  return r;
+}
+
+/** The unitsSold chunks a stored FEES report starts (per-product sales). */
+async function unitsSoldSpawn(ctx: StageContext, d: StageDeps): Promise<NewTask[]> {
+  const spawn: NewTask[] = [];
+  if (!(await perProductSales(ctx, d))) return spawn;
+  const asins = await d.repos.feeProtector.getAllASINs(ctx.token.personId);
+  for (let i = 0; i * d.unitsSoldChunk < asins.length; i++) spawn.push(spawnFor(ctx, 'unitsSold', { chunk: String(i), payload: asins.slice(i * d.unitsSoldChunk, (i + 1) * d.unitsSoldChunk) }));
+  return spawn;
+}
+
+/** Retry a shared file whose download failed for a reason that may pass (not 401 / 404 / 410). */
+const SHARED_RETRY_MS = 30 * 60_000;
+const goneStatus = (e: unknown) => /status code does not indicate success: (401|403|404|410)\b/.test(errText(e));
+
+/** When eStore Factory stored the file: the first 4 bytes of its id (a MongoDB ObjectId) are the second it was made. */
+export function sharedFileMadeAt(documentId: string): Date | null {
+  const secs = Number.parseInt(documentId.slice(0, 8), 16);
+  return Number.isFinite(secs) && secs > 0 ? new Date(secs * 1000) : null;
+}
+
+/** Days a shared file may write: not fetched yet, or fetched before the file was made (an older file never overwrites newer numbers). */
+export function daysOlderThan(days: string[], fetchedAt: Map<string, Date | null>, madeAt: Date | null): string[] {
+  if (!madeAt) return days.filter((x) => !fetchedAt.has(x));
+  return days.filter((x) => {
+    if (!fetchedAt.has(x)) return true;
+    const at = fetchedAt.get(x);
+    return !at || at.getTime() < madeAt.getTime();
+  });
+}
+
+interface SharedFilesResult { notes: string[]; retry: number; savedDays: number }
+
+/**
+ * The orders files eStore Factory shared with this connection (esf/sharedDocuments.ts), oldest first. compare: each file's whole days
+ * already stored by Refunzo's own fetch are compared ASIN by ASIN (written nowhere, the result is the note); shared: its whole days in
+ * the window are saved as the orders report would have saved them, except days Refunzo fetched itself after the file was made.
+ * A used, expired or refused file is forgotten; a download that may pass is counted in `retry` and the file kept.
+ */
+async function useSharedOrderFiles(ctx: StageContext, d: StageDeps): Promise<SharedFilesResult> {
+  const sh = d.shared!;
+  const w = salesWindow(ctx.task.runDate);
+  const out: SharedFilesResult = { notes: [], retry: 0, savedDays: 0 };
+  for (const doc of await sharedOfType(d, ctx.token.id, 'orders')) {
+    if (Date.parse(doc.expiresAt) <= Date.now()) { await sh.store.dropShared(ctx.token.id, doc.documentId); out.notes.push(`${doc.documentId}: expired`); continue; }
+    let bytes: Buffer;
+    try {
+      bytes = await d.http.getBytes(`${sh.baseUrl}${doc.path}`, { Authorization: `Bearer ${doc.token}` });
+    } catch (e) {
+      if (goneStatus(e)) { await sh.store.dropShared(ctx.token.id, doc.documentId); out.notes.push(`${doc.documentId}: ${errText(e)}`); } else { out.retry++; out.notes.push(`${doc.documentId}: download failed (${errText(e)})`); }
+      continue;
+    }
+    const zone = orderDayZone(ctx.token.region);
+    const parsed = parseOrders((doc.gzip ? gunzipSync(bytes) : bytes).toString('utf8'), salesChannelsOf(ctx.token.region), zone);
+    const days = fullDaysIn(doc.from, doc.to, zone).filter((x) => x >= w.from && x <= w.last);
+    if (days.length === 0) out.notes.push(`${doc.documentId}: no whole day in the window`);
+    else if (parsed.lines === 0) out.notes.push(`${doc.documentId}: empty file, nothing ${sh.mode === 'compare' ? 'compared' : 'saved'}`);
+    else if (sh.mode === 'compare') {
+      const [first, last] = [days[0]!, days[days.length - 1]!];
+      const fetched = await d.repos.fetch.salesFetchedDays(ctx.token.id, first, last);
+      const checked = days.filter((x) => fetched.has(x));
+      const r = compareDays(parsed.days, await d.repos.fetch.salesByDay(ctx.token.id, first, last), checked);
+      const sample = r.differ.slice(0, 5).map((x) => `${x.day} ${x.asin} shared ${x.shared} own ${x.own}`).join('; ');
+      out.notes.push(`${doc.documentId}: ${checked.length} days compared, ${r.same} same, ${checked.length - r.same} differ${sample ? ` (${sample})` : ''}`);
+      if (r.differ.length) d.log(`shared orders compare ${ctx.token.id} ${doc.documentId}: ${r.differ.length} differences, e.g. ${sample}`);
+    } else {
+      const [first, last] = [days[0]!, days[days.length - 1]!];
+      const madeAt = sharedFileMadeAt(doc.documentId);
+      const write = daysOlderThan(days, await d.repos.fetch.salesFetchedAt(ctx.token.id, first, last), madeAt);
+      if (write.length) await d.repos.fetch.salesReplaceDays(ctx.token.id, first, last, parsed.days, write, madeAt ?? undefined);
+      out.savedDays += write.length;
+      const kept = days.length - write.length;
+      out.notes.push(`${doc.documentId}: ${write.length} days saved (${parsed.units} units in the file)${kept ? `, ${kept} fetched by Refunzo after the file was made kept` : ''}`);
+    }
+    await sh.store.dropShared(ctx.token.id, doc.documentId);
+  }
+  return out;
+}
+
+/** The shared orders files on their own: compare mode after Refunzo's own reports, or a shared file whose download failed, again. */
+async function sharedOrders(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
+  const sh = d.shared;
+  if (!sh || sh.mode === 'own') return { kind: 'done', note: 'shared orders files not used' };
+  const r = await useSharedOrderFiles(ctx, d);
+  const note = r.notes.join(' | ') || 'no shared orders file';
+  if (r.retry && ctx.task.attempts < MAX_ATTEMPTS) return { kind: 'later', at: later(d, SHARED_RETRY_MS), countAttempt: true, note };
+  return { kind: 'done', note };
 }
 
 async function createOrdersReport(ctx: StageContext, d: StageDeps, r: { from: string; to: string }) {
-  const body = newCreateReportViewModel({ reportOptions: null, reportType: ORDERS_REPORT, dataStartTime: `${r.from}T00:00:00+00:00`, dataEndTime: `${r.to}T23:59:59+00:00`, marketplaceIds: [ctx.region.marketPlaceId] });
+  const zone = orderDayZone(ctx.token.region);
+  const start = new Date(dayStartIn(r.from, zone)).toISOString();
+  const end = new Date(dayStartIn(addDaysText(r.to, 1), zone) - 1000).toISOString();
+  const body = newCreateReportViewModel({ reportOptions: null, reportType: ORDERS_REPORT, dataStartTime: start, dataEndTime: end, marketplaceIds: [ctx.region.marketPlaceId] });
   return api<CreateReportResponseViewModel>(ctx, d, 'POST', REPORTS, [], 'CreateReportResponseViewModel', body);
 }
 
@@ -531,7 +833,7 @@ async function collectOrders(ctx: StageContext, d: StageDeps): Promise<StageOutc
   if (blank(doc.url)) return { kind: 'failed', error: 'orders report document has no download address' };
   const bytes = await d.http.getBytes(doc.url as string);
   const text = (!blank(doc.compressionAlgorithm) && doc.compressionAlgorithm === 'GZIP' ? gunzipSync(bytes) : bytes).toString('utf8');
-  const parsed = parseOrders(text, salesChannelsOf(ctx.token.region));
+  const parsed = parseOrders(text, salesChannelsOf(ctx.token.region), orderDayZone(ctx.token.region));
   // Amazon sometimes builds this report empty (no document, or only a header) for days that do have orders (SellerQI saw it): a seller that sold in the
   // week before OR after the range gets another try. The catch-up runs newest first, so the days after are the ones already fetched.
   if (parsed.lines === 0 && p.requests < MAX_ATTEMPTS) {

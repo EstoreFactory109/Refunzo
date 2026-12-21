@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   newBackendDamagedInventory, newBackendDisposedInventory, newBackendFees, newBackendLostInventory, newBackendMissingInventory, newBackendShipments, newBackendUnderpaid,
-  newPersonTokens, newReports,
+  newPersons, newPersonTokens, newReports,
 } from '../../src/db/schema/entities.js';
 import { newDashboardDataRequestModel } from '../../src/models/viewModels.js';
 import { FormatError } from '../../src/common/dotnetParse.js';
@@ -36,6 +36,19 @@ describe.skipIf(!TEST_MYSQL_URL)('ReportsRepository (real MySQL)', () => {
       expect(rows[0].ReportData).toMatch(/^imageupload\/[0-9a-f]{32}\.csv$/);
       const file = k.images.saved.get(rows[0].ReportData.split('/')[1]);
       expect(file!.toString('utf8')).toBe(['case-id\tamount-total\tquantity-reimbursed-total\tx', 'CASE-1\t10.5\t2\ta', 'CASE-2\t 4 \t1\tb', 'CASE-1\t\t\tf'].join(NL) + NL);
+    });
+
+    it('a person who was data-only is billed only for reimbursements approved from the day they started Refunzo', async () => {
+      await k.repos.persons.insert(newPersons({ id: P, name: 'Was data-only', email: 'd@example.com', password: Buffer.from('x'), isClient: 1, dataOnlyEndedAt: new Date('2026-01-15T00:00:00Z') }), P);
+      await k.repos.backendShipments.insert(newBackendShipments({ id: uid(), personId: P, personTokenId: TOK, shipmentId: 'S', caseId: 'CASE-1' }), P);
+      const data = ['approval-date\tcase-id\tamount-total\tquantity-reimbursed-total',
+        '2026-01-10T09:00:00+00:00\tCASE-1\t50\t5',
+        '2026-01-15T00:00:00+00:00\tCASE-1\t10\t1',
+        '2026-01-20T12:00:00+00:00\tCASE-1\t4\t2',
+        'not a date\tCASE-1\t99\t9'].join(NL);
+      await k.repos.reports.storeFBAReimbursementsReportData(data, start, end, token());
+      const rows = await raw('SELECT * FROM Reports');
+      expect(rows[0]).toMatchObject({ TotalReimbursedAmount: 14, TotalInventoryReimbursed: 3 });
     });
 
     it('missing columns throw; an empty file returns without a row; a non-numeric amount throws even on non-matching rows', async () => {

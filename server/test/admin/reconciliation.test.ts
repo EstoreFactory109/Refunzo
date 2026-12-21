@@ -3,6 +3,7 @@ import { TEST_MYSQL_URL } from '../db/testDb.js';
 import * as E from '../../src/db/schema/entities.js';
 import { createKit, uid, type Kit } from '../repositories/kit.js';
 import { ADMIN_BASE, makeApps, type Apps } from './harness.js';
+import { newPersons } from '../../src/db/schema/entities.js';
 
 interface Type {
   path: string; idKey: string; updateIdKey: string; label: 'ASIN' | 'FnSKU'; table: keyof typeof import('../../src/db/schema/meta.js').tableMeta;
@@ -65,6 +66,16 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: reconciliation grids (Lost / Damage
       const row = list.find((r) => r[ty.idKey] === a)!;
       expect(row).toMatchObject({ personId: p1, expectedAmount: 12.35, reimbursedAmount: 1, caseId: null, caseStatus: null, highlightColor: 0, ...ty.gridExtra });
       expect(row.personTokenId).toBeTruthy();
+    });
+
+    it('a data-only person (eStore Factory fetches only, never started Refunzo) is not listed', async () => {
+      const client = uid(), dataOnly = uid();
+      await k.repos.persons.insert(newPersons({ id: dataOnly, name: 'D', email: `${dataOnly}@example.com`, password: Buffer.from('x'), dataOnly: true }), dataOnly);
+      const a = await put(ty, client);
+      await put(ty, dataOnly);
+      const { agent } = await x.loginAdmin();
+      const list = (await agent.get(`${P}/grid/view/model`).expect(200)).body as Record<string, unknown>[];
+      expect(list.map((r) => r[ty.idKey])).toEqual([a]);
     });
 
     it('update/case/information: stores the case, stamps the admin and tells the client; wording follows the status', async () => {

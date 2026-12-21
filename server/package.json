@@ -24,7 +24,8 @@
     "rehash:passwords": "tsx --env-file-if-exists=.env scripts/rehash-passwords.ts",
     "audit:data": "tsx --env-file-if-exists=.env scripts/audit-data.ts",
     "cache:flush": "tsx --env-file-if-exists=.env scripts/cache-flush.ts",
-    "report:monthly": "tsx --env-file-if-exists=.env src/monthlyReportCli.ts"
+    "report:monthly": "tsx --env-file-if-exists=.env src/monthlyReportCli.ts",
+    "esf:pause-inactive": "tsx --env-file-if-exists=.env src/esfPauseInactiveCli.ts"
   },
   "dependencies": {
     "@aws-sdk/client-secrets-manager": "^3.1171.0",

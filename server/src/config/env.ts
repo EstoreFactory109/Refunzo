@@ -89,6 +89,10 @@ const schema = z.object({
   ESF_SHARED_LOGIN: bool.default(false),
   /** true (with ESF_BASE_URL set): new accounts are created on eStore Factory; account/create answers 403 SELF_SERVE_CLOSED. */
   ESF_SELF_SERVE_CLOSED: bool.default(false),
+  /** Tell eStore Factory (SellerQI) about each ledger / reimbursement report fetched, so it reads it instead of asking Amazon (central fetch). */
+  ESF_SHARE_REFUNDS: bool.default(false),
+  /** Central fetch step 2: keep the raw ledger / reimbursement lines for eStore Factory-linked people (EsfReportSets/Rows, migration 013). */
+  ESF_KEEP_REPORT_ROWS: bool.default(false),
   /** Optional: the Refunzo admin (BackendPersons.Id, IsAdmin = 1) that eStore Factory's admin opens when the e-mails differ; empty = same e-mail. */
   ESF_ADMIN_PERSON_ID: z.string().default(''),
 
@@ -133,6 +137,15 @@ const schema = z.object({
   FETCH_SALES_SOURCE: z.enum(['perAsin', 'shadow', 'orders']).default('perAsin'),
   /** PersonTokenIds (comma separated) the orders report is used for; empty = every seller */
   FETCH_SALES_PILOT: z.string().default(''),
+  /**
+   * The orders report eStore Factory (SellerQI) already fetched and shares (POST /internal/v1/data/documents), used only when FETCH_SALES_SOURCE
+   * is shadow or orders: own = ignore it (today); compare = keep asking Amazon and compare it with what was stored, day by day and ASIN (task note);
+   * shared = save it instead of asking Amazon (falls back to asking Amazon when no shared file is waiting).
+   */
+  ESF_SHARED_ORDERS: z.enum(['own', 'compare', 'shared']).default('own'),
+  // fee estimate files (GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA) eStore Factory shares: own = not used, compare = checked against Refunzo's
+  // own FEES report, shared = stored instead of asking Amazon
+  ESF_SHARED_FEES: z.enum(['own', 'compare', 'shared']).default('own'),
   CLIENT_DIST_DIR: z.string().default(''),
   /** Signs the admin session cookie; empty = SESSION_SECRET. */
   ADMIN_SESSION_SECRET: z.string().default(''),

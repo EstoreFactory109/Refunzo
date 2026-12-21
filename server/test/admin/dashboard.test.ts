@@ -3,6 +3,7 @@ import { TEST_MYSQL_URL } from '../db/testDb.js';
 import * as E from '../../src/db/schema/entities.js';
 import { createKit, uid, type Kit } from '../repositories/kit.js';
 import { ADMIN_BASE, makeApps, type Apps } from './harness.js';
+import { newPersons } from '../../src/db/schema/entities.js';
 
 const D = `${ADMIN_BASE}/Dashboard/data`;
 const range = { startDate: '2026-03-01T00:00:00', endDate: '2026-04-30T23:59:00' };
@@ -103,6 +104,16 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
     const d = await ask({ startDate: '2025-11-15T00:00:00', endDate: '2026-02-01T00:00:00' });
     expect(d.chartLables).toEqual(['Nov, 2025', 'Dec, 2025', 'Jan, 2026', 'Feb, 2026']);
     expect(d.chartDataPoints).toEqual([0, 0, 0, 0]);
+  });
+
+  it('a data-only person is left out of every total, even asked for by id', async () => {
+    const C = uid(), C1 = uid();
+    await k.repos.persons.insert(newPersons({ id: C, name: 'D', email: `${C}@example.com`, password: Buffer.from('x'), dataOnly: true }), C);
+    await put('backendShipments', (o) => E.newBackendShipments(o), C, C1, { expected: 500, reimbursed: 400, caseId: 'D1', status: 'Open', saved: '2026-03-12T10:00:00Z' });
+    const all = await ask({ personId: null, personTokenId: null });
+    expect(all.expectedRefund).toMatchObject({ shipments: 10, total: 123 });
+    expect(all).toMatchObject({ openCases: 4, totalReimbursements: 58, totalCases: 4 });
+    expect(await ask({ personId: C, personTokenId: C1 })).toMatchObject({ expectedRefund: { total: 0 }, openCases: 0, totalReimbursements: 0, totalCases: 0 });
   });
 
   it('a malformed request is a 400', async () => {

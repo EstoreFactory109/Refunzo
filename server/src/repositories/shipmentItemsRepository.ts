@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { newGuid } from '../common/guid.js';
 import { guidEq } from '../common/guid.js';
 import { CommonRepository } from '../db/commonRepository.js';
@@ -12,6 +12,16 @@ import type { RepoDeps } from './support.js';
 export class ShipmentItemsRepository extends CommonRepository<ShipmentItems> {
   constructor(deps: RepoDeps) {
     super(deps.db, shipmentItems, tableMeta.shipmentItems, { now: deps.now });
+  }
+
+  /** A person's active items of these shipments (central fetch: eStore Factory reads them instead of asking Amazon). Read only. */
+  async itemsForShipments(personId: string, shipmentIds: readonly string[]): Promise<ShipmentItems[]> {
+    if (!shipmentIds.length) return [];
+    const wanted = new Set(shipmentIds);
+    return this.get(
+      (s) => guidEq(s.personId, personId) && s.isActive === true && wanted.has(s.shipmentId ?? ''),
+      and(eq(shipmentItems.personId, personId.toLowerCase()), eq(shipmentItems.isActive, true), inArray(shipmentItems.shipmentId, [...wanted])),
+    );
   }
 
   async getShipmentItemById(shipmentItemId: string): Promise<ShipmentItemViewModel | null> {

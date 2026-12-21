@@ -48,6 +48,7 @@ export function authenticationRoutes(d: AppDeps): Router {
     let client = null;
     if (!guidEq(personId, ZERO_GUID)) {
       await d.repos.personTokens.storeToken(personId, region, tokens.refreshToken, tokens.accessToken, vm.sellingPartnerId);
+      await d.repos.persons.resumeFetch(personId); // a reconnect lifts the one-time cleanup's pause
       client = await d.repos.persons.getPersonById(personId);
     }
     setString(s, 'AuthenticationToken', tokens.accessToken);
@@ -103,7 +104,9 @@ export function authenticationRoutes(d: AppDeps): Router {
     await enforce(d.limiter, `login:${ctx.req.ip}:${String(vm.email ?? '').toLowerCase()}`, LIMITS.login);
     // AuthenticationService.PerformLogin
     let result = newLoginResultViewModel();
-    const person = await d.repos.persons.performLogin(vm);
+    const found = await d.repos.persons.performLogin(vm);
+    // A data-only person (eStore Factory fetches for them; they never started Refunzo) has no Refunzo sign-in: same answer as a wrong password
+    const person = found?.dataOnly ? null : found;
     // A customer eStore Factory took over signs in there (checked after the password, so this never tells whether an e-mail exists)
     if (person?.sfUserId && d.esf?.platform.sharedLogin) {
       throw new HttpError(409, 'Sign in on eStore Factory.', undefined, { code: 'USE_ESF_SIGN_IN', message: 'Your Refunzo account is now part of eStore Factory. Please sign in there.', url: d.esf.platform.signInUrl });
@@ -198,6 +201,7 @@ export function authenticationRoutes(d: AppDeps): Router {
     });
     if (!guidEq(vm.personId, ZERO_GUID)) {
       await d.repos.personTokens.storeToken(vm.personId, vm.region, tokens.refreshToken, tokens.accessToken, vm.sellingPartnerId);
+      await d.repos.persons.resumeFetch(vm.personId);
     }
     return ZERO_GUID;
   }));
@@ -218,6 +222,8 @@ export function authenticationRoutes(d: AppDeps): Router {
       const p = await d.repos.persons.sendForgotPasswordEmail(email);
       // an eStore Factory customer resets their password there: no Refunzo code (same answer as an unknown e-mail)
       if (p?.sfUserId && d.esf?.platform.sharedLogin) return false;
+      // a data-only person never gets a Refunzo password (same answer as an unknown e-mail), whatever the shared-login setting
+      if (p?.dataOnly) return false;
       if (p) {
         const otp = randomOtp();
         await d.otp.store('reset', email, otp, 10 * 60_000);

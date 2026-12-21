@@ -22,6 +22,9 @@ export interface PersonTokenWithPersonName extends PersonTokens {
  */
 const daysSinceCreated = sql`DATEDIFF(UTC_TIMESTAMP(), ${personTokens.createdOn})`;
 
+/** The token's person is not paused by the one-time cleanup (Persons.FetchPausedAt); a token without a person row stays in. */
+const notPaused = sql`NOT EXISTS (SELECT 1 FROM Persons pp WHERE pp.Id = ${personTokens.personId} AND pp.FetchPausedAt IS NOT NULL)`;
+
 /** PersonTokenDatabase */
 export class PersonTokensRepository extends CommonRepository<PersonTokens> {
   constructor(private readonly deps: RepoDeps) {
@@ -85,7 +88,8 @@ export class PersonTokensRepository extends CommonRepository<PersonTokens> {
       .select({ t: personTokens })
       .from(personTokens)
       .innerJoin(persons, eq(personTokens.personId, persons.id))
-      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, false), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`), eq(persons.isClient, 1)))
+      // a person the one-time cleanup paused (FetchPausedAt) is not fetched and gets no weekly summary until they reconnect
+      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, false), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`), eq(persons.isClient, 1), isNull(persons.fetchPausedAt)))
       .orderBy(desc(personTokens.createdOn), asc(personTokens.id))
       .then((rows) => rows.map((r) => r.t as PersonTokens));
   }
@@ -98,7 +102,8 @@ export class PersonTokensRepository extends CommonRepository<PersonTokens> {
     return this.deps.db
       .select({ t: personTokens })
       .from(personTokens)
-      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, true), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`)))
+      // a paused person's tokens are not retried weekly (a retry is not a reconnect: it would not resume them either)
+      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, true), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`), notPaused))
       .orderBy(desc(personTokens.createdOn), asc(personTokens.id))
       .then((rows) => rows.map((r) => r.t as PersonTokens));
   }
@@ -112,7 +117,8 @@ export class PersonTokensRepository extends CommonRepository<PersonTokens> {
       .select({ t: personTokens, personName: persons.name })
       .from(personTokens)
       .innerJoin(persons, eq(personTokens.personId, persons.id))
-      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, true), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`)))
+      // data-only people (central fetch) are not clients: kept out of the mail (their tokens are still renewed)
+      .where(and(eq(personTokens.isActive, true), eq(personTokens.isInError, true), or(sql`${daysSinceCreated} >= 2`, sql`${daysSinceCreated} <= -2`), eq(persons.dataOnly, false), isNull(persons.fetchPausedAt)))
       .orderBy(desc(personTokens.createdOn), asc(personTokens.id));
     return rows.map((r) => ({ ...(r.t as PersonTokens), personName: r.personName }));
   }
@@ -130,6 +136,16 @@ export class PersonTokensRepository extends CommonRepository<PersonTokens> {
 
   async getTokensForPerson(personId: string): Promise<PersonTokens[]> {
     return this.get((p) => guidEq(p.personId, personId) && p.isActive === true, and(eq(personTokens.personId, personId.toLowerCase()), eq(personTokens.isActive, true)));
+  }
+
+  /** Switches off every active token of the person (the fetch skips inactive tokens); rows are kept. Returns how many. */
+  async deactivateForPerson(personId: string): Promise<number> {
+    const tokens = await this.getTokensForPerson(personId);
+    for (const t of tokens) {
+      t.isActive = false;
+      await this.update(t, personId);
+    }
+    return tokens.length;
   }
 
   async getTokensViewModelsForPerson(personId: string): Promise<PersonTokenViewModel[]> {
@@ -155,7 +171,7 @@ export class PersonTokensRepository extends CommonRepository<PersonTokens> {
       .select({ sellerPartnerId: personTokens.sellerPartnerId, sellerName: personTokens.sellerName, name: persons.name, email: persons.email, createdOn: persons.createdOn })
       .from(persons)
       .leftJoin(personTokens, eq(persons.id, personTokens.personId))
-      .where(or(isNull(personTokens.id), isNull(personTokens.sellerPartnerId)))
+      .where(and(or(isNull(personTokens.id), isNull(personTokens.sellerPartnerId)), eq(persons.dataOnly, false)))
       .orderBy(desc(persons.createdOn), asc(persons.id));
     return rows.map((r) => newNoSellerPartnerPersonViewModel({ sellerPartnerId: r.sellerPartnerId, sellerName: r.sellerName, name: r.name, email: r.email, createdOn: r.createdOn as Date }));
   }

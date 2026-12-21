@@ -7,7 +7,7 @@ import type { Repositories } from '../../repositories/index.js';
 import type { RepoDeps } from '../../repositories/support.js';
 import { newAdminShipmentGridFileViewModel, newAdminShipmentGridViewModel, type AdminShipmentGridViewModel } from '../models/viewModels.js';
 import type { AdminCoreRepos } from './index.js';
-import { SCOPE_ALL, inScope, scopeSql, type AdminScope } from '../scope.js';
+import { notDataOnlySql, SCOPE_ALL, inScope, scopeSql, type AdminScope } from '../scope.js';
 import { caseMessage } from '../caseNotification.js';
 
 const INVOICE = 'Invoices / Proof of Ownership';
@@ -26,7 +26,7 @@ export class AdminShipmentsRepository {
   async getGridViewModel(scope: AdminScope = SCOPE_ALL): Promise<AdminShipmentGridViewModel[]> {
     const regions = await this.repos.amazonRegions.getAllRegions();
     const rows = (await this.repos.backendShipments.get((s) => s.isActive === true,
-      and(eq(backendShipments.isActive, true), scopeSql(scope, backendShipments.personId, backendShipments.personTokenId)) as SQL))
+      and(eq(backendShipments.isActive, true), scopeSql(scope, backendShipments.personId, backendShipments.personTokenId), notDataOnlySql(backendShipments.personId)) as SQL))
       .filter((s) => inScope(scope, s.personId, s.personTokenId));
     rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const ids = [...new Set(rows.map((r) => r.shipmentId))];
