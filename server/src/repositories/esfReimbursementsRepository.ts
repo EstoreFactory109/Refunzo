@@ -1,3 +1,4 @@
+import { eventDaySql } from './claimDates.js';
 import { sql, type SQL } from 'drizzle-orm';
 import { dbNum, rawRows, type RepoDeps } from './support.js';
 
@@ -5,9 +6,9 @@ import { dbNum, rawRows, type RepoDeps } from './support.js';
  * SellerQI reads Refunzo's own findings for its reimbursement pages (esf/reimbursements.ts): per claim kind, the expected amount per day
  * and the claims themselves, for one person and one marketplace (Region code, e.g. USA). Read only.
  *
- * The window is the customer dashboard's: a claim counts on the day Refunzo created it (CreatedOn), and the money is
- * SUM(ExpectedAmount) of the active rows, any case status (reportsRepository.getDashboardViewModel). The claims listed are the ones
- * with something to claim (ExpectedAmount > 0).
+ * The window is the customer dashboard's: a claim counts on the day it happened (claimDates.ts; a claim with no day, an open balance,
+ * counts in every window), and the money is SUM(ExpectedAmount) of the active rows, any case status (reportsRepository.getDashboardViewModel).
+ * The claims listed are the ones with something to claim (ExpectedAmount > 0).
  */
 export const REIMBURSEMENT_KINDS = ['shipments', 'lost', 'damaged', 'disposed', 'missing', 'underpaid', 'fee'] as const;
 export type ReimbursementKind = (typeof REIMBURSEMENT_KINDS)[number];
@@ -35,11 +36,13 @@ const COLUMNS: Record<ReimbursementKind, string> = {
 
 export interface KindRead {
   /**
-   * Per created day (YYYY-MM-DD) inside the window: [SUM(ExpectedAmount) of every row (the customer dashboard's figure, negatives
-   * included), claims with ExpectedAmount > 0, SUM of those claims]; days without rows are absent.
+   * Per day the claim happened (YYYY-MM-DD, claimDates.ts) inside the window: [SUM(ExpectedAmount) of every row (the customer dashboard's
+   * figure, negatives included), claims with ExpectedAmount > 0, SUM of those claims]; days without rows are absent.
    */
   days: Record<string, [number, number, number]>;
-  /** The listed claims, newest first, at most `maxItems`. */
+  /** The same three figures for the claims with no day (lost, fees, a shipment whose name has no date): open balances, in every window. */
+  open: [number, number, number];
+  /** The listed claims, highest value first, at most `maxItems`; `EventDay` is null for an open balance. */
   items: Record<string, unknown>[];
   /** More claims than `maxItems` in the item window. */
   truncated: boolean;
@@ -59,24 +62,32 @@ export class EsfReimbursementsRepository {
   async readKind(kind: ReimbursementKind, personId: string, region: string, from: string, to: string, itemsFrom: string, maxItems: number): Promise<KindRead> {
     const table = t(TABLE[kind]);
     const base = sql`PersonId = ${personId.toLowerCase()} AND IsActive = 1 AND Region = ${region}`;
-    const window = (start: string) => sql`CreatedOn >= ${`${start} 00:00:00.000`} AND CreatedOn <= ${`${to} 23:59:59.999`}`;
+    // the day the claim happened (claimDates.ts); a claim without one is an open balance and is always read
+    const ev = eventDaySql(kind);
+    const day = ev ? sql`DATE_FORMAT(${ev}, '%Y-%m-%d')` : sql`NULL`;
+    const counts = (start: string) => (ev ? sql`((${ev}) IS NULL OR ((${ev}) >= ${start} AND (${ev}) <= ${to}))` : sql`1 = 1`);
     const [days, items] = await Promise.all([
       rawRows<{ d: unknown; v: unknown; n: unknown; p: unknown }>(this.deps.db, sql`
-        SELECT DATE_FORMAT(CreatedOn, '%Y-%m-%d') AS d, SUM(ExpectedAmount) AS v, SUM(ExpectedAmount > 0) AS n,
+        SELECT ${day} AS d, SUM(ExpectedAmount) AS v, SUM(ExpectedAmount > 0) AS n,
                COALESCE(SUM(CASE WHEN ExpectedAmount > 0 THEN ExpectedAmount END), 0) AS p
-        FROM ${table} WHERE ${base} AND ${window(from)} AND ExpectedAmount IS NOT NULL
-        GROUP BY DATE_FORMAT(CreatedOn, '%Y-%m-%d')`),
+        FROM ${table} WHERE ${base} AND ${counts(from)} AND ExpectedAmount IS NOT NULL
+        GROUP BY d`),
       maxItems > 0
         ? rawRows<Record<string, unknown>>(this.deps.db, sql`
-            SELECT Id, DATE_FORMAT(CreatedOn, '%Y-%m-%d') AS CreatedDay, ExpectedAmount, ReimbursedAmount, CaseId, CaseStatus, ${sql.raw(COLUMNS[kind])}
-            FROM ${table} WHERE ${base} AND ${window(itemsFrom)} AND ExpectedAmount > 0
-            ORDER BY CreatedOn DESC, ExpectedAmount DESC, Id
+            SELECT Id, ${day} AS EventDay, ExpectedAmount, ReimbursedAmount, CaseId, CaseStatus, ${sql.raw(COLUMNS[kind])}
+            FROM ${table} WHERE ${base} AND ${counts(itemsFrom)} AND ExpectedAmount > 0
+            ORDER BY ExpectedAmount DESC, Id
             LIMIT ${maxItems + 1}`)
         : Promise.resolve([]),
     ]);
     const byDay: Record<string, [number, number, number]> = {};
-    for (const r of days) if (r.d) byDay[String(r.d)] = [dbNum(r.v), dbNum(r.n), dbNum(r.p)];
-    return { days: byDay, items: items.slice(0, maxItems), truncated: items.length > maxItems };
+    let open: [number, number, number] = [0, 0, 0];
+    for (const r of days) {
+      const figures: [number, number, number] = [dbNum(r.v), dbNum(r.n), dbNum(r.p)];
+      if (r.d === null || r.d === undefined) open = figures;
+      else byDay[String(r.d)] = figures;
+    }
+    return { days: byDay, open, items: items.slice(0, maxItems), truncated: items.length > maxItems };
   }
 
   /** Sales price, fees and per-unit reimbursement Refunzo used, by FnSKU (newest row of each), for the listed inventory claims. */

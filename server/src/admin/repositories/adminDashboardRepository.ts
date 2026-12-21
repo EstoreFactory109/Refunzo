@@ -6,6 +6,7 @@ import { tableMeta } from '../../db/schema/meta.js';
 import type { Repositories } from '../../repositories/index.js';
 import type { RepoDeps } from '../../repositories/support.js';
 import { allTableFigures } from '../../repositories/dashboardFigures.js';
+import { claimInWindow } from '../../repositories/claimDates.js';
 import { newAdminDashboardDataViewModel, type AdminDashboardDataViewModel, type AdminDashboardRequestViewModel } from '../models/viewModels.js';
 import type { AdminCoreRepos } from './index.js';
 import { notDataOnlyRawSql, SCOPE_ALL, scopeRawSql, type AdminScope } from '../scope.js';
@@ -51,7 +52,8 @@ export class AdminDashboardRepository {
     const base: SQL = sql`${baseRequested} AND ${scopeRawSql(scope, 'PersonTokenId')} AND ${notDataOnlyRawSql}`;
     const start = toMySqlDateTime(viewModel.startDate);
     const end = toMySqlDateTime(viewModel.endDate);
-    const created = sql`ExpectedAmount >= 0 AND CreatedOn >= ${start} AND CreatedOn <= ${end}`;
+    // expected refund: claims that happened inside the window plus open balances (claimDates.ts), as the customer dashboard
+    const created = (k: TableKey) => sql`ExpectedAmount >= 0 AND ${claimInWindow(k, start, end)}`;
     const saved = sql`CaseLastSavedOn IS NOT NULL AND CaseLastSavedOn >= ${start} AND CaseLastSavedOn <= ${end}`;
 
     const f = await allTableFigures(this.deps.db, T, base, created, saved); // every table at once (was 28 + 7 x months queries in a row)

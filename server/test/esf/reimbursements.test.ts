@@ -20,7 +20,7 @@ function repos(opts: {
 } = {}) {
   const asked: { kind: string; personId: string; region: string; from: string; to: string; itemsFrom: string; maxItems: number }[] = [];
   const priceAsks: string[][] = [];
-  const empty: KindRead = { days: {}, items: [], truncated: false };
+  const empty: KindRead = { days: {}, open: [0, 0, 0], items: [], truncated: false };
   const r = {
     amazonRegions: { getAllRegions: async () => [{ region: 'USA', marketPlaceId: US }, { region: 'GBR', marketPlaceId: UK }] },
     persons: { getBySfUserId: async () => (opts.person === undefined ? { id: 'p1', createdOn: null } : opts.person) },
@@ -56,10 +56,16 @@ describe('kindTotals', () => {
     expect(kindTotals({ '2026-12-02': [10.5, 2, 10.5], '2026-12-01': [-1, 0, 0], '2026-12-03': [0.25, 1, 0.25] })).toEqual({ total: 9.75, count: 3, claimTotal: 10.75 });
     expect(kindTotals({})).toEqual({ total: 0, count: 0, claimTotal: 0 });
   });
+  it('adds the open balances (claims with no day) too', () => {
+    expect(kindTotals({ '2026-12-02': [10, 1, 10] }, [5, 2, 6])).toEqual({ total: 15, count: 3, claimTotal: 16 });
+  });
 });
 
 describe('toSellerQiItem', () => {
-  const base = { Id: 'r1', CreatedDay: '2026-12-01', ExpectedAmount: '12.5', ReimbursedAmount: null, CaseId: ' 123 ', CaseStatus: 'Open', Currency: 'USD' };
+  const base = { Id: 'r1', EventDay: '2026-12-01', ExpectedAmount: '12.5', ReimbursedAmount: null, CaseId: ' 123 ', CaseStatus: 'Open', Currency: 'USD' };
+  it('an open balance (no day) has no date', () => {
+    expect(toSellerQiItem('lost', { ...base, EventDay: null, ASIN: 'B01', FnSKU: 'X1' })).toMatchObject({ id: 'r1', date: null });
+  });
   it('maps a shipment shortage', () => {
     expect(toSellerQiItem('shipments', { ...base, ShipmentId: 'FBA1', ShipmentName: 'Dec', ShippedQuantity: 10, LocatedQuantity: 8, DiscrepancyQuantity: 2 })).toEqual({
       id: 'r1', date: '2026-12-01', expectedAmount: 12.5, reimbursedAmount: 0, caseId: '123', caseStatus: 'Open', currency: 'USD',
@@ -85,15 +91,16 @@ describe('reimbursementsFor', () => {
   it('reads every kind for the marketplace, with totals, items and prices for inventory claims', async () => {
     const { r, asked, priceAsks } = repos({
       reads: {
-        lost: { days: { '2026-12-01': [10, 1, 10], '2026-12-02': [-4, 0, 0] }, items: [{ Id: 'a', CreatedDay: '2026-12-01', ExpectedAmount: 10, ASIN: 'B1', FnSKU: 'F1' }], truncated: false },
-        damaged: { days: { '2026-12-02': [5, 1, 5], '2026-12-03': [2.5, 1, 2.5] }, items: [{ Id: 'b', CreatedDay: '2026-12-03', ExpectedAmount: 2.5, FnSKU: 'F2' }, { Id: 'c', CreatedDay: '2026-12-02', ExpectedAmount: 5, FnSKU: 'F3' }], truncated: true },
+        lost: { days: {}, open: [6, 1, 10], items: [{ Id: 'a', EventDay: null, ExpectedAmount: 10, ASIN: 'B1', FnSKU: 'F1' }], truncated: false },
+        damaged: { days: { '2026-12-02': [5, 1, 5], '2026-12-03': [2.5, 1, 2.5] }, open: [0, 0, 0], items: [{ Id: 'b', EventDay: '2026-12-03', ExpectedAmount: 2.5, FnSKU: 'F2' }, { Id: 'c', EventDay: '2026-12-02', ExpectedAmount: 5, FnSKU: 'F3' }], truncated: true },
       },
     });
     const out = await reimbursementsFor(r, { sfUserId: SF, marketplaceId: US, from: '2026-11-21', to: '2026-12-21' }, () => NOW);
     expect(out).toMatchObject({ region: 'USA', from: '2026-11-21', to: '2026-12-21', itemsFrom: '2026-11-21', state: 'ready', amazon: 'ok' });
     expect(asked.map((a) => a.kind)).toEqual(['shipments', 'lost', 'damaged', 'disposed', 'missing', 'underpaid', 'fee']);
     expect(asked[0]).toMatchObject({ personId: 'p1', region: 'USA', maxItems: 5000 });
-    expect(out.kinds.lost).toMatchObject({ total: 6, count: 1, claimTotal: 10, truncated: false });
+    expect(out.kinds.lost).toMatchObject({ total: 6, count: 1, claimTotal: 10, open: [6, 1, 10], truncated: false });
+    expect(out.kinds.lost!.items[0]).toMatchObject({ id: 'a', date: null });
     expect(out.kinds.damaged).toMatchObject({ total: 7.5, count: 2, claimTotal: 7.5, truncated: true });
     expect(out.kinds.damaged!.items.map((i) => i.id)).toEqual(['b', 'c']);
     expect(priceAsks).toEqual([['F2', 'F3']]); // only damaged / disposed / missing claims need prices

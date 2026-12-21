@@ -42,7 +42,10 @@ export interface KindAnswer {
   total: number;
   count: number;
   claimTotal: number;
+  /** Per day the claim happened: [money incl. negatives, claims, claims money]. */
   days: Record<string, [number, number, number]>;
+  /** The same for claims with no day (lost, fees, an undated shipment): open balances, counted in every window. */
+  open: [number, number, number];
   items: Record<string, unknown>[];
   truncated: boolean;
 }
@@ -77,7 +80,7 @@ const dayText = (v: unknown): string => {
 
 const common = (r: Record<string, unknown>) => ({
   id: text(r.Id),
-  date: text(r.CreatedDay),
+  date: r.EventDay === null || r.EventDay === undefined ? null : text(r.EventDay), // the day it happened; null = open balance
   expectedAmount: num(r.ExpectedAmount),
   reimbursedAmount: num(r.ReimbursedAmount),
   caseId: text(r.CaseId),
@@ -128,11 +131,14 @@ export function toSellerQiItem(kind: ReimbursementKind, r: Record<string, unknow
   }
 }
 
-/** Pure: the money and the count of a kind from its per-day figures, added in day order. */
-export function kindTotals(days: Record<string, [number, number, number]>): { total: number; count: number; claimTotal: number } {
-  let total = 0;
-  let count = 0;
-  let claimTotal = 0;
+/** Pure: the money and the count of a kind from its open balances and per-day figures, added in day order. */
+export function kindTotals(
+  days: Record<string, [number, number, number]>,
+  open: [number, number, number] = [0, 0, 0],
+): { total: number; count: number; claimTotal: number } {
+  let total = open[0];
+  let count = open[1];
+  let claimTotal = open[2];
   for (const day of Object.keys(days).sort()) {
     const [v, n, p] = days[day]!;
     total += v;
@@ -184,7 +190,7 @@ export async function reimbursementsFor(
   const out: Partial<Record<ReimbursementKind, KindAnswer>> = {};
   kinds.forEach((k, i) => {
     const read: KindRead = reads[i]!;
-    out[k] = { ...kindTotals(read.days), days: read.days, items: read.items.map((r) => toSellerQiItem(k, r, prices)), truncated: read.truncated };
+    out[k] = { ...kindTotals(read.days, read.open), days: read.days, open: read.open, items: read.items.map((r) => toSellerQiItem(k, r, prices)), truncated: read.truncated };
   });
   return {
     marketplaceId: b.marketplaceId, region: market.region, ...window,
