@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Menu, Tooltip, type MenuProps } from 'antd';
 import { useDropdown } from '../lib/bootstrapBehaviour';
@@ -16,7 +16,8 @@ export interface NavItem { key: string; to: string; /** Keenicons name, e.g. "ki
 export interface NavSection { title: string; items: NavItem[]; group?: { icon: string } }
 export interface ShellUser { name: string; email?: string; /** a small tag under the name, e.g. "Admin" */ role?: { label: string; tone: 'red' | 'blue' } }
 export interface UserMenuItem { to: string; icon: string; label: string }
-export interface HeaderAction { to: string; label: string; icon: ReactNode }
+/** `to`: a page of this app; `href`: a page elsewhere (eStore Factory's account page), opened in the same tab. */
+export interface HeaderAction { to: string; label: string; icon: ReactNode; href?: string }
 
 export interface AppShellProps {
   sections: NavSection[];
@@ -32,8 +33,10 @@ export interface AppShellProps {
   userMenu: UserMenuItem[];
   /** round icon buttons on the right of the header (Bid-Bison: notifications bell, profile) */
   headerActions?: HeaderAction[];
-  /** anything else at the far right of the header (Refunzo: the eStore Factory tools menu) */
+  /** anything else in the header's icon row (Refunzo: the eStore Factory tools menu) */
   headerExtra?: ReactNode;
+  /** where headerExtra sits among headerActions (an index; none: after all of them) */
+  headerExtraAt?: number;
   /** where the footer's Support link goes (none: no link) */
   supportTo?: string;
   /** called with a menu item's address when the pointer or the keyboard reaches it, so that page's code can load before the click */
@@ -53,7 +56,7 @@ const readFolded = () => { try { return window.localStorage.getItem(FOLDED_KEY) 
  * a floating 70px header with the page title and round icon buttons, the page, and the footer. See docs/BIDBISON_UI_SPEC.md section 5.
  * It knows nothing about who is signed in or what the menu contains: the admin and the customer layout pass that in.
  */
-export function AppShell({ sections, searchEntries, active, brandTo, titleFor, user, userMenu, headerActions = [], headerExtra, supportTo, onPrefetch, children }: AppShellProps) {
+export function AppShell({ sections, searchEntries, active, brandTo, titleFor, user, userMenu, headerActions = [], headerExtra, headerExtraAt, supportTo, onPrefetch, children }: AppShellProps) {
   const { pathname } = useLocation();
   const menu = useDropdown<HTMLDivElement>();
   const [folded, setFolded] = useState(readFolded);
@@ -171,14 +174,19 @@ export function AppShell({ sections, searchEntries, active, brandTo, titleFor, u
               <h1 className="d-flex flex-column fw-bold fs-3 mb-0 me-4" style={{ textTransform: 'capitalize', color: 'var(--color-text-primary)' }}>{title}</h1>
             </div>
             <div className="d-flex align-items-center flex-shrink-0">
-              {headerActions.map((a) => (
-                <div key={a.to} className="d-flex align-items-center ms-3 ms-lg-4">
-                  <Tooltip title={a.label} placement="left">
-                    <Link to={a.to} aria-label={a.label} className="rf-header-btn">{a.icon}</Link>
-                  </Tooltip>
-                </div>
+              {headerActions.map((a, i) => (
+                <Fragment key={a.to}>
+                  {headerExtra && i === headerExtraAt && <div className="d-flex align-items-center ms-3 ms-lg-4">{headerExtra}</div>}
+                  <div className="d-flex align-items-center ms-3 ms-lg-4">
+                    <Tooltip title={a.label} placement="left">
+                      {a.href
+                        ? <a href={a.href} aria-label={a.label} className="rf-header-btn">{a.icon}</a>
+                        : <Link to={a.to} aria-label={a.label} className="rf-header-btn">{a.icon}</Link>}
+                    </Tooltip>
+                  </div>
+                </Fragment>
               ))}
-              {headerExtra && <div className="d-flex align-items-center ms-3 ms-lg-4">{headerExtra}</div>}
+              {headerExtra && !(headerExtraAt != null && headerExtraAt < headerActions.length) && <div className="d-flex align-items-center ms-3 ms-lg-4">{headerExtra}</div>}
             </div>
           </div>
         </header>

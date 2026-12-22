@@ -60,7 +60,9 @@ const titleFor = (pathname: string): string | undefined =>
 
 /** AuthLayout.razor: the shared shell with the customer menu, the header's notifications and profile buttons, and the customer user menu. `active` replaces the per-page `Layout.XActive = "active"` setters. */
 export function AuthLayout({ active, children }: { active?: NavKey | null; children: ReactNode }) {
-  const { userName } = useSession();
+  const { userName, esf } = useSession();
+  // An eStore Factory customer's profile is its account page (as in SellerQI and Bid Bison); Refunzo's own /profile stays for the others.
+  const accountHref = esf?.accountUrl ? `${esf.accountUrl.replace(/#.*$/, '')}#account` : undefined;
   return (
     <AppShell
       sections={SECTIONS} searchEntries={CUSTOMER_SEARCH} active={active} brandTo="/dashboard" titleFor={titleFor} supportTo="/tickets"
@@ -69,9 +71,11 @@ export function AuthLayout({ active, children }: { active?: NavKey | null; child
       userMenu={[{ to: '/profile', icon: 'ki-profile-circle', label: 'Profile' }, { to: '/help', icon: 'ki-question-2', label: 'Get Help' }, { to: '/logout', icon: 'ki-exit-right', label: 'Log out' }]}
       headerActions={[
         { to: '/notifications', label: 'Notifications', icon: <BellOutlined style={{ fontSize: 16 }} /> },
-        { to: '/profile', label: 'Profile', icon: <UserOutlined style={{ fontSize: 16 }} /> },
+        { to: '/profile', label: accountHref ? 'My account' : 'Profile', icon: <UserOutlined style={{ fontSize: 16 }} />, href: accountHref },
       ]}
+      // Notifications, our other tools, then the account: the order of SellerQI's and Bid Bison's bars.
       headerExtra={<OtherAppsMenu />}
+      headerExtraAt={1}
     >
       {children}
     </AppShell>
