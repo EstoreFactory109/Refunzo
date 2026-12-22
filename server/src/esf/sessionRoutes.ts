@@ -82,6 +82,47 @@ export function esfSessionRoutes(d: AppDeps): Router {
     res.json({ personId: person.id, name: person.name, email: person.email ?? '', tokenCount: tokens.length, loginSource: 'esf', esf: esfLinks(platform) });
   }) as RequestHandler);
 
+  /**
+   * One person everywhere: is the person in this Refunzo session still the one signed in on eStore Factory? The client asks when a tab
+   * comes back into view. Always 200 (a 401 would reset the client before it can act), { state }:
+   *   same       - the same person, or this session is not tied to eStore Factory (Refunzo-only people, no session)
+   *   switched   - someone else is signed in there: the client signs in again as them (POST /session)
+   *   no_session - no or expired esf_at: the client renews it there (refreshUrl) and asks again, with { end: true } if that failed
+   *   ended      - (only with end: true) still nobody signed in on eStore Factory: this session is ended, without rfz_signed_out,
+   *                so signing in on eStore Factory again signs them straight back in here
+   */
+  r.post('/check', (async (req, res) => {
+    const platform = d.esf?.platform;
+    const same = () => res.json({ state: 'same' });
+    if (!platform?.sharedLogin) return same();
+    const origin = req.get('origin');
+    if (origin && origin !== new URL(d.env.APP_PUBLIC_URL).origin) return fail(res, 403, 'ESF_FORBIDDEN_ORIGIN', 'Not allowed from this page.');
+    const personId = getString(sessionOf(req), 'PersonId');
+    if (!personId) return same();
+    const person = await d.repos.persons.getPersonById(personId);
+    if (!person?.sfUserId) return same();
+    let end = false;
+    try { end = Buffer.isBuffer(req.body) && req.body.length > 0 && JSON.parse(req.body.toString('utf8'))?.end === true; } catch { /* no body */ }
+
+    const token = cookieOf(req, ESF_COOKIE);
+    let sfUserId: string | null = null;
+    if (token) {
+      try {
+        sfUserId = (await platform.auth.verifyUserToken(token)).sub;
+      } catch (error) {
+        // eStore Factory unreachable: never end a session over it
+        if (error instanceof EsfAuthError && error.code === 'JWKS') return same();
+      }
+    }
+    if (!sfUserId) {
+      if (!end) return res.json({ state: 'no_session', ...esfLinks(platform) });
+      await new Promise<void>((done) => req.session.destroy(() => done()));
+      return res.json({ state: 'ended', ...esfLinks(platform) });
+    }
+    if (sfUserId.toLowerCase() === person.sfUserId.toLowerCase()) return same();
+    res.json({ state: 'switched' });
+  }) as RequestHandler);
+
   return r;
 }
 

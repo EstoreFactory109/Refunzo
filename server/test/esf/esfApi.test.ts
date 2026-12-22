@@ -343,6 +343,27 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory integration (real MySQL)', () =
       expect(String(back.headers['set-cookie'])).toMatch(/rfz_signed_out=;/);
     });
 
+    it('check tells whether eStore Factory still has the same person signed in', async () => {
+      await provision().expect(200);
+      const a = request.agent(app);
+      await a.post('/app/api/esf/session').set('Origin', ORIGIN).set('Cookie', `esf_at=${esf.user(SF)}`).expect(200);
+      const check = (cookie: string | null, end = false) => {
+        const r = a.post('/app/api/esf/check').set('Origin', ORIGIN);
+        if (cookie) r.set('Cookie', cookie);
+        return end ? r.set('Content-Type', 'application/json').send(JSON.stringify({ end: true })) : r.send();
+      };
+      expect((await check(`esf_at=${esf.user(SF)}`).expect(200)).body).toEqual({ state: 'same' });
+      expect((await check(`esf_at=${esf.user(SF2)}`).expect(200)).body).toEqual({ state: 'switched' });
+      expect((await check(null).expect(200)).body).toMatchObject({ state: 'no_session', refreshUrl: 'https://app.example.com/auth/refresh' });
+      await a.get('/app/api/authentication/session').expect(200); // asking alone ends nothing
+      const ended = await check(null, true).expect(200);
+      expect(ended.body.state).toBe('ended');
+      expect(String(ended.headers['set-cookie'] ?? '')).not.toContain('rfz_signed_out=1');
+      await a.get('/app/api/authentication/session').expect(401);
+      // no session: nothing to compare
+      expect((await check(`esf_at=${esf.user(SF2)}`).expect(200)).body).toEqual({ state: 'same' });
+    });
+
     it('people eStore Factory bills keep their card there: the old $0.50 card flow answers 409', async () => {
       await provision().expect(200);
       const a = request.agent(app);

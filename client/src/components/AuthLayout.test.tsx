@@ -59,6 +59,28 @@ describe('AuthShell / AuthLayout (customer frame)', () => {
     expect(within(menu).getByRole('menuitem', { name: /Log out/ })).toHaveAttribute('href', '/logout');
   });
 
+  it('header order: notifications, then the account; the account is Refunzo\'s profile without eStore Factory', () => {
+    renderShell();
+    const header = document.getElementById('kt_header')!;
+    expect(within(header).getAllByRole('link').map((l) => l.getAttribute('aria-label'))).toEqual(['Notifications', 'Profile']);
+    expect(within(header).getByRole('link', { name: 'Profile' })).toHaveAttribute('href', '/profile');
+  });
+
+  it('an eStore Factory customer: notifications, our other tools, then My account on eStore Factory\'s account page', () => {
+    const esf = { accountUrl: 'https://access.example.com/account/', servicesUrl: 'https://access.example.com/service-selection/', billing: { status: 'active' as const, unpaid: [] }, loginSource: 'esf' };
+    render(
+      <MemoryRouter initialEntries={['/fees']}>
+        <SessionProvider initial={{ isUserLoggedIn: true, isUserAmazonConnected: true, userName: 'Ann Seller', userId: 'u1', esf }}>
+          <Routes><Route element={<AuthShell />}><Route path="/fees" element={<Page />} /></Route></Routes>
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+    const header = document.getElementById('kt_header')!;
+    const labels = [...header.querySelectorAll('a.rf-header-btn, button.rf-header-btn')].map((el) => el.getAttribute('aria-label'));
+    expect(labels).toEqual(['Notifications', 'Our other tools', 'My account']);
+    expect(within(header).getByRole('link', { name: 'My account' })).toHaveAttribute('href', 'https://access.example.com/account/#account');
+  });
+
   it('pages without a menu item get a header title of their own (Profile, Notifications)', async () => {
     const { unmount } = renderShell(true, '/profile');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Profile');
