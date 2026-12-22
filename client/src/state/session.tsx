@@ -3,6 +3,7 @@ import { UNAUTHORIZED_EVENT, send, type ApiResponse } from '../api/client';
 import { takeBootSession } from '../lib/bootSession';
 import { setSignedInHint } from '../lib/signedInHint';
 import { exchangeEsfSession, type EsfInfo } from '../lib/esfLogin';
+import { startEsfIdentitySync } from '../lib/esfIdentitySync';
 
 /**
  * ISessionStorage: the client's view of the login. It is kept in memory like the Blazor singleton, but with `restore` (the app does this in main.tsx)
@@ -94,6 +95,10 @@ export function SessionProvider({ children, initial, restore = false }: { childr
       }
     })();
   }, [restore, apply, load]);
+
+  // one person everywhere: a session eStore Factory signed in follows whoever is signed in there (lib/esfIdentitySync.ts)
+  const esfLinked = restore && s.isUserLoggedIn && !!s.esf;
+  useEffect(() => (esfLinked ? startEsfIdentitySync() : undefined), [esfLinked]);
 
   const value = useMemo<SessionApi>(() => ({ ...s, ready, set, reset, esfLogin, load }), [s, ready, set, reset, esfLogin, load]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
