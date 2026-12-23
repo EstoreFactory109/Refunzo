@@ -136,7 +136,7 @@ describe.skipIf(!TEST_MYSQL_URL)('ReportsRepository (real MySQL)', () => {
       const d = await k.repos.reports.getDashboardViewModel(P, req());
       // Created on 2026-02-10 (all P rows); fee row was created at the same instant. 10.5 -> 10 (half to even), 2.5 -> 2, 7, 0.4 -> 0
       expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 7, disposed: 0, missing: 0, underpaid: 0, fee: 0, total: 19 });
-      expect(d.openCases).toBe(2); // 'open' matches case-insensitively; the fee row is outside the window; Q's row is another person
+      expect(d.openCases).toBe(3); // 'open' matches case-insensitively; the fee row was saved before the window and is still open (QUIRKS 19, 2026-12-23); Q's row is another person
       expect(d.totalCases).toBe(2); // shipment A and lost B (damaged ' ' is blank)
       expect(d.totalReimbursements).toBe(Math.round(3 + 1.25 + 2) ); // 6.25 -> 6
       expect(d.chartLables).toEqual(['Jan, 2026', 'Feb, 2026', 'Mar, 2026']);
