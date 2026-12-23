@@ -2,6 +2,37 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
+import type { AcceptedPlugin, Plugin as PostcssPlugin } from 'postcss';
+import purgeCSSPlugin from '@fullhuman/postcss-purgecss';
+
+/**
+ * `vite build` only: drops the rules of the bought-in stylesheets (src/app/theme/vendor: Metronic 8 and Font Awesome 5, 2.2 MB) that no source file uses.
+ * It looks for class names, ids and tags written in index.html and src, so a theme class must appear there in full: `'badge-light-primary'` or
+ * `` `fa ${shown ? 'fa-eye-slash' : 'fa-eye'}` `` work, `` `badge-light-${tone}` `` does NOT (that rule would be dropped and the element unstyled).
+ * The app's own CSS (refunzo.css, antd, styled-components) is never touched. `npm run dev` serves the vendor files whole.
+ */
+const purgeTheme = (): AcceptedPlugin => {
+  const purge = purgeCSSPlugin({
+    content: ['./index.html', './src/**/*.{ts,tsx}'],
+    fontFace: true, // @font-face of icon sets nothing uses any more (Line Awesome, Bootstrap Icons): their font files are not emitted either
+    keyframes: true,
+    variables: false, // keep every custom property (--bs-*): the theme reads them through var() chains the scan cannot follow
+    safelist: {
+      // the dark theme and the page's own ids/classes, set in index.html and src/app/theme/tokens.ts
+      standard: ['dark-mode', 'kt_body', /^data-bs-theme$/],
+      // toggled with classList by src/lib/bootstrapBehaviour.ts (the Bootstrap collapse animation)
+      greedy: [/(^|\.)show$/, /(^|\.)collapse$/, /(^|\.)collapsing$/, /(^|\.)collapsed$/],
+    },
+  }) as PostcssPlugin;
+  return {
+    postcssPlugin: 'purge-theme-vendor',
+    OnceExit(root, helpers) {
+      const file = root.source?.input.file ?? '';
+      if (!/[\\/]src[\\/]app[\\/]theme[\\/]vendor[\\/]/.test(file)) return;
+      return (purge.OnceExit as NonNullable<PostcssPlugin['OnceExit']>)(root, helpers);
+    },
+  };
+};
 
 /**
  * The back office lives at /admin, outside the /app base the customer app and every asset use. Vite's dev server refuses any URL outside its base (404 "did you mean /app/..."),
@@ -21,9 +52,10 @@ const adminDoor = (): Plugin => ({
 
 // One app: the customer pages under /app, the back office under /admin (both served from this build by the Node server).
 // Assets live under /app; the API is /app/api (customers) and /admin/api (back office).
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   base: '/app/',
   plugins: [react(), adminDoor()],
+  css: { postcss: { plugins: command === 'build' ? [purgeTheme()] : [] } },
   server: {
     port: 5173,
     proxy: {
@@ -48,4 +80,4 @@ export default defineConfig({
   },
   // testTimeout: a test may take up to 15 s (vitest's default is 5 s), above the 5 s that findBy/waitFor wait (test/setup.ts), so a slow CI machine does not fail them
   test: { environment: 'jsdom', globals: true, setupFiles: ['./test/setup.ts'], css: false, testTimeout: 15_000 },
-});
+}));

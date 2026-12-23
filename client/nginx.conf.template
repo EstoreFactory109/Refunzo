@@ -58,14 +58,15 @@ server {
         return 301 /app/$is_args$args;
     }
 
-    # ---- static files of the build: file names carry a content hash, so they can be cached for a year ----
-    location /app/assets/ {
+    # ---- static files of the build whose name carries a content hash (name-XXXXXXXX.ext, Vite's 8-character hash): cached for a year ----
+    # Only those: a file without a hash (e.g. public/assets/media/*) changes under the same name, so it falls through to /app/ below (no-cache, revalidated).
+    location ~ "^/app/assets/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$" {
         add_header Cache-Control "public, max-age=31536000, immutable";
         add_header X-Content-Type-Options nosniff always;
         try_files $uri =404;
     }
 
-    # ---- customer pages: a file if it exists (icons, css, vendor), otherwise the app's index.html (client-side routes) ----
+    # ---- customer pages: a file if it exists (icons, images), otherwise the app's index.html (client-side routes) ----
     location /app/ {
         add_header Cache-Control "no-cache";
         try_files $uri /app/index.html;

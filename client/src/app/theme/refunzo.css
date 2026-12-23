@@ -636,7 +636,7 @@ input[type='date'] { color-scheme: dark; }
 @media (prefers-reduced-motion: reduce) { .fadeInLeftAllPage, .ui-skel { animation: none !important; } .rf-splash-logo path { animation: none !important; fill: #FFFFFF; stroke: none; } }
 
 /* auth = Bid-Bison AuthShell: one glass card on the photo, corner blocks behind it */
-.ui-auth { position: relative; min-height: calc(100vh / 0.9); background: url('/assets/media/bg.jpg') center / cover fixed no-repeat, var(--bg); padding: 48px 24px; }
+.ui-auth { position: relative; min-height: calc(100vh / 0.9); background: url('./bg.jpg') center / cover fixed no-repeat, var(--bg); padding: 48px 24px; }
 .ui-auth-card { position: relative; max-width: 620px; padding: 48px 56px; background: rgba(11, 14, 20, 0.78); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 1.25rem; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45); }
 .ui-auth-card.is-wide, .ui-auth-card.is-onboard { max-width: 620px; }
 

@@ -1,3 +1,11 @@
+// The Metronic theme (Bootstrap 5, Keenicons) and Font Awesome 5, in the order index.html used to link them. They come FIRST, before any module
+// that brings its own CSS (refunzo.css via root.tsx), so they stay underneath it in the cascade. Going through the build gives them (and their
+// fonts) content-hashed names, so a browser may keep them for a year and still gets the new ones after a deploy. `vite build` drops the rules no
+// source file uses (vite.config.ts, purgeTheme): write theme classes out in full, never as `badge-light-${tone}`.
+import './app/theme/vendor/metronic/plugins.bundle.css';
+import './app/theme/vendor/metronic/style.bundle.css';
+import './app/theme/vendor/metronic/style.css';
+import './app/theme/vendor/fontawesome/css/all.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { Root, isAdminPath } from './root';
@@ -12,7 +20,7 @@ import { applyTheme } from './app/theme/tokens';
 import { StartupSplash } from './ui/StartupSplash';
 
 /**
- * Both sides share one look, Bid-Bison's (docs/BIDBISON_UI_SPEC.md): the Metronic stylesheets come from index.html, the rest (antd theme,
+ * Both sides share one look, Bid-Bison's (docs/BIDBISON_UI_SPEC.md): the Metronic stylesheets are imported at the top of this file, the rest (antd theme,
  * GlobalStyle, AppStyle) from root.tsx. The colour variables are set on <body> before the first render.
  */
 function start() {
