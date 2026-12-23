@@ -26,6 +26,8 @@ import { TicketDetailsRepository } from './ticketDetailsRepository.js';
 import { TicketsRepository } from './ticketsRepository.js';
 import type { RepoDeps } from './support.js';
 import { ClaimsRepository } from '../claims/claimSweep.js';
+import { ProductCostsRepository } from './productCostsRepository.js';
+import { RemovalOrdersRepository } from './removalOrdersRepository.js';
 
 export type { RepoDeps, ImageStore, StripeGateway, StripePaymentMethod } from './support.js';
 
@@ -63,6 +65,10 @@ export class Repositories {
   readonly monthlyReport: MonthlyReportRepository;
   /** claim windows and statuses across the claim tables (src/claims) */
   readonly claims: ClaimsRepository;
+  /** the seller's cost per product (claims for units lost before an order are valued at it) */
+  readonly productCosts: ProductCostsRepository;
+  /** the seller's removal / disposal orders (GET_FBA_FULFILLMENT_REMOVAL_ORDER_DETAIL_DATA) */
+  readonly removalOrders: RemovalOrdersRepository;
 
   constructor(deps: RepoDeps) {
     this.amazonRegions = new AmazonRegionsRepository(deps);
@@ -93,5 +99,7 @@ export class Repositories {
     this.esfReimbursements = new EsfReimbursementsRepository(deps);
     this.monthlyReport = new MonthlyReportRepository(deps, this);
     this.claims = new ClaimsRepository(deps);
+    this.productCosts = new ProductCostsRepository(deps, this);
+    this.removalOrders = new RemovalOrdersRepository(deps);
   }
 }

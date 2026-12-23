@@ -10,7 +10,7 @@ import { RouteSpinner } from '../ui/RouteSpinner';
 import { appLoaders } from '../routeLoaders';
 import { prefetchOne } from '../lib/prefetch';
 
-export type NavKey = 'dashboard' | 'cases' | 'shipments' | 'fees' | 'reports' | 'settings' | 'tickets';
+export type NavKey = 'dashboard' | 'cases' | 'shipments' | 'fees' | 'costs' | 'reports' | 'settings' | 'tickets';
 /** The menu, in the order of the original (Bid-Bison style: one flat list, Keenicons). */
 const SECTIONS: NavSection[] = [
   { title: 'Overview', items: [{ key: 'dashboard', to: '/dashboard', icon: 'ki-element-11', label: 'Dashboard' }] },
@@ -19,6 +19,7 @@ const SECTIONS: NavSection[] = [
       { key: 'cases', to: '/cases', icon: 'ki-briefcase', label: 'Cases' },
       { key: 'shipments', to: '/shipments', icon: 'ki-delivery', label: 'All Shipments' },
       { key: 'fees', to: '/fees', icon: 'ki-shield-tick', label: 'Fee Protector' },
+      { key: 'costs', to: '/costs', icon: 'ki-price-tag', label: 'Product Costs' },
       { key: 'reports', to: '/reports', icon: 'ki-document', label: 'Reports' },
     ],
   },

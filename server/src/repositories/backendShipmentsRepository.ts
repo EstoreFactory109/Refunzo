@@ -8,6 +8,11 @@ import { newBackendShipments, type BackendShipmentItems, type BackendShipments, 
 import { newBackendShipmentProcessViewModel, type BackendShipmentProcessViewModel } from '../models/viewModels.js';
 import { dbNum, rawRows, type RepoDeps } from './support.js';
 import type { Repositories } from './index.js';
+import { EMPTY_COSTS } from './productCostsRepository.js';
+import type { ValuationBasis } from '../claims/valuation.js';
+import { listAt, splitString } from '../common/dotnetString.js';
+import { tryParseDouble } from '../common/dotnetParse.js';
+import { splitLines, tokenCurrency } from './importSupport.js';
 
 /** BackendShipmentDatabase */
 export class BackendShipmentsRepository extends CommonRepository<BackendShipments> {
@@ -75,6 +80,7 @@ export class BackendShipmentsRepository extends CommonRepository<BackendShipment
       (b) => b.isActive === true && guidEq(b.personId, token.personId),
       and(eq(this.repos.backendShipmentItems.personIdColumn, personId), eq(this.repos.backendShipmentItems.isActiveColumn, true)),
     );
+    const costs = uniqueList.length === 0 ? EMPTY_COSTS : await this.repos.productCosts.costIndex(token.id);
     for (const item of uniqueList) {
       const existing = existingByShipmentId.get(item);
       const group = list.filter((l) => l.shipmentId === item);
@@ -90,21 +96,27 @@ export class BackendShipmentsRepository extends CommonRepository<BackendShipment
       }
       const shipItems = [...byFnSku.values()];
 
-      // group by ShipmentId over rows that already share it: zero or one group
+      // group by ShipmentId over rows that already share it: zero or one group. The missing units are valued at the seller's cost per
+      // product (QUIRKS #57; was ReimbursementPerUnit = sale price - fees): a product without a cost adds no money, and a shipment with no
+      // costed product at all has no amount ("Amazon's estimate").
       const actual = group.length === 0 ? null : (() => {
-        let shipped = 0, located = 0, discrepancy = 0, expected = 0;
+        let shipped = 0, located = 0, discrepancy = 0, gross = 0, known = 0, unknown = 0;
         for (const g of group) shipped += g.quantityShipped;
         for (const g of group) located += g.quantityReceived;
-        for (const g of group) if (g.quantityShipped > g.quantityReceived) discrepancy += g.quantityShipped - g.quantityReceived;
         for (const g of group) {
-          for (const it of shipItems) {
-            if (g.fnSKU === it.fnSKU && g.quantityShipped > g.quantityReceived) expected += (g.quantityShipped - g.quantityReceived) * it.reimbursementPerUnit;
-          }
+          if (g.quantityShipped <= g.quantityReceived) continue;
+          const units = g.quantityShipped - g.quantityReceived;
+          discrepancy += units;
+          const item = shipItems.find((it) => it.fnSKU === g.fnSKU);
+          const cost = costs.find(item?.asin ?? null, g.fnSKU, g.sku);
+          if (cost === null) unknown++; else { known++; gross += units * cost; }
         }
-        return { shipmentId: group[0]!.shipmentId, shipmentName: group[0]!.shipmentName, shippedQuantity: shipped, locatedQuantity: located, discrepancyQuantity: discrepancy, expectedAmount: expected };
+        const basis: ValuationBasis = known === 0 ? 'amazon_estimate' : unknown > 0 ? 'partial_cost' : 'cost';
+        return { shipmentId: group[0]!.shipmentId, shipmentName: group[0]!.shipmentName, shippedQuantity: shipped, locatedQuantity: located, discrepancyQuantity: discrepancy,
+          grossAmount: known === 0 ? (discrepancy > 0 ? null : 0) : gross, basis };
       })();
 
-      if (actual !== null && actual.expectedAmount >= 0) {
+      if (actual !== null) {
         // string.Join(", ", currencies.Distinct()): null and "" are distinct values that both print as ""
         const currency = [...new Set(shipItems.map((s) => s.currency))].map((c) => c ?? '').join(', ');
         if (existing) {
@@ -113,7 +125,9 @@ export class BackendShipmentsRepository extends CommonRepository<BackendShipment
             existing.shippedQuantity = actual.shippedQuantity;
             existing.locatedQuantity = actual.locatedQuantity;
             existing.discrepancyQuantity = actual.discrepancyQuantity;
-            existing.expectedAmount = actual.expectedAmount;
+            existing.grossAmount = actual.grossAmount;
+            existing.valuationBasis = actual.basis;
+            existing.expectedAmount = netOfPaid(actual.grossAmount, existing.amazonPaidAmount);
             existing.currency = currency;
             updates.push(existing);
           }
@@ -121,7 +135,8 @@ export class BackendShipmentsRepository extends CommonRepository<BackendShipment
           inserts.push(newBackendShipments({
             id: newGuid(), personId: token.personId, region: token.region, personTokenId: token.id, highlightColor: 0,
             shipmentId: actual.shipmentId ?? '', shipmentName: actual.shipmentName ?? '', shippedQuantity: actual.shippedQuantity,
-            locatedQuantity: actual.locatedQuantity, discrepancyQuantity: actual.discrepancyQuantity, expectedAmount: actual.expectedAmount, currency,
+            locatedQuantity: actual.locatedQuantity, discrepancyQuantity: actual.discrepancyQuantity, grossAmount: actual.grossAmount,
+            valuationBasis: actual.basis, expectedAmount: actual.grossAmount, currency,
           }));
         }
       }
@@ -129,4 +144,56 @@ export class BackendShipmentsRepository extends CommonRepository<BackendShipment
     await this.insertRange(inserts, token.personId);
     await this.updateRange(updates, token.personId);
   }
+
+  /** Dates each shipment by its first Receipts line in the ledger detail (the inbound window counts from it); the earliest date seen is kept. */
+  async setFirstReceipts(token: PersonTokens, firstReceipt: Map<string, Date>): Promise<void> {
+    if (firstReceipt.size === 0) return;
+    const rows = await this.get((b) => b.isActive === true && guidEq(b.personTokenId, token.id) && firstReceipt.has(b.shipmentId),
+      and(eq(backendShipments.personTokenId, token.id.toLowerCase()), eq(backendShipments.isActive, true)));
+    const changed: BackendShipments[] = [];
+    for (const row of rows) {
+      const d = firstReceipt.get(row.shipmentId)!;
+      if (row.eventDate === null || d.getTime() < row.eventDate.getTime()) { row.eventDate = d; changed.push(row); }
+    }
+    if (changed.length > 0) await this.updateRange(changed, token.personId);
+  }
+
+  /**
+   * What Amazon already paid per inbound shipment: Lost_Inbound / Damaged_Inbound rows of the reimbursements report (minus their
+   * reversals), matched to the shipment by the report's amazon-order-id, which holds the shipment id for inbound reimbursements
+   * (NOT VERIFIED against a live report). Each matched shipment's claim becomes its gross value less that payment, never below 0.
+   */
+  async storeInboundReimbursements(tabData: string, token: PersonTokens): Promise<number> {
+    const lines = splitLines(tabData);
+    const h = splitString(listAt(lines, 0), '\t', true);
+    const reasonIx = h.indexOf('reason'), orderIx = h.indexOf('amazon-order-id'), amountIx = h.indexOf('amount-total'), currencyIx = h.indexOf('currency-unit');
+    const origTypeIx = h.indexOf('original-reimbursement-type');
+    if (reasonIx < 0 || orderIx < 0 || amountIx < 0 || currencyIx < 0) return 0; // a report without these columns has nothing to match
+    const tokCurrency = tokenCurrency(token.region);
+    const paid = new Map<string, number>();
+    for (let i = 1; i < lines.length; i++) {
+      const t = splitString(lines[i]!, '\t');
+      const reason = listAt(t, reasonIx).toLowerCase();
+      const shipmentId = listAt(t, orderIx).trim();
+      if (shipmentId === '' || listAt(t, currencyIx) !== tokCurrency) continue;
+      const inbound = reason === 'lost_inbound' || reason === 'damaged_inbound'
+        || (reason === 'reimbursement_reversal' && /_inbound$/i.test(origTypeIx >= 0 ? listAt(t, origTypeIx) : ''));
+      if (!inbound) continue;
+      paid.set(shipmentId, (paid.get(shipmentId) ?? 0) + tryParseDouble(listAt(t, amountIx))); // a reversal's amount is negative
+    }
+    if (paid.size === 0) return 0;
+    const rows = await this.get((b) => b.isActive === true && guidEq(b.personTokenId, token.id) && paid.has(b.shipmentId),
+      and(eq(backendShipments.personTokenId, token.id.toLowerCase()), eq(backendShipments.isActive, true)));
+    for (const row of rows) {
+      row.amazonPaidAmount = Math.max(0, paid.get(row.shipmentId)!);
+      row.expectedAmount = netOfPaid(row.grossAmount, row.amazonPaidAmount);
+    }
+    if (rows.length > 0) await this.updateRange(rows, token.personId);
+    return rows.length;
+  }
+}
+
+/** What is left to claim: the gross value less what Amazon already paid, never below 0 (no gross value: no amount). */
+export function netOfPaid(gross: number | null, paid: number | null): number | null {
+  return gross === null ? null : Math.max(0, gross - (paid ?? 0));
 }

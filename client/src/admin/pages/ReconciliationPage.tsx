@@ -167,6 +167,8 @@ export default function ReconciliationPage({ config }: { config: ReconConfig }) 
     // the claim's window (server/src/claims/claimRules.ts): whether it can still be filed, and the last day to file it
     { key: 'claimStatus', caption: 'Claim Status', width: tail, ...cell, render: (r) => <ClaimChip status={s(r.claimStatus)} /> },
     { key: 'claimableUntil', caption: 'Claim By', width: tail, ...cell, render: (r) => <span>{r.claimableUntil ? formatDate(r.claimableUntil as string, 'dd-MMM-yyyy') : ''}</span> },
+    // what a unit is valued at (server/src/claims/valuation.ts): "Amazon's estimate" means no cost was entered, so the amount is blank
+    { key: 'valuation', caption: 'Valued At', width: tail, ...cell, render: (r) => <span>{s(r.valuation)}</span> },
     {
       key: 'reimbursedAmount', caption: 'Reimbursed', width: tail, ...right,
       render: (r) => {

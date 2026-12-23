@@ -7,7 +7,8 @@ import { backendLostInventory } from '../db/schema/tables.js';
 import { tableMeta } from '../db/schema/meta.js';
 import { newBackendLostInventory, type BackendLostInventory, type PersonTokens } from '../db/schema/entities.js';
 import type { RepoDeps } from './support.js';
-import { i32, nMul, nSub, splitLines, tokenCurrency } from './importSupport.js';
+import { i32, nSub, splitLines, tokenCurrency } from './importSupport.js';
+import { applyValuation, preOrderValue } from '../claims/valuation.js';
 import type { Repositories } from './index.js';
 
 /** BackendLostInventoryDatabase */
@@ -55,28 +56,26 @@ export class BackendLostInventoryRepository extends CommonRepository<BackendLost
     const existing = await this.activeForPerson(token.personId);
     // fix #7: every ledger row gets its discrepancy and value here (before, only rows that also appeared in the reimbursements report did,
     // and the rest were then hard-deleted with ExpectedAmount 0)
+    // QUIRKS #57: valued at the seller's cost (was sale price - fees); no cost: no amount ("Amazon's estimate")
     const tokCurrency = tokenCurrency(token.region);
-    const shipItems = await this.repos.backendShipmentItems.getActiveForPerson(token.personId);
-    const value = (asin: string, fnSku: string, discrepancy: number) => {
-      const ship = shipItems.find((a) => a.asin === asin && a.fnSKU === fnSku && a.currency === tokCurrency);
-      return ship ? discrepancy * (ship.salesPrice - ship.estimatedFeesTotal) : 0;
-    };
+    const costs = await this.repos.productCosts.costIndex(token.id);
+    const value = (asin: string, fnSku: string, sku: string) => preOrderValue(costs.find(asin, fnSku, sku));
 
     for (const [asin, fnSku] of asinFnSKU) {
       const exist = existing.find((a) => a.asin === asin && a.fnSKU === fnSku);
       const found = asinFound.get(asin)!, lost = asinLost.get(asin)!;
       if (!exist) {
         const discrepancy = lost - found;
-        insertEntities.push(newBackendLostInventory({
+        insertEntities.push(applyValuation(newBackendLostInventory({
           id: newGuid(), personId: token.personId, region: token.region, personTokenId: token.id, sku: asinSKU.get(asin)!, asin, fnSKU: fnSku, highlightColor: 0,
-          foundUnits: found, lostUnits: lost, reimbursedUnits: 0, discrepancyUnits: discrepancy, expectedAmount: value(asin, fnSku, discrepancy),
+          foundUnits: found, lostUnits: lost, reimbursedUnits: 0, discrepancyUnits: discrepancy,
           currency: tokCurrency, reimbursedAmount: 0, caseId: '', caseStatus: '',
-        }));
+        }), discrepancy, value(asin, fnSku, asinSKU.get(asin)!)));
       } else if (!updateEntities.some((e) => guidEq(e.id, exist.id))) {
         exist.foundUnits = found;
         exist.lostUnits = lost;
         exist.discrepancyUnits = lost - found - (exist.reimbursedUnits ?? 0);
-        exist.expectedAmount = value(asin, fnSku, exist.discrepancyUnits);
+        applyValuation(exist, exist.discrepancyUnits, value(asin, fnSku, exist.sku));
         updateEntities.push(exist);
       }
     }
@@ -85,7 +84,9 @@ export class BackendLostInventoryRepository extends CommonRepository<BackendLost
   }
 
   /**
-   * FBA reimbursements report: only reason `lost_warehouse` counts toward ReimbursedUnits. Rows in another currency than the token's soft-delete the
+   * FBA reimbursements report: reason `lost_warehouse` counts toward ReimbursedUnits (cash and replacement units: quantity-reimbursed-total),
+   * and a `reimbursement_reversal` of a lost_warehouse payment takes its units back (QUIRKS #57; the .NET code ignored reversals, so units
+   * Amazon clawed back stayed "reimbursed"). Rows in another currency than the token's soft-delete the
    * matching existing row immediately (it stays deleted since fix #4).
    */
   async storeFBATabbedData(tabData: string, token: PersonTokens): Promise<void> {
@@ -97,6 +98,7 @@ export class BackendLostInventoryRepository extends CommonRepository<BackendLost
     const asinIndex = headers.indexOf('asin');
     const quantityIndex = headers.indexOf('quantity-reimbursed-total');
     const currencyIndex = headers.indexOf('currency-unit');
+    const originalTypeIndex = headers.indexOf('original-reimbursement-type');
 
     const asinFnSKU = new Map<string, string>();
     const asinSKU = new Map<string, string>();
@@ -113,7 +115,9 @@ export class BackendLostInventoryRepository extends CommonRepository<BackendLost
       let quant = tryParseInt(listAt(tabularData, quantityIndex));
       if (!asinFnSKU.has(asin)) asinFnSKU.set(asin, fnSku);
       if (!asinSKU.has(asin)) asinSKU.set(asin, sku);
-      if (reason.toLowerCase() !== 'lost_warehouse') quant = 0;
+      const originalType = originalTypeIndex >= 0 ? listAt(tabularData, originalTypeIndex).toLowerCase() : '';
+      if (reason.toLowerCase() === 'reimbursement_reversal' && (originalTypeIndex < 0 || originalType === 'lost_warehouse')) quant = -Math.abs(quant);
+      else if (reason.toLowerCase() !== 'lost_warehouse') quant = 0;
       asinReimb.set(asin, asinReimb.has(asin) ? i32(asinReimb.get(asin)! + quant) : quant);
       asinCurr.set(asin, currency); // last row of an ASIN wins
     }
@@ -121,13 +125,12 @@ export class BackendLostInventoryRepository extends CommonRepository<BackendLost
     const updateEntities: BackendLostInventory[] = [];
     const insertEntities: BackendLostInventory[] = [];
     const tokCurrency = tokenCurrency(token.region);
-    const shipItems = await this.repos.backendShipmentItems.getActiveForPerson(token.personId);
+    const costs = await this.repos.productCosts.costIndex(token.id);
     const existing = await this.activeForPerson(token.personId);
 
     for (const [asin, fnSku] of asinFnSKU) {
       const exist = existing.find((a) => a.asin === asin && a.fnSKU === fnSku);
       if (asinCurr.get(asin) === tokCurrency) {
-        const ship = shipItems.find((a) => a.asin === asin && a.fnSKU === fnSku && a.currency === tokCurrency);
         if (!exist) {
           insertEntities.push(newBackendLostInventory({
             id: newGuid(), personId: token.personId, region: token.region, personTokenId: token.id, sku: asinSKU.get(asin)!, asin, fnSKU: fnSku,
@@ -138,7 +141,7 @@ export class BackendLostInventoryRepository extends CommonRepository<BackendLost
           exist.sku = asinSKU.get(asin)!;
           exist.reimbursedUnits = asinReimb.get(asin)!;
           exist.discrepancyUnits = nSub(nSub(exist.lostUnits, exist.foundUnits), exist.reimbursedUnits);
-          exist.expectedAmount = ship ? nMul(exist.discrepancyUnits, ship.salesPrice - ship.estimatedFeesTotal) : 0;
+          applyValuation(exist, exist.discrepancyUnits, preOrderValue(costs.find(asin, fnSku, exist.sku)));
           exist.currency = asinCurr.get(asin)!;
           updateEntities.push(exist);
         }

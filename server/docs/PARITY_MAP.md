@@ -63,6 +63,8 @@ The `scripts/gen-viewmodels.ts` generator now also reads constructor assignments
 | Change | TypeScript | Status | How it was verified |
 |---|---|---|---|
 | Claim windows and statuses (QUIRKS #56) | `src/claims/claimRules.ts`, `src/claims/claimSweep.ts`, stage `claimStatus` in `src/workers/stages.ts`, migration `016_claim_deadlines.sql` | ✔ | `test/claims/claimRules.test.ts` (windows, statuses, sweep on real MySQL, expired rows leave Expected Refund) |
+| Product costs and cost-based valuation (QUIRKS #57) | `src/claims/valuation.ts`, `src/repositories/productCostsRepository.ts`, routes `/costs/*`, client `pages/ProductCosts.tsx`, migration `017_product_costs.sql` | ✔ | `test/claims/productCosts.test.ts`, `client/src/pages/ProductCosts.test.tsx` |
+| Detector rules: damage codes, found netting, seller disposals, reversals, underpaid vs cost, inbound paid (QUIRKS #57) | the four `backend*Repository.ts` importers, `src/repositories/removalOrdersRepository.ts`, report `REMOVAL_ORDERS`, migration `018_removal_orders_inbound_paid.sql` | ✔ | `test/repositories/backendImports.test.ts`, `test/workers/fetchEngine.test.ts` |
 
 ## Not started
 Shadow-run tooling (running Node and .NET side by side on one database copy and diffing every table) and the API contract replay against the .NET app: both need the .NET app running somewhere.

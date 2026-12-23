@@ -300,6 +300,8 @@ export const backendShipments = mysqlTable("BackendShipments", {
   claimStatus: varchar("ClaimStatus", { length: 16 }),
   valuationBasis: varchar("ValuationBasis", { length: 16 }),
   unitValue: double("UnitValue"),
+  grossAmount: double("GrossAmount"),
+  amazonPaidAmount: double("AmazonPaidAmount"),
 });
 
 export const backendUnderpaid = mysqlTable("BackendUnderpaid", {

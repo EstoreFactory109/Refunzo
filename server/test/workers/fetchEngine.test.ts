@@ -115,17 +115,19 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
       ['sku-1', 'FN1', 'A1', '10', '8', '2', 'inches', '1', 'pounds', '4', 'USD', '20'], ['sku-2', 'FN2', 'A2', '5', '5', '5', 'inches', '2', 'pounds', '3', 'USD', '10']);
     const ledgerTsv = tsv(['MSKU', 'FNSKU', 'ASIN', 'Found', 'Lost'], ['sku-1', 'FN1', 'A1', '1', '-6']);
     const fbaTsv = tsv(['approval-date', 'reimbursement-id', 'reason', 'sku', 'fnsku', 'asin', 'amount-per-unit', 'quantity-reimbursed-total', 'currency-unit'],
-      ['2026-01-05T10:00:00+00:00', 'r1', 'Lost_Warehouse', 'sku-1', 'FN1', 'A1', '2', '1', 'USD'], ['2026-01-06T10:00:00+00:00', 'r2', 'Lost', 'sku-2', 'FN2', 'A2', '1', '1', 'USD']);
+      ['2026-01-05T10:00:00+00:00', 'r1', 'Lost_Warehouse', 'sku-1', 'FN1', 'A1', '2', '1', 'USD'], ['2026-01-06T10:00:00+00:00', 'r2', 'CustomerReturn', 'sku-2', 'FN2', 'A2', '1', '1', 'USD']);
     const q = (s: string) => `"${s}"`;
     const detailTsv = tsv(['Date and Time', 'Reference ID', 'FNSKU', 'ASIN', 'Quantity', 'Unreconciled Quantity', 'Reason', 'Disposition', 'Country'].map(q),
       ['2026-01-02T03:04:05+00:00', 'ref1', 'FN1', 'A1', '-4', '0', 'D', 'SELLABLE', 'US'].map(q));
     const monthlyTsv = tsv(['case-id', 'amount-total', 'quantity-reimbursed-total'], ['NOCASE', '5', '1']);
-    return { 'https://s3/fees': doc(feesTsv), 'https://s3/ledger': doc(ledgerTsv), 'https://s3/fba': doc(fbaTsv), 'https://s3/detail': doc(detailTsv, false), 'https://s3/monthly': doc(monthlyTsv) };
+    const removalsTsv = tsv(['request-date', 'order-id', 'order-type', 'order-status', 'last-updated-date', 'sku', 'fnsku', 'disposition', 'requested-quantity', 'cancelled-quantity', 'disposed-quantity', 'shipped-quantity', 'in-process-quantity', 'removal-fee', 'currency'],
+      ['2026-01-10T00:00:00+00:00', 'ord-9', 'Return', 'Completed', '2026-01-20T00:00:00+00:00', 'sku-2', 'FN2', 'Sellable', '2', '0', '0', '2', '0', '1', 'USD']);
+    return { 'https://s3/fees': doc(feesTsv), 'https://s3/ledger': doc(ledgerTsv), 'https://s3/fba': doc(fbaTsv), 'https://s3/detail': doc(detailTsv, false), 'https://s3/monthly': doc(monthlyTsv), 'https://s3/removals': doc(removalsTsv) };
   };
 
   /** A complete, healthy seller: 1 shipment with 2 SKUs, every report built on the second look. */
   function healthyAmazon(over: { reportStatus?: (id: string, checks: number) => string } = {}): Handler {
-    const types: Record<string, string> = { GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA: 'RF', GET_LEDGER_SUMMARY_VIEW_DATA: 'RL', GET_LEDGER_DETAIL_VIEW_DATA: 'RD' };
+    const types: Record<string, string> = { GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA: 'RF', GET_LEDGER_SUMMARY_VIEW_DATA: 'RL', GET_LEDGER_DETAIL_VIEW_DATA: 'RD', GET_FBA_FULFILLMENT_REMOVAL_ORDER_DETAIL_DATA: 'RR' };
     let fbaCount = 0;
     const checks: Record<string, number> = {};
     return (r) => {
@@ -150,7 +152,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
       }
       const dm = /\/reports\/2021-06-30\/documents\/(\w+)$/.exec(r.resource);
       if (dm) {
-        const url = { DF: 'https://s3/fees', DL: 'https://s3/ledger', DB: 'https://s3/fba', DD: 'https://s3/detail', DM: 'https://s3/monthly' }[dm[1]!]!;
+        const url = { DF: 'https://s3/fees', DL: 'https://s3/ledger', DB: 'https://s3/fba', DD: 'https://s3/detail', DM: 'https://s3/monthly', DR: 'https://s3/removals' }[dm[1]!]!;
         return { body: { reportDocumentId: dm[1], url, compressionAlgorithm: dm[1] === 'DD' ? undefined : 'GZIP' } };
       }
       if (r.resource === '/sales/v1/orderMetrics') return { body: { payload: [{ unitCount: 12 }] } };
@@ -159,7 +161,9 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
   }
 
   it('a whole day for one seller: every stage runs in dependency order, all data lands, the run closes with a summary email', async () => {
-    await seller();
+    const t = await seller();
+    // the seller's cost of sku-1 (Product costs): pre-order claims are valued at it
+    await raw("INSERT INTO ProductCosts (Id, PersonId, PersonTokenId, Region, SKU, FnSKU, ASIN, Cost, Currency, CreatedOn, ModifiedOn) VALUES (UUID(), ?, ?, 'USA', 'sku-1', 'FN1', 'A1', 16, 'USD', NOW(), NOW())", [t.personId.toLowerCase(), t.id.toLowerCase()]);
     const e = engine(healthyAmazon(), { downloads: fixtures() });
     const plan = (await planDay(e.d))!;
     expect(plan).toMatchObject({ runDate: '2026-03-04', sellers: 1, noAccess: 0 });
@@ -169,8 +173,8 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     const tasks = await raw(`SELECT Stage, Chunk, Status FROM FetchTasks ORDER BY Stage, Chunk`);
     expect(tasks.every((t) => t.Status === 'done')).toBe(true);
     expect(tasks.map((t) => t.Stage + (t.Chunk ? `[${t.Chunk}]` : ''))).toEqual([
-      'backendFees', 'claimStatus', 'collectReport:FBA_REIMB', 'collectReport:FEES', 'collectReport:LEDGER_DETAIL', 'collectReport:LEDGER_SUMMARY', 'collectReport:MONTHLY_REIMB', 'lostCleanup',
-      'requestReport:FBA_REIMB', 'requestReport:FEES', 'requestReport:LEDGER_DETAIL', 'requestReport:LEDGER_SUMMARY', 'requestReport:MONTHLY_REIMB',
+      'backendFees', 'claimStatus', 'collectReport:FBA_REIMB', 'collectReport:FEES', 'collectReport:LEDGER_DETAIL', 'collectReport:LEDGER_SUMMARY', 'collectReport:MONTHLY_REIMB', 'collectReport:REMOVAL_ORDERS', 'lostCleanup',
+      'requestReport:FBA_REIMB', 'requestReport:FEES', 'requestReport:LEDGER_DETAIL', 'requestReport:LEDGER_SUMMARY', 'requestReport:MONTHLY_REIMB', 'requestReport:REMOVAL_ORDERS',
       'salesSync', 'salesTotals', 'shipmentItems[FBA1]', 'shipments', 'unitsSold[0]', 'unitsSold[1]',
     ]);
     expect(await raw('SELECT * FROM ShipmentItems')).toHaveLength(2);
@@ -180,6 +184,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect((await raw("SELECT * FROM BackendLostInventory WHERE ASIN = 'A1'"))[0]).toMatchObject({ DiscrepancyUnits: 4, ExpectedAmount: 64 });
     expect((await raw('SELECT ReimbursementId r FROM BackendUnderpaid ORDER BY r')).map((r) => r.r)).toEqual(['r1', 'r2']);
     expect(await raw('SELECT * FROM Reports')).toHaveLength(1);
+    expect(await raw('SELECT OrderId o FROM RemovalOrders')).toEqual([{ o: 'ord-9' }]);
     expect(e.lwa()).toBe(1); // one renewal shared by every task
 
     // a report was looked at after 3.5 h, found still building, and collected 2 h later: no worker sat waiting
@@ -197,7 +202,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect((await k.repos.fetch.noAccessSellers()).map((s) => s.personTokenId)).toEqual([TOK.toLowerCase()]);
     expect(e.calls.filter((c) => c.method === 'POST')).toHaveLength(1); // only the first report was tried
     const statuses = await raw(`SELECT Status, COUNT(*) n FROM FetchTasks GROUP BY Status ORDER BY Status`);
-    expect(statuses).toEqual([{ Status: 'done', n: 1 }, { Status: 'skipped', n: 10 }]);
+    expect(statuses).toEqual([{ Status: 'done', n: 1 }, { Status: 'skipped', n: 11 }]);
 
     k.clock.now = new Date('2026-03-05T10:00:00Z');
     expect((await planDay(e.d))!).toMatchObject({ sellers: 0, noAccess: 1, probes: 0 });
@@ -251,7 +256,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect((await raw(`SELECT DISTINCT UnitsSold u FROM FeeProtector`)).map((r) => r.u)).toEqual([null]); // as imported, never overwritten with 0 by a refusal
   });
 
-  it('the exact Amazon calls of an empty seller: shipments query, the five report bodies, last month for the monthly report', async () => {
+  it('the exact Amazon calls of an empty seller: shipments query, the six report bodies, last month for the monthly report', async () => {
     await seller();
     const e = engine(() => undefined);
     await planDay(e.d);
@@ -261,9 +266,9 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     ]);
     const posts = e.calls.filter((c) => c.method === 'POST').map((c) => c.body as { reportType: string; dataStartTime: string; dataEndTime: string });
     // no report id comes back, so each type is tried 3 times before the next type starts (one report of a seller in flight at a time)
-    expect(posts).toHaveLength(15);
-    expect(posts.filter((_, i) => i % 3 === 0).map((b) => b.reportType)).toEqual(['GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA', 'GET_LEDGER_SUMMARY_VIEW_DATA', 'GET_FBA_REIMBURSEMENTS_DATA', 'GET_LEDGER_DETAIL_VIEW_DATA', 'GET_FBA_REIMBURSEMENTS_DATA']);
-    expect([posts[12]!.dataStartTime, posts[12]!.dataEndTime]).toEqual(['2026-02-01T00:00:00+00:00', '2026-02-28T00:00:00+00:00']);
+    expect(posts).toHaveLength(18);
+    expect(posts.filter((_, i) => i % 3 === 0).map((b) => b.reportType)).toEqual(['GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA', 'GET_LEDGER_SUMMARY_VIEW_DATA', 'GET_FBA_REIMBURSEMENTS_DATA', 'GET_FBA_FULFILLMENT_REMOVAL_ORDER_DETAIL_DATA', 'GET_LEDGER_DETAIL_VIEW_DATA', 'GET_FBA_REIMBURSEMENTS_DATA']);
+    expect([posts[15]!.dataStartTime, posts[15]!.dataEndTime]).toEqual(['2026-02-01T00:00:00+00:00', '2026-02-28T00:00:00+00:00']);
     expect(e.calls.every((c) => c.accessToken === 'AT' && c.context === 'SP1')).toBe(true);
     // no report id came back: each request is retried, then given up without blocking the cleanup / backend-fee stages
     expect((await raw(`SELECT Stage, Status FROM FetchTasks WHERE Stage IN ('lostCleanup', 'backendFees', 'requestReport:FEES')`)).map((r) => `${r.Stage}:${r.Status}`).sort())
@@ -1035,7 +1040,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     await e.drain();
     const withProblems = await raw(`SELECT Stage, Error FROM FetchTasks WHERE Error LIKE 'stored with problems%'`);
     expect(withProblems).toEqual([]);
-    expect((await raw(`SELECT COUNT(*) n FROM FetchTasks WHERE Stage LIKE 'collectReport:%' AND Status = 'done'`))[0].n).toBe(5);
+    expect((await raw(`SELECT COUNT(*) n FROM FetchTasks WHERE Stage LIKE 'collectReport:%' AND Status = 'done'`))[0].n).toBe(6);
   });
 
   it('a seller still busy from an earlier run is not planned again', async () => {

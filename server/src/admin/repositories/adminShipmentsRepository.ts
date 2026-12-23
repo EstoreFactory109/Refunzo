@@ -1,4 +1,5 @@
 import { claimListFields, claimStatusLabelSql, statusAt } from '../../claims/claimRules.js';
+import { valuationLabelSql } from '../../claims/valuation.js';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { dayWindow } from '../../grids/dateWindow.js';
 import { claimInWindow } from '../../repositories/claimDates.js';
@@ -34,7 +35,7 @@ const SHIPMENT_COLUMNS: Record<string, SqlColumn> = {
   shipmentId: sqlText(backendShipments.shipmentId), shippedQuantity: sqlNumber(sql`${backendShipments.shippedQuantity}`), locatedQuantity: sqlNumber(sql`${backendShipments.locatedQuantity}`),
   discrepancyQuantity: sqlNumber(sql`${backendShipments.discrepancyQuantity}`), expectedAmount: sqlNumber(r2Sql(sql`COALESCE(${backendShipments.expectedAmount}, 0)`)),
   currency: sqlNullableText(backendShipments.currency), reimbursedAmount: sqlNumber(r2Sql(backendShipments.reimbursedAmount)), // NULL stays NULL here (no `?? 0`)
-  claimStatus: sqlText(claimStatusLabelSql(backendShipments.claimStatus)), claimableUntil: sqlDate(backendShipments.claimableUntil),
+  claimStatus: sqlText(claimStatusLabelSql(backendShipments.claimStatus)), claimableUntil: sqlDate(backendShipments.claimableUntil), valuation: sqlText(valuationLabelSql(backendShipments.valuationBasis)),
   caseId: sqlText(backendShipments.caseId), caseStatus: sqlText(backendShipments.caseStatus), highlightColor: sqlNumber(sql`${backendShipments.highlightColor}`),
   invoiceFiles: fileNamesSql(INVOICE), bolFiles: fileNamesSql(BOL),
 };

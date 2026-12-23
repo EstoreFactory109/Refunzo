@@ -34,12 +34,14 @@ import type { TokenCache } from './tokenCache.js';
 import { compareDays, type SharedOrdersMode } from '../esf/sharedDocuments.js';
 import type { SharedDocumentStore } from '../esf/store.js';
 
-export const REPORT_TYPES = ['FEES', 'LEDGER_SUMMARY', 'FBA_REIMB', 'LEDGER_DETAIL', 'MONTHLY_REIMB'] as const;
+// REMOVAL_ORDERS comes before LEDGER_DETAIL: the ledger import skips disposals the seller ordered (requests run one after the other in this order)
+export const REPORT_TYPES = ['FEES', 'LEDGER_SUMMARY', 'FBA_REIMB', 'REMOVAL_ORDERS', 'LEDGER_DETAIL', 'MONTHLY_REIMB'] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 const AMAZON_REPORT: Record<ReportType, string> = {
   FEES: 'GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA',
   LEDGER_SUMMARY: 'GET_LEDGER_SUMMARY_VIEW_DATA',
   FBA_REIMB: 'GET_FBA_REIMBURSEMENTS_DATA',
+  REMOVAL_ORDERS: 'GET_FBA_FULFILLMENT_REMOVAL_ORDER_DETAIL_DATA',
   LEDGER_DETAIL: 'GET_LEDGER_DETAIL_VIEW_DATA',
   MONTHLY_REIMB: 'GET_FBA_REIMBURSEMENTS_DATA',
 };
@@ -301,7 +303,9 @@ export function dependenciesMet(task: FetchTask, sellerTasks: FetchTask[]): bool
   // the totals go into FeeProtector rows, which the FEES import creates; shadow compares with what the per-product step stored, so after it
   if (s === 'salesTotals') return allFinished(sellerTasks, ['salesSync', 'requestReport:ORDERS', 'collectReport:ORDERS', 'sharedOrders', 'requestReport:FEES', 'collectReport:FEES', 'unitsSold']);
   // lost / underpaid / damaged imports value units with BackendShipmentItems.ReimbursementPerUnit, which the FEES import writes (the old pipeline ran fees first)
-  if (s === 'collectReport:LEDGER_SUMMARY' || s === 'collectReport:FBA_REIMB' || s === 'collectReport:LEDGER_DETAIL') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES']);
+  if (s === 'collectReport:LEDGER_SUMMARY' || s === 'collectReport:FBA_REIMB') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES']);
+  // ...and the ledger detail also needs the seller's removal orders (its own disposals are not claimed); REMOVAL_ORDERS was requested first
+  if (s === 'collectReport:LEDGER_DETAIL') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES', 'requestReport:REMOVAL_ORDERS', 'collectReport:REMOVAL_ORDERS']);
   if (s === 'lostCleanup') return allFinished(sellerTasks, ['requestReport:LEDGER_SUMMARY', 'collectReport:LEDGER_SUMMARY', 'requestReport:FBA_REIMB', 'collectReport:FBA_REIMB']);
   if (s === 'backendFees') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES', 'unitsSold', 'salesTotals']);
   // every claim table is written by then: shipments (FEES import), lost, underpaid, damaged / disposed / missing, fees
@@ -325,7 +329,7 @@ export async function runStage(ctx: StageContext, d: StageDeps): Promise<StageOu
   if (s === 'lostCleanup') { await d.repos.backendLostInventory.deleteUnusedBackendLostInventoryData(ctx.token); return { kind: 'done' }; }
   if (s === 'backendFees') { await d.repos.backendFees.fetchAndStoreData(ctx.token); return { kind: 'done' }; }
   if (s === 'claimStatus') {
-    const n = await d.repos.claims.sweep(ctx.token.id, d.today());
+    const n = await d.repos.claims.sweep(ctx.token.id, d.today(), ctx.token.personId);
     return { kind: 'done', note: Object.entries(n).map(([k, v]) => `${k} ${v}`).join(', ') };
   }
   return { kind: 'failed', error: `Unknown stage ${s}` };
@@ -496,7 +500,9 @@ async function store(ctx: StageContext, d: StageDeps, type: ReportType, text: st
   if (type === 'FBA_REIMB') {
     await attempt('lost inventory', () => d.repos.backendLostInventory.storeFBATabbedData(text, t));
     await attempt('underpaid', () => d.repos.backendUnderpaid.storeTabularData(text, t));
+    await attempt('inbound paid', () => d.repos.backendShipments.storeInboundReimbursements(text, t).then(() => undefined));
   }
+  if (type === 'REMOVAL_ORDERS') await attempt('removal orders', () => d.repos.removalOrders.storeTabbedData(text, t).then(() => undefined));
   if (type === 'LEDGER_DETAIL') await attempt('damaged inventory', () => d.repos.backendDamagedInventory.storeTabularData(text, t));
   if (type === 'MONTHLY_REIMB') {
     const r = reportRange(d, type);

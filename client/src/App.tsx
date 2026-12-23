@@ -21,6 +21,7 @@ const Dashboard = lazy(appLoaders['dashboard']);
 const Cases = lazy(appLoaders['cases']);
 const Shipments = lazy(appLoaders['shipments']);
 const FeeProtector = lazy(appLoaders['fees']);
+const ProductCosts = lazy(appLoaders['costs']);
 const Reports = lazy(appLoaders['reports']);
 const Settings = lazy(appLoaders['settings']);
 const Tickets = lazy(appLoaders['tickets']);
@@ -59,6 +60,7 @@ export default function App() {
         <Route path="/cases" element={<Cases />} />
         <Route path="/shipments" element={<Shipments />} />
         <Route path="/fees" element={<FeeProtector />} />
+        <Route path="/costs" element={<ProductCosts />} />
         <Route path="/reports" element={<Reports />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/tickets" element={<Tickets />} />

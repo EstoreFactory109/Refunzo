@@ -13,6 +13,7 @@ export class BackendDisposedInventoryRepository extends CommonRepository<Backend
   getEntities(where: (e: BackendDisposedInventory) => boolean, prefilter?: SQL) { return this.get(where, prefilter); }
   updateEntities(entities: BackendDisposedInventory[], personId: string) { return this.updateRange(entities, personId); }
   insertEntities(entities: BackendDisposedInventory[], personId: string) { return this.insertRange(entities, personId); }
+  deleteEntity(entity: BackendDisposedInventory, personId: string) { return this.delete(entity, personId); }
   /** `a.PersonId == personId && a.FnSKU == fnSku && a.ASIN == asin && a.ReferenceId == reference` (first match). */
   /** The person's active rows for these ASINs: one query per batch of ASINs (the ledger import, instead of one findByKey per line). */
   activeByPersonAsins(personId: string, asins: string[]): Promise<BackendDisposedInventory[]> {

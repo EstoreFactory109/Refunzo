@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { eventDaySql, type ClaimKind } from '../repositories/claimDates.js';
+import { valuationLabel } from './valuation.js';
 
 /**
  * When Amazon accepts each kind of claim, and the status that gives a claim today.
@@ -167,7 +168,7 @@ export function claimStatusLabelSql(col: unknown): SQL {
   return sql`(CASE ${col} ${sql.join(whens, sql` `)} ELSE ${CLAIM_STATUS_LABEL.open} END)`;
 }
 
-/** The two claim columns every claim list carries: Claim Status (its words) and Claim By (the last day to file, or null). */
-export function claimListFields(e: { claimStatus: string | null; claimableUntil: Date | null }): { claimStatus: string; claimableUntil: Date | null } {
-  return { claimStatus: claimStatusLabel(e.claimStatus), claimableUntil: e.claimableUntil };
+/** The claim columns every claim list carries: Claim Status (its words), Claim By (the last day to file, or null) and Valued At (what a unit is worth by). */
+export function claimListFields(e: { claimStatus: string | null; claimableUntil: Date | null; valuationBasis?: string | null }): { claimStatus: string; claimableUntil: Date | null; valuation: string } {
+  return { claimStatus: claimStatusLabel(e.claimStatus), claimableUntil: e.claimableUntil, valuation: valuationLabel(e.valuationBasis) };
 }

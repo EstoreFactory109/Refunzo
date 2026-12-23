@@ -23,6 +23,7 @@ import { byClientMerchantSql, reconciliationSpecs } from '../../grids/specs/admi
 import type { Row } from '../../grids/specs/customer.js';
 import { caseMessage } from '../caseNotification.js';
 import { claimListFields, claimStatusLabelSql, statusAt } from '../../claims/claimRules.js';
+import { valuationLabelSql } from '../../claims/valuation.js';
 
 /** What every reconciliation row has in common (the six Backend* tables the admin tool lists). */
 export interface CaseRow extends BaseEntity {
@@ -30,7 +31,7 @@ export interface CaseRow extends BaseEntity {
   asin: string; fnSKU: string; caseId: string | null; caseStatus: string | null; caseLastSavedOn: Date | null;
   reimbursedAmount: number | null; expectedAmount: number | null;
   /** claim window and status (migration 016, claimRules.ts) */
-  claimableFrom: Date | null; claimVerifyAfter: Date | null; claimableUntil: Date | null; claimStatus: string | null;
+  claimableFrom: Date | null; claimVerifyAfter: Date | null; claimableUntil: Date | null; claimStatus: string | null; valuationBasis: string | null;
   /** not on BackendFees (that table has no currency) */
   currency?: string | null;
 }
@@ -60,7 +61,7 @@ interface Spec<E extends CaseRow> {
 const money = (x: AnyMySqlColumn): SqlColumn => sqlNumber(r2Sql(sql`COALESCE(${x}, 0)`));
 /** Reimbursed / Case Id / Case Status / Action, the last four columns of every reconciliation grid. */
 const tailSql = (c: Record<string, AnyMySqlColumn>): Record<string, SqlColumn> => ({
-  claimStatus: sqlText(claimStatusLabelSql(c['claimStatus']!)), claimableUntil: sqlDate(c['claimableUntil']!),
+  claimStatus: sqlText(claimStatusLabelSql(c['claimStatus']!)), claimableUntil: sqlDate(c['claimableUntil']!), valuation: sqlText(valuationLabelSql(c['valuationBasis']!)),
   reimbursedAmount: money(c['reimbursedAmount']!), caseId: sqlText(c['caseId']!), caseStatus: sqlText(c['caseStatus']!), highlightColor: sqlNumber(sql`${c['highlightColor']!}`),
 });
 /** Damaged / Disposed / Missing share their columns. */

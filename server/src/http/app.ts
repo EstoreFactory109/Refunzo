@@ -4,7 +4,7 @@ import express, { type ErrorRequestHandler, type Express, type Router } from 'ex
 import session from 'express-session';
 import { authenticationRoutes } from '../controllers/authenticationController.js';
 import { settingsRoutes } from '../controllers/settingsController.js';
-import { dashboardRoutes, feeRoutes, notificationRoutes, reportsRoutes, shipmentRoutes, ticketRoutes } from '../controllers/otherControllers.js';
+import { dashboardRoutes, feeRoutes, notificationRoutes, productCostRoutes, reportsRoutes, shipmentRoutes, ticketRoutes } from '../controllers/otherControllers.js';
 import type { AppDeps } from './deps.js';
 import type { AdminDeps } from '../admin/deps.js';
 import { adminRoutes } from '../admin/routes.js';
@@ -101,6 +101,7 @@ export function createApp(deps: AppDeps, opts: AppOptions): Express {
   api.use('/esf', esfSessionRoutes(deps));
   api.use('/fee', feeRoutes(deps));
   api.use('/notification', notificationRoutes(deps));
+  api.use('/costs', productCostRoutes(deps));
   api.use('/reports', reportsRoutes(deps));
   api.use('/settings', settingsRoutes(deps));
   api.use('/shipment', shipmentRoutes(deps));
