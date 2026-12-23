@@ -11,8 +11,10 @@ import { dbNum, rawRows } from './support.js';
  *              `created` = the claim happened inside the window, or has no day (claimDates.ts)
  *   open       `SELECT COUNT(*) WHERE base AND RTRIM(CaseStatus)='Open'`: every case open now, whatever the window (QUIRKS 19, 2026-12-23: it used to need a save
  *              inside the window, so a case still open but last saved before it counted 0)
- *   reimbursed `SELECT COALESCE(SUM(COALESCE(ReimbursedAmount,0)),0) WHERE base AND saved`
- *   withCase   `SELECT COUNT(*) WHERE base AND <CaseId not blank> AND saved`
+ *   reimbursed `SELECT COALESCE(SUM(COALESCE(ReimbursedAmount,0)),0) WHERE base AND saved` (only the customer success ratio uses it now)
+ *   reimbursedAllTime `SELECT COALESCE(SUM(COALESCE(ReimbursedAmount,0)),0) WHERE base`: the "Total Reimbursements" box, whatever the window
+ *   withCase   `SELECT COUNT(*) WHERE base AND <CaseId not blank>`: the "Total Cases" box, every case whatever the window
+ *              (QUIRKS 19, 2026-12-23: both boxes used to need a save inside the window, so a seller with only older cases saw 0)
  *   months     `SELECT COALESCE(SUM(COALESCE(ReimbursedAmount,0)),0) WHERE base AND saved AND MONTH(..)=m AND YEAR(..)=y`, for every month at once (GROUP BY);
  *              a month without rows is absent and counts 0, as the old query's COALESCE gave.
  * The money sums that are shown unrounded (reimbursed, months) keep the old query's WHERE, so MySQL reads and adds the same rows in the same order as
@@ -23,6 +25,7 @@ export interface TableFigures {
   expected: number | null;
   open: number;
   reimbursed: number;
+  reimbursedAllTime: number;
   withCase: number;
   /** reimbursed amount per `${year}-${month}` (month 1-12) */
   months: Map<string, number>;
@@ -35,10 +38,11 @@ const notBlank = (col: string): SQL => sql.raw(`(${col} IS NOT NULL AND RTRIM(${
 export async function tableFigures(db: Db, table: string, base: SQL, created: SQL, saved: SQL): Promise<TableFigures> {
   const t = sql.raw(`\`${table}\``);
   const [totals, reimbursed, months] = await Promise.all([
-    rawRows<{ expected: unknown; open: unknown; withCase: unknown }>(db, sql`
+    rawRows<{ expected: unknown; open: unknown; withCase: unknown; reimbursedAllTime: unknown }>(db, sql`
       SELECT SUM(CASE WHEN ${created} THEN ExpectedAmount END) AS expected,
              COALESCE(SUM(CASE WHEN RTRIM(CaseStatus) = 'Open' THEN 1 ELSE 0 END), 0) AS open,
-             COALESCE(SUM(CASE WHEN ${notBlank('CaseId')} AND ${saved} THEN 1 ELSE 0 END), 0) AS withCase
+             COALESCE(SUM(CASE WHEN ${notBlank('CaseId')} THEN 1 ELSE 0 END), 0) AS withCase,
+             COALESCE(SUM(COALESCE(ReimbursedAmount, 0)), 0) AS reimbursedAllTime
       FROM ${t} WHERE ${base}`),
     rawRows<{ v: unknown }>(db, sql`SELECT COALESCE(SUM(COALESCE(ReimbursedAmount, 0)), 0) AS v FROM ${t} WHERE ${base} AND ${saved}`),
     rawRows<{ y: unknown; m: unknown; v: unknown }>(db, sql`
@@ -51,6 +55,7 @@ export async function tableFigures(db: Db, table: string, base: SQL, created: SQ
     expected: r.expected === null || r.expected === undefined ? null : dbNum(r.expected),
     open: dbNum(r.open),
     reimbursed: dbNum(reimbursed[0]!.v),
+    reimbursedAllTime: dbNum(r.reimbursedAllTime),
     withCase: dbNum(r.withCase),
     months: new Map(months.map((x) => [`${dbNum(x.y)}-${dbNum(x.m)}`, dbNum(x.v)])),
   };
