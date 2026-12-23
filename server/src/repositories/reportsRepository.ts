@@ -259,7 +259,10 @@ export class ReportsRepository extends CommonRepository<Reports> {
       reimbursed = first ? v : reimbursed + v;
       first = false;
     }
-    result.totalReimbursements = truncToInt(roundHalfEven(reimbursed));
+    // the box counts every reimbursement, whatever the window (QUIRKS 19, 2026-12-23); the success ratio below keeps the window
+    let reimbursedAllTime = 0;
+    for (const k of ORDER_MAIN) reimbursedAllTime += f[k].reimbursedAllTime;
+    result.totalReimbursements = truncToInt(roundHalfEven(reimbursedAllTime));
     // fix #19: money recovered / money expected, as a whole percentage (0 when nothing is expected; the original never set it)
     result.averageSuccessRatio = expectedSum > 0 ? truncToInt(roundHalfEven((reimbursed / expectedSum) * 100)) : 0;
 

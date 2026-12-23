@@ -40,7 +40,7 @@ Legend: ✔ fixed on purpose (differs from .NET) · ◻ kept as in .NET (flagged
 
 ## Dashboard
 24. ✔ **fixed 2026-11-19**: a `PersonTokenId` without a `PersonId` means that merchant (it meant everybody); a non-admin user's "all" is the sum of their granted merchants (19).
-25. ✔ The chart's month points counted whole months even when the range started / ended inside one; like the customer dashboard (QUIRKS 19) they count only saves inside the chosen days. **Changed 2026-12-23:** like the customer dashboard, "Open Cases" counts every case open now, whatever the range. `AverageSuccessRatio` was never set by the .NET admin dashboard and its page does not show it: stays 0.
+25. ✔ The chart's month points counted whole months even when the range started / ended inside one; like the customer dashboard (QUIRKS 19) they count only saves inside the chosen days. **Changed 2026-12-23:** like the customer dashboard, "Open Cases", "Total Cases" and "Total Reimbursements" count everything, whatever the range. `AverageSuccessRatio` was never set by the .NET admin dashboard and its page does not show it: stays 0.
 26. ✔ The controller read session key `PersonId`, which the admin login never sets (it set `UserId`); the signed-in admin is checked instead.
 
 ## New (not in .NET)

@@ -84,7 +84,8 @@ export class AdminDashboardRepository {
     result.openCases = 0;
     for (const k of ORDER) result.openCases += f[k].open;
 
-    result.totalReimbursements = truncToInt(roundHalfEven(sumAll((k) => f[k].reimbursed)));
+    // every reimbursement and every case, whatever the window (QUIRKS 19 / ADMIN_QUIRKS 25, 2026-12-23)
+    result.totalReimbursements = truncToInt(roundHalfEven(sumAll((k) => f[k].reimbursedAllTime)));
 
     result.totalCases = 0;
     for (const k of ORDER) result.totalCases += f[k].withCase;
