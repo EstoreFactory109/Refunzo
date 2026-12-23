@@ -103,7 +103,7 @@ export const tableMeta = {
     computed: [],
     smallDateTime: ["createdOn", "modifiedOn"],
     guid: ["id", "personId", "personTokenId", "createdBy", "modifiedBy"],
-    limits: { region: 50, sku: 1000, fnSKU: 1000, asin: 1000, feeProtectorType: 50, category: 200, dimensionUnits: 50, weightUnits: 50, feesCurrency: 50 },
+    limits: { region: 50, sku: 1000, fnSKU: 1000, asin: 1000, feeProtectorType: 50, category: 200, dimensionUnits: 50, weightUnits: 50, feesCurrency: 50, productGroup: 256 },
   },
   listingItems: {
     table: "ListingItems",

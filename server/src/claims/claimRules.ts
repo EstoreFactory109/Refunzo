@@ -55,6 +55,11 @@ export function ruleFor(kind: ClaimKind, region: string | null | undefined): Win
   return REGION_RULES[(region ?? '').trim().toUpperCase()]?.[kind] ?? DEFAULT_RULES[kind];
 }
 
+/** Days of sales a fee overcharge claim counts: the fee claim window (each charge has its own 90 days). */
+export function feeUnitsDays(region: string | null | undefined): number {
+  return ruleFor('fee', region).untilDays ?? 90;
+}
+
 export interface ClaimWindow { claimableFrom: Date; claimVerifyAfter: Date | null; claimableUntil: Date | null }
 
 const DAY_MS = 86_400_000;

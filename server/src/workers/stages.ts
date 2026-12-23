@@ -16,6 +16,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { createGunzip, gunzipSync } from 'node:zlib';
 import type { Redis } from 'ioredis';
 import { addMonths, formatSpApiDate } from '../common/dates.js';
+import { feeUnitsDays } from '../claims/claimRules.js';
 import { dotnetTrim, isNullOrWhiteSpace } from '../common/dotnetString.js';
 import type { PersonTokens } from '../db/schema/entities.js';
 import type { RawHttp } from '../integrations/rawHttp.js';
@@ -342,6 +343,8 @@ async function api<T>(ctx: StageContext, d: StageDeps, method: 'GET' | 'POST', r
 }
 const twelveMonthsAgo = (d: StageDeps) => formatSpApiDate(addMonths(d.today(), -12));
 const todayText = (d: StageDeps) => formatSpApiDate(d.today());
+/** units sold count over the fee claim window (90 days), not 12 months: older charges can no longer be claimed (QUIRKS #58) */
+const feeUnitsFrom = (d: StageDeps, region: string) => formatSpApiDate(new Date(d.today().getTime() - feeUnitsDays(region) * 86_400_000));
 const spawnFor = (ctx: StageContext, stage: string, extra: Partial<NewTask> = {}): NewTask =>
   ({ runDate: ctx.task.runDate, personTokenId: ctx.token.id, personId: ctx.token.personId, stage, ...extra });
 const later = (d: StageDeps, ms: number) => new Date(d.now().getTime() + ms);
@@ -644,7 +647,7 @@ async function salesSync(ctx: StageContext, d: StageDeps): Promise<StageOutcome>
   if (fetchedRecent < 7) {
     const seen = new Map<string, number>();
     for (const r of await d.repos.feeProtector.getAllByPersonId(ctx.token.personId)) seen.set(r.asin, r.unitsSold ?? 0);
-    perDay = [...seen.values()].reduce((s, v) => s + v, 0) / 365;
+    perDay = [...seen.values()].reduce((s, v) => s + v, 0) / feeUnitsDays(ctx.token.region);
   }
   // a file saved this run already brought the recent days up to date: no re-fetch of them from Amazon
   const resyncDays = fromFiles && fromFiles.savedDays > 0 ? 0 : cfg.resyncDays;
@@ -867,7 +870,7 @@ async function salesTotals(ctx: StageContext, d: StageDeps): Promise<StageOutcom
   const fetched = (await d.repos.fetch.salesFetchedDays(ctx.token.id, w.from, w.last)).size;
   await d.repos.fetch.salesDeleteBefore(ctx.token.id, ymd(addMonths(new Date(`${w.today}T00:00:00Z`), -13)));
   if (fetched < total) return { kind: 'done', note: `catch-up: ${fetched} of ${total} days fetched; sales numbers left as they are` };
-  const totals = await d.repos.fetch.salesTotals(ctx.token.id, w.from, w.today);
+  const totals = await d.repos.fetch.salesTotals(ctx.token.id, addDaysText(w.today, -feeUnitsDays(ctx.token.region)), w.today);
   if (mode === 'shadow') { // compare with what the per-product step stored, write nothing
     const stored = new Map<string, number>();
     for (const r of await d.repos.feeProtector.getAllByPersonId(ctx.token.personId)) stored.set(r.asin, r.unitsSold ?? 0);
@@ -914,7 +917,7 @@ async function unitsSoldChunk(ctx: StageContext, d: StageDeps): Promise<StageOut
   for (const asin of asins) {
     await d.pacer.wait(ctx.token.sellerPartnerId, 'orderMetrics');
     const { status, data } = await api<UnitsSoldResponseViewModel>(ctx, d, 'GET', '/sales/v1/orderMetrics', [
-      ['marketplaceIds', ctx.region.marketPlaceId], ['interval', twelveMonthsAgo(d) + '--' + todayText(d)], ['granularity', 'Total'], ['asin', asin],
+      ['marketplaceIds', ctx.region.marketPlaceId], ['interval', feeUnitsFrom(d, ctx.token.region) + '--' + todayText(d)], ['granularity', 'Total'], ['asin', asin],
     ], 'UnitsSoldResponseViewModel');
     if (status === 403) { // the seller has not granted the Sales API: every other ASIN (in every chunk) would be refused too
       await d.redis.set(forbiddenKey, '1', 'EX', 2 * 86_400);

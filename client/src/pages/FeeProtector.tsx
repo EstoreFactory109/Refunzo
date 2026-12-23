@@ -317,7 +317,7 @@ export default function FeeProtector() {
 
   return (
     <>
-      <PageHeader title="Fee Protector" subtitle="The dimensions Amazon charges you for, against your actual ones, for the last 12 months." />
+      <PageHeader title="Fee Protector" subtitle="The dimensions Amazon charges you for, against your actual ones. Units sold count the last 90 days, the time Amazon allows to claim a fee back." />
       <SegmentedTabs idPrefix="fees" ariaLabel="Fee Protector sections" value={tab} onChange={(k) => setTab(k as 'fee-protector' | 'bulk-upload')}
         tabs={[{ key: 'fee-protector', label: 'Fee Protector' }, { key: 'bulk-upload', label: 'Bulk Upload' }]} />
       <ErrorBanner message={error || grid.error} />
@@ -327,7 +327,7 @@ export default function FeeProtector() {
       <TabPanel idPrefix="fees" tab="fee-protector" value={tab} keepMounted>
         <SummaryStrip summary={grid.data?.summary} loading={grid.data === null} />
         <Notice tone="info" static className="ui-fee-help">
-          Money lost = (Amazon fee - your actual fee) x units sold. Click <b>Edit</b> on a product to enter its real dimensions, or use the <b>Bulk Upload</b> tab for many products at once.
+          Money lost = (Amazon's fulfillment fee - the fee your actual size and weight should cost) x units sold in the last 90 days. The referral fee is not counted. Enter the size and weight of the item as packaged for Amazon. Click <b>Edit</b> on a product to enter its real dimensions, or use the <b>Bulk Upload</b> tab for many products at once.
         </Notice>
         <DataGrid columns={columns} data={gridData} rowKey={(r) => r.feeProtectorId} rowTone={(r) => highlightTone(r.highlightColor)}
           toolbar={<TokenSelect tokens={personTokens} value={currentToken} onChange={setCurrentToken} loading={grid.loading && personTokens.length === 0} />}

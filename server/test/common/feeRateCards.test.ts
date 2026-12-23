@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import { auColumn, cardFor, fulfillmentFee, type FeeInput } from '../../src/common/feeRateCards/index.js';
+
+const us = (over: Partial<FeeInput>): FeeInput => ({
+  region: 'USA', longest: 10, median: 8, shortest: 4, dimensionUnits: 'inches', weight: 1, weightUnits: 'pounds', price: 25, apparel: false, productGroup: null,
+  day: '2026-03-01', ...over,
+});
+const au = (over: Partial<FeeInput>): FeeInput => ({
+  region: 'AUS', longest: 30, median: 20, shortest: 10, dimensionUnits: 'centimeters', weight: 400, weightUnits: 'grams', price: 25, apparel: false, productGroup: null,
+  day: '2026-07-01', ...over,
+});
+
+describe('rate card choice', () => {
+  it('picks the card in force on the day; before the first card, the first one; no card for other marketplaces', () => {
+    expect(cardFor('USA', '2026-06-01')!.name).toBe('US 2026');
+    expect(cardFor('USA', '2027-01-14')!.name).toBe('US 2026');
+    expect(cardFor('USA', '2027-01-15')!.name).toBe('US 2027');
+    expect(cardFor('USA', '2025-05-01')!.name).toBe('US 2026');
+    expect(cardFor('AUS', '2026-12-23')!.name).toBe('AU Jun 2026');
+    expect(cardFor('GBR', '2026-12-23')).toBeNull();
+    expect(fulfillmentFee(us({ region: 'GBR' }))).toBeNull();
+  });
+
+  it('cannot price an item without sides or weight', () => {
+    expect(fulfillmentFee(us({ longest: null }))).toBeNull();
+    expect(fulfillmentFee(us({ weight: 0 }))).toBeNull();
+  });
+});
+
+describe('US tiers and bands (2026 card, before the 17 Apr 2026 surcharge)', () => {
+  it('small standard is priced on unit weight, per price column, apparel apart', () => {
+    const small = us({ longest: 12, median: 9, shortest: 0.5, weight: 5, weightUnits: 'ounces' });
+    expect(fulfillmentFee(small)).toMatchObject({ tier: 'Small standard', fee: 3.45 });
+    expect(fulfillmentFee({ ...small, price: 8 })!.fee).toBe(2.56);
+    expect(fulfillmentFee({ ...small, price: 60 })!.fee).toBe(3.71);
+    expect(fulfillmentFee({ ...small, apparel: true })!.fee).toBe(3.59);
+    // the limits are inclusive: exactly 15 x 12 x 0.75 in and 16 oz is still small standard
+    expect(fulfillmentFee(us({ longest: 15, median: 12, shortest: 0.75, weight: 16, weightUnits: 'oz' }))).toMatchObject({ tier: 'Small standard', fee: 3.96 });
+  });
+
+  it('an item over one small-standard side is large standard (any single side moves it up, sides in any order)', () => {
+    // 10 x 8 x 4 in was priced as small standard by the 2022 ladder; dimensional weight 320/139 = 2.30 lb beats 1 lb
+    expect(fulfillmentFee(us({ longest: 4, median: 10, shortest: 8 }))).toMatchObject({ tier: 'Large standard', fee: 6.1 });
+    expect(fulfillmentFee(us({ longest: 17, median: 10, shortest: 3, weight: 5 }))).toMatchObject({ tier: 'Large standard' });
+  });
+
+  it('large standard above 3 lb adds $0.08 per started 4 oz (apparel $0.16 per half lb)', () => {
+    const heavy = us({ longest: 12, median: 10, shortest: 4, weight: 5.1 }); // dim 3.45 lb < 5.1
+    expect(fulfillmentFee(heavy)!.fee).toBe(Math.round((6.97 + 9 * 0.08) * 100) / 100);
+    expect(fulfillmentFee({ ...heavy, apparel: true })!.fee).toBe(Math.round((6.97 + 5 * 0.16) * 100) / 100);
+  });
+
+  it('bulky uses length + girth and shipping weight; heavy items take the 150+ lb rate on unit weight', () => {
+    // 30 x 20 x 10 in: small bulky, dim weight 43.2 lb
+    expect(fulfillmentFee(us({ longest: 30, median: 20, shortest: 10, weight: 10 }))).toMatchObject({ tier: 'Small bulky', fee: Math.round((7.55 + 43 * 0.38) * 100) / 100 });
+    // 50 x 30 x 30 in: length + girth 170 > 130, so extra-large even though each side fits large bulky
+    expect(fulfillmentFee(us({ longest: 50, median: 30, shortest: 30, weight: 40 }))!.tier).toBe('Extra-large');
+    expect(fulfillmentFee(us({ longest: 50, median: 30, shortest: 30, weight: 160 }))).toMatchObject({ tier: 'Extra-large 150+ lb', fee: Math.round((194.95 + 9 * 0.19) * 100) / 100 });
+  });
+
+  it('the 3.5% fuel surcharge applies from 17 Apr 2026', () => {
+    const small = us({ longest: 12, median: 9, shortest: 0.5, weight: 5, weightUnits: 'ounces' });
+    expect(fulfillmentFee({ ...small, day: '2026-04-16' })!.fee).toBe(3.45);
+    expect(fulfillmentFee({ ...small, day: '2026-04-17' })!.fee).toBe(Math.round(3.45 * 1.035 * 100) / 100);
+  });
+
+  it('the 2027 card has the split bulky and the new oversize tiers', () => {
+    const day = '2027-02-01';
+    expect(fulfillmentFee(us({ day, longest: 26, median: 20, shortest: 10, weight: 30 }))!.tier).toBe('Small bulky');
+    expect(fulfillmentFee(us({ day, longest: 35, median: 15, shortest: 10, weight: 30 }))!.tier).toBe('Medium bulky');
+    expect(fulfillmentFee(us({ day, longest: 70, median: 8, shortest: 8, weight: 30 }))!.tier).toBe('Small oversize');
+    expect(fulfillmentFee(us({ day, longest: 100, median: 10, shortest: 10, weight: 30 }))!.tier).toBe('Long oversize');
+    expect(fulfillmentFee(us({ day, longest: 12, median: 9, shortest: 0.5, weight: 1, weightUnits: 'oz' }))!.fee).toBe(Math.round(3.75 * 1.035 * 100) / 100);
+  });
+
+  it('converts centimetres and kilograms', () => {
+    const inches = fulfillmentFee(us({ longest: 12, median: 10, shortest: 4, weight: 2 }))!;
+    const metric = fulfillmentFee(us({ longest: 12 * 2.54, median: 10 * 2.54, shortest: 4 * 2.54, dimensionUnits: 'cm', weight: 2 * 0.45359237, weightUnits: 'kg' }))!;
+    expect(metric.fee).toBe(inches.fee);
+  });
+});
+
+describe('AU tiers, columns and per-kg rates', () => {
+  it('columns depend on price and product group', () => {
+    expect(auColumn(10, 'Kitchen')).toBe(0);
+    expect(auColumn(10, 'Toys')).toBe(1);
+    expect(auColumn(15, 'Sports')).toBe(2);
+    expect(auColumn(15, 'Toys')).toBe(3);
+    expect(auColumn(25, 'Kitchen')).toBe(3);
+    expect(auColumn(null, 'Kitchen')).toBe(3);
+  });
+
+  it('envelopes use unit weight; parcels the greater of unit and dimensional weight (cm / 4000)', () => {
+    expect(fulfillmentFee(au({ longest: 30, median: 20, shortest: 2, weight: 200 }))).toMatchObject({ tier: 'Standard envelope', fee: 5.26 });
+    // 30 x 20 x 10 cm: dim weight 1.5 kg beats 400 g
+    expect(fulfillmentFee(au({}))).toMatchObject({ tier: 'Parcel', shippingWeight: 1500, fee: 8.88 });
+    expect(fulfillmentFee(au({ price: 10, productGroup: 'Pet Products' }))!.fee).toBe(6.19);
+  });
+
+  it('any one side over the parcel limit makes it oversize (the 2022 ladder needed all three)', () => {
+    expect(fulfillmentFee(au({ longest: 50, median: 10, shortest: 5, weight: 600 }))).toMatchObject({ tier: 'Small oversize', fee: 9.94 });
+    expect(fulfillmentFee(au({ longest: 120, median: 30, shortest: 20, weight: 3000 }))!.tier).toBe('Large oversize');
+  });
+
+  it('the per-kg rate applies only above the threshold', () => {
+    // 100 x 60 x 60 cm: dim weight 90 kg on a 20 kg item, standard oversize above 22 kg: 19.39 + 68 kg * 0.01
+    expect(fulfillmentFee(au({ longest: 100, median: 60, shortest: 60, weight: 20000 }))).toMatchObject({ tier: 'Standard oversize', fee: Math.round((19.39 + 68 * 0.01) * 100) / 100 });
+    expect(fulfillmentFee(au({ longest: 120, median: 60, shortest: 60, weight: 40, weightUnits: 'kg' }))).toMatchObject({ tier: 'Extra large' });
+  });
+});

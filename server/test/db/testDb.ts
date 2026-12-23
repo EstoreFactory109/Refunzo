@@ -29,6 +29,7 @@ export async function createTestDb(): Promise<TestDb> {
     await admin.query(readFileSync('sql/migrations/016_claim_deadlines.sql', 'utf8')); // claim deadline / valuation columns
     await admin.query(readFileSync('sql/migrations/017_product_costs.sql', 'utf8')); // the seller's cost per product
     await admin.query(readFileSync('sql/migrations/018_removal_orders_inbound_paid.sql', 'utf8')); // removal orders, inbound paid amounts
+    await admin.query(readFileSync('sql/migrations/019_fee_protector_fulfillment_fee.sql', 'utf8')); // fulfillment-only fee, price, product group
   } finally {
     await admin.end();
   }

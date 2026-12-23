@@ -749,6 +749,10 @@ export interface FeeProtector {
   feesCurrency: string;
   unitsSold: number | null;
   moneyLost: number | null;
+  /** fulfillment-only fee from the fees report (Amazon rows; migration 019) */
+  fulfillmentFee: number | null;
+  salesPrice: number | null;
+  productGroup: string | null;
   isActive: boolean;
   createdBy: string;
   createdOn: Date;
@@ -778,6 +782,9 @@ export function newFeeProtector(init: Partial<FeeProtector> = {}): FeeProtector 
     feesCurrency: '',
     unitsSold: null,
     moneyLost: null,
+    fulfillmentFee: null,
+    salesPrice: null,
+    productGroup: null,
     isActive: false,
     createdBy: ZERO_GUID,
     createdOn: minDateTime(),
