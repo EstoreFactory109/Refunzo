@@ -9,10 +9,8 @@ import { routeGuid } from '../../http/mvc.js';
 import type { AdminUpdateCaseViewModel } from '../models/viewModels.js';
 import type { AdminDeps } from '../deps.js';
 import { gridAction } from '../../grids/paged.js';
-import { reconciliationSpecs, byClientMerchant } from '../../grids/specs/admin.js';
-import { ADMIN_RECONCILIATION_DEPS } from '../../grids/dependencies.js';
+import { reconciliationSpecs } from '../../grids/specs/admin.js';
 import type { Row } from '../../grids/specs/customer.js';
-import { scopeKey } from '../scope.js';
 
 /** The merchant of the shipment (`personTokenId`: query for highlight / delete, JSON field for the update). Required: ShipmentId alone is not unique (ADMIN_QUIRKS 22). */
 function requireToken(value: unknown): string {
@@ -25,10 +23,11 @@ export function shipmentRoutes(d: AdminDeps): Router {
   const r = Router();
   const sh = d.admin.shipments;
 
+  // a page comes straight from SQL (ADMIN_QUIRKS 27); without `page` the old bare array of every row
   r.get('/grid/view/model', gridAction<Row>({
-    spec: reconciliationSpecs['shipment']!, extra: ['personId', 'personTokenId'], prefilter: byClientMerchant,
+    spec: reconciliationSpecs['shipment']!, extra: ['personId', 'personTokenId'],
     load: async (ctx) => sh.getGridViewModel(await adminScope(d, ctx.session)),
-    cached: { cache: d.cache, grid: 'admin-shipment', deps: ADMIN_RECONCILIATION_DEPS['shipment']!, owner: async (ctx) => scopeKey(await adminScope(d, ctx.session)) },
+    sqlPage: async (ctx, q) => sh.getGridPage(q, await adminScope(d, ctx.session)),
   }));
 
   /** An unknown upload is a 404 (the .NET answered 200 with an empty, unnamed file). */

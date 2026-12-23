@@ -1,4 +1,4 @@
-import { and, eq, gt, type SQL } from 'drizzle-orm';
+import { and, eq, gt, sql, type SQL } from 'drizzle-orm';
 import type { AnyMySqlColumn, AnyMySqlTable } from 'drizzle-orm/mysql-core';
 import { roundAwayFromZero } from '../../common/dotnetMath.js';
 import { guidEq } from '../../common/guid.js';
@@ -12,7 +12,13 @@ import type { Repositories } from '../../repositories/index.js';
 import type { RepoDeps } from '../../repositories/support.js';
 import * as vm from '../models/viewModels.js';
 import type { AdminCoreRepos } from './index.js';
-import { SCOPE_ALL, inScope, notDataOnlySql, scopeSql, type AdminScope } from '../scope.js';
+import { SCOPE_ALL, inScope, inScopeSql, notDataOnlySql, scopeSql, type AdminScope } from '../scope.js';
+import type { Db } from '../../db/connection.js';
+import { r2Sql, sqlDate, sqlNullableText, sqlNumber, sqlPage, sqlText, type SqlColumn } from '../../grids/sqlPaged.js';
+import type { PagedResult } from '../../grids/paged.js';
+import type { GridQuery } from '../../grids/query.js';
+import { byClientMerchantSql, reconciliationSpecs } from '../../grids/specs/admin.js';
+import type { Row } from '../../grids/specs/customer.js';
 import { caseMessage } from '../caseNotification.js';
 
 /** What every reconciliation row has in common (the six Backend* tables the admin tool lists). */
@@ -41,7 +47,22 @@ interface Spec<E extends CaseRow> {
   /** The id carried by the Update*CaseViewModel. */
   idOf: (m: never) => string;
   grid: (e: E) => unknown;
+  /** How the grid's columns (grids/specs/admin.ts, same keys) sort and match in SQL: the twin of `grid` above, for the pages answered by SQL. */
+  columns: (c: Record<string, AnyMySqlColumn>) => Record<string, SqlColumn>;
 }
+
+/** `Math.Round(x ?? 0.0, 2)` (r2 above) as a grid column. */
+const money = (x: AnyMySqlColumn): SqlColumn => sqlNumber(r2Sql(sql`COALESCE(${x}, 0)`));
+/** Reimbursed / Case Id / Case Status / Action, the last four columns of every reconciliation grid. */
+const tailSql = (c: Record<string, AnyMySqlColumn>): Record<string, SqlColumn> => ({
+  reimbursedAmount: money(c['reimbursedAmount']!), caseId: sqlText(c['caseId']!), caseStatus: sqlText(c['caseStatus']!), highlightColor: sqlNumber(sql`${c['highlightColor']!}`),
+});
+/** Damaged / Disposed / Missing share their columns. */
+const inventorySql = (c: Record<string, AnyMySqlColumn>): Record<string, SqlColumn> => ({
+  fnSKU: sqlText(c['fnSKU']!), asin: sqlText(c['asin']!), dateAndTime: sqlDate(c['dateAndTime']!), referenceId: sqlText(c['referenceId']!), reason: sqlText(c['reasonCode']!),
+  disposition: sqlText(c['disposition']!), discrepancy: sqlNumber(sql`${c['discrepancyUnits']!}`, true), expectedAmount: money(c['expectedAmount']!),
+  currency: sqlNullableText(c['currency']!), ...tailSql(c),
+});
 
 export interface ReconciliationType {
   path: string;
@@ -60,6 +81,11 @@ const SPECS: Spec<CaseRow>[] = [
       reimbursed: e.reimbursedUnits ?? 0, discrepancy: e.discrepancyUnits ?? 0, expectedAmount: r2(e.expectedAmount), currency: e.currency, reimbursedAmount: r2(e.reimbursedAmount),
       caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
     }),
+    columns: (c) => ({
+      fnSKU: sqlText(c['fnSKU']!), asin: sqlText(c['asin']!), lost: sqlNumber(sql`${c['lostUnits']!}`, true), found: sqlNumber(sql`${c['foundUnits']!}`, true),
+      reimbursed: sqlNumber(sql`${c['reimbursedUnits']!}`, true), discrepancy: sqlNumber(sql`${c['discrepancyUnits']!}`, true), expectedAmount: money(c['expectedAmount']!),
+      currency: sqlNullableText(c['currency']!), ...tailSql(c),
+    }),
   }),
   spec({ // DamagedInventory
     path: 'damagedinventory', repo: (r) => r.backendDamagedInventory, table: t.backendDamagedInventory, onlyPositiveExpected: false, label: 'FnSKU',
@@ -69,6 +95,7 @@ const SPECS: Spec<CaseRow>[] = [
       reason: s(e.reasonCode), disposition: s(e.disposition), discrepancy: e.discrepancyUnits ?? 0, expectedAmount: r2(e.expectedAmount), currency: e.currency,
       reimbursedAmount: r2(e.reimbursedAmount), caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
     }),
+    columns: inventorySql,
   }),
   spec({ // DisposedInventory
     path: 'disposedinventory', repo: (r) => r.backendDisposedInventory, table: t.backendDisposedInventory, onlyPositiveExpected: false, label: 'FnSKU',
@@ -78,6 +105,7 @@ const SPECS: Spec<CaseRow>[] = [
       reason: s(e.reasonCode), disposition: s(e.disposition), discrepancy: e.discrepancyUnits ?? 0, expectedAmount: r2(e.expectedAmount), currency: e.currency,
       reimbursedAmount: r2(e.reimbursedAmount), caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
     }),
+    columns: inventorySql,
   }),
   spec({ // MissingInventory
     path: 'missinginventory', repo: (r) => r.backendMissingInventory, table: t.backendMissingInventory, onlyPositiveExpected: false, label: 'FnSKU',
@@ -87,6 +115,7 @@ const SPECS: Spec<CaseRow>[] = [
       reason: s(e.reasonCode), disposition: s(e.disposition), discrepancy: e.discrepancyUnits ?? 0, expectedAmount: r2(e.expectedAmount), currency: e.currency,
       reimbursedAmount: r2(e.reimbursedAmount), caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
     }),
+    columns: inventorySql,
   }),
   spec({ // Underpaid
     path: 'underpaid', repo: (r) => r.backendUnderpaid, table: t.backendUnderpaid, onlyPositiveExpected: false, label: 'ASIN',
@@ -97,6 +126,11 @@ const SPECS: Spec<CaseRow>[] = [
       reimbursedUnits: e.reimbursedUnits, expectedAmount: r2(e.expectedAmount), currency: e.currency, reimbursedAmount: r2(e.reimbursedAmount),
       caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
     }),
+    columns: (c) => ({
+      fnSKU: sqlText(c['fnSKU']!), reimbursedDate: sqlDate(c['reimbursedDate']!), reimbursementId: sqlText(c['reimbursementId']!), reason: sqlText(c['reasonCode']!),
+      amountPerUnit: money(c['amountPerUnitReimbursed']!), amountActual: money(c['amountPerUnitActual']!), reimbursedUnits: sqlNumber(sql`${c['reimbursedUnits']!}`),
+      expectedAmount: money(c['expectedAmount']!), currency: sqlNullableText(c['currency']!), ...tailSql(c),
+    }),
   }),
   spec({ // Fees
     path: 'fees', repo: (r) => r.backendFees, table: t.backendFees, onlyPositiveExpected: false, label: 'ASIN',
@@ -105,6 +139,10 @@ const SPECS: Spec<CaseRow>[] = [
       personId: e.personId, personTokenId: e.personTokenId, feesId: e.id, fnSKU: e.fnSKU, asin: e.asin, quantity: e.quantity, chargedFee: r2(e.chargedFee), actualFee: r2(e.actualFee),
       differenceInFees: r2(e.differenceInFees), expectedAmount: r2(e.expectedAmount), reimbursedAmount: r2(e.reimbursedAmount),
       caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
+    }),
+    columns: (c) => ({
+      fnSKU: sqlText(c['fnSKU']!), asin: sqlText(c['asin']!), quantity: sqlNumber(sql`${c['quantity']!}`), chargedFee: money(c['chargedFee']!), actualFee: money(c['actualFee']!),
+      differenceInFees: money(c['differenceInFees']!), expectedAmount: money(c['expectedAmount']!), ...tailSql(c),
     }),
   }),
 ];
@@ -135,6 +173,26 @@ export class AdminReconciliationRepository {
    * Every active row the user may see (IsAdmin: every client; others: their granted merchants. Fix ADMIN_QUIRKS 19), Lost: only rows with an expected amount > 0,
    * in table order. The UI filters by client / merchant itself.
    */
+  /**
+   * One page of the grid, answered by MySQL (grids/sqlPaged.ts): the same rows as getGridViewModel() + the in-memory engine, without loading the table. The base is
+   * what getGridViewModel() keeps (IsActive, Lost: ExpectedAmount > 0, the user's permissions) plus the page's client / merchant pre-filter.
+   */
+  async getGridPage(path: string, q: GridQuery, scope: AdminScope = SCOPE_ALL): Promise<PagedResult<Row>> {
+    const sp = this.spec(path);
+    const cols = sp.table as unknown as Record<string, AnyMySqlColumn>;
+    const pick = byClientMerchantSql(q, this.col(sp, 'personId'), this.col(sp, 'personTokenId'));
+    const base = and(
+      eq(this.col(sp, 'isActive'), true), sp.onlyPositiveExpected ? gt(this.col(sp, 'expectedAmount'), 0) : undefined,
+      scopeSql(scope, this.col(sp, 'personId'), this.col(sp, 'personTokenId')), inScopeSql(scope, this.col(sp, 'personId'), this.col(sp, 'personTokenId')), pick,
+      notDataOnlySql(this.col(sp, 'personId')), // hidden data-only accounts, as getGridViewModel()
+    ) as SQL;
+    return sqlPage<CaseRow, Row>({
+      db: this.deps.db as Db, table: sp.table, id: this.col(sp, 'id'), base, spec: reconciliationSpecs[path]!, columns: sp.columns(cols), query: q,
+      toRows: (rows) => rows.map(sp.grid),
+      avoidIndex: 'ix_active_saved',
+    });
+  }
+
   async getGridViewModel(path: string, scope: AdminScope = SCOPE_ALL): Promise<unknown[]> {
     const sp = this.spec(path);
     const where = and(

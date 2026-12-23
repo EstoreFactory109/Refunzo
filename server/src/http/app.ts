@@ -119,9 +119,11 @@ export function createApp(deps: AppDeps, opts: AppOptions): Express {
   if (opts.clientDir) {
     const dir = resolve(opts.clientDir);
     if (!existsSync(join(dir, 'index.html'))) throw new Error(`CLIENT_DIST_DIR has no index.html: ${dir}`);
-    // The build's files under /assets have the content hash in their name: a browser may keep them for a year. The page itself (index.html) is always re-checked,
-    // so a new deployment is picked up at once.
-    app.use('/app', express.static(dir, { index: false, setHeaders: (res, file) => { if (/[\\/]assets[\\/]/.test(file)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); } }));
+    // The build's files whose name carries a content hash (assets/name-XXXXXXXX.ext, Vite's 8-character hash) may be kept by a browser for a year. Anything
+    // else - index.html, and files copied from public/ without a hash, even under assets/ - is re-checked, so a new deployment is picked up at once.
+    // Same rule as the nginx door (client/nginx.conf.template).
+    const hashed = /[\\/]assets[\\/](?:.+[\\/])?[^\\/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
+    app.use('/app', express.static(dir, { index: false, setHeaders: (res, file) => { if (hashed.test(file)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); } }));
     const sendIndex = (res: import('express').Response) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(join(dir, 'index.html')); };
     app.get(/^\/app(?:\/.*)?$/, (req, res, next) => (req.path.startsWith(`${opts.basePath ?? '/app/api'}`) ? next() : sendIndex(res)));
     if (opts.admin) {

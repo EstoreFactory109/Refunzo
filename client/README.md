@@ -2,6 +2,12 @@
 
 Port of the Blazor WebAssembly client (`eStore.Refunds/eStore.Refunds/Client`): 21 pages, same routes under `/app`, same texts, validation and API calls, talking to the Node
 server in `../server` (API at `/app/api`, cookie session `.AspNetCore.Session`). The original CSS, images and Font Awesome are reused as they are.
+
+**Theme stylesheets** (Metronic 8 and Font Awesome 5, in `src/app/theme/vendor/`) are imported by `src/main.tsx`, so the build gives them and their fonts content-hashed
+names: the web door caches only hashed files under `/app/assets/` for a year (`nginx.conf.template`), and `scripts/check-dist.ts` (run by `npm run build`) fails if a
+stylesheet, script or font there has no hash. `vite build` drops the theme rules that no file in `index.html` or `src/` uses (2.2 MB -> about 0.2 MB), so
+**write theme classes out in full** (`'badge-light-primary'`, `` `fa ${on ? 'fa-eye-slash' : 'fa-eye'}` ``), never assembled (`` `badge-light-${tone}` ``): an assembled
+name is not seen and its rule is dropped. `npm run dev` serves the theme whole, so check such a change with `npm run build && npm run preview`.
 Rules and building blocks of the port: `CONVERSION.md`. Every behaviour that was kept although it looks wrong is listed in `QUIRKS.md`.
 
 ```bash

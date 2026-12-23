@@ -2,6 +2,8 @@
  * The columns of the back-office lists, as the admin pages define them (client/src/admin/pages/*): key, caption, what can be sorted / filtered / searched, the SORT value and
  * the FILTER text. Copied from those pages; test/golden/grids.json (produced by the client's own definitions in client/src/lib/gridSpecs/admin.ts) fails when a copy drifts.
  */
+import { and, eq, type SQL } from 'drizzle-orm';
+import type { AnyMySqlColumn } from 'drizzle-orm/mysql-core';
 import { guidEq } from '../../common/guid.js';
 import { ZERO_GUID } from '../../db/csharpDefaults.js';
 import type { EngineColumn } from '../engine.js';
@@ -56,6 +58,15 @@ export function byClientMerchant(rows: Row[], q: GridQuery): Row[] {
   if (c && m) return rows.filter((r) => guidEq(r['personId'], personId) && guidEq(r['personTokenId'], tokenId));
   if (c) return rows.filter((r) => guidEq(r['personId'], personId));
   return rows;
+}
+
+/** byClientMerchant as SQL (the lists paged in SQL): client + merchant, else client, else everybody. A CHAR(36) compare ignores case, like guidEq. */
+export function byClientMerchantSql(q: GridQuery, personCol: AnyMySqlColumn, tokenCol: AnyMySqlColumn): SQL | undefined {
+  const personId = q.extra['personId'], tokenId = q.extra['personTokenId'];
+  const c = personId !== undefined && !guidEq(personId, ZERO_GUID), m = tokenId !== undefined && !guidEq(tokenId, ZERO_GUID);
+  if (c && m) return and(eq(personCol, personId.toLowerCase()), eq(tokenCol, tokenId.toLowerCase()));
+  if (c) return eq(personCol, personId.toLowerCase());
+  return undefined;
 }
 
 const STATUS_TEXT: Record<number, string> = { 1: 'Active', 2: 'Partially Inactive', 3: 'Inactive' };

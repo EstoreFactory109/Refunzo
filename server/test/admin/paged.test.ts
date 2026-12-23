@@ -69,13 +69,14 @@ describe.skipIf(!TEST_MYSQL_URL)('admin paged lists (real MySQL)', () => {
     expect((await page(staff.agent, 'LostInventory/grid/view/model', 'page=1&pageSize=5')).total).toBe(24);
   });
 
-  it('the reconciliation lists are cached per scope for the daily-import tables; a case update through the API shows on the very next page; the real-time lists never are', async () => {
+  it('the reconciliation lists are paged by SQL, never cached (ADMIN_QUIRKS 27); a case update through the API shows on the very next page; the real-time lists are not cached either', async () => {
     const { agent } = await x.loginAdmin();
-    const first = await page(agent, 'LostInventory/grid/view/model', 'page=1&pageSize=25&personId=' + A.id);
     const stats = () => ({ ...cache.stats });
-    const hitsBefore = stats().hits;
+    const before = stats();
+    const first = await page(agent, 'LostInventory/grid/view/model', 'page=1&pageSize=25&personId=' + A.id);
     await page(agent, 'LostInventory/grid/view/model', 'page=2&pageSize=5');
-    expect(stats().hits).toBe(hitsBefore + 1);
+    await page(agent, 'Shipment/grid/view/model', 'page=1&pageSize=5');
+    expect(stats()).toEqual(before); // no cache read, no cache write
     const target = first.rows.find((r: { fnSKU: string }) => r.fnSKU === 'FN-Alpha-01');
     expect(target.caseStatus ?? '').toBe('');
     await agent.post(`${ADMIN_BASE}/LostInventory/update/case/information`).send({ lostInventoryId: target.lostInventoryId, caseId: '777', caseStatus: 'Open', reimbursedAmount: 3 }).expect(200);

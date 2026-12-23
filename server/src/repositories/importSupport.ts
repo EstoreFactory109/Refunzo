@@ -18,6 +18,35 @@ export function stripQuoted(raw: string): string {
   return t.length >= 2 && t.startsWith('"') && t.endsWith('"') ? t.slice(1, -1) : t;
 }
 
+// ---- batched lookups for the report imports
+// An import used to look its existing row up once per report line (one query per line, each reading every row of the person, or of the table).
+// It now loads the rows of a batch of ASINs with one query and looks them up in memory. Same answers: every import writes only after its loop, so
+// each per-line lookup saw the database as it was at the start of the call; the FIRST matching row (table order) wins, as `get(...)[0]` did.
+
+/** ASINs per batch: bounds memory (only these ASINs' rows are loaded) and keeps queries few. */
+export const ASIN_BATCH = 500;
+
+/** `items` in slices of `size` (the last one shorter). */
+export function* inBatches<T>(items: readonly T[], size = ASIN_BATCH): Generator<T[]> {
+  for (let i = 0; i < items.length; i += size) yield items.slice(i, i + size);
+}
+
+/**
+ * A lookup key from string fields, compared exactly (ordinal, case-sensitive) like the C# predicates. A row with a missing (null) field never matched
+ * a report line (null !== string), so it gets no key.
+ */
+export const keyOf = (...parts: (string | null | undefined)[]): string | null =>
+  (parts.every((p) => typeof p === 'string') ? parts.join('\u0000') : null);
+
+/** The first row per key, in the order given (rows without a key are left out). */
+export function firstBy<T>(rows: Iterable<T>, key: (r: T) => string | null, into = new Map<string, T>()): Map<string, T> {
+  for (const r of rows) {
+    const k = key(r);
+    if (k !== null && !into.has(k)) into.set(k, r);
+  }
+  return into;
+}
+
 /** C# int arithmetic (unchecked 32-bit wrap). */
 export const i32 = (n: number): number => n | 0;
 

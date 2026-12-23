@@ -45,6 +45,18 @@ export function scopeSql(scope: AdminScope, personCol: AnyMySqlColumn, tokenCol?
   return ids.length === 0 ? sql`1 = 0` : inArray(tokenCol ?? personCol, ids);
 }
 
+/**
+ * inScope() as SQL, row by row (undefined = no restriction): a row with a merchant (not empty, not the zero Guid) is visible when that merchant is granted, otherwise
+ * when its client is. Used together with scopeSql() where a list used to apply `scopeSql` in SQL and then `inScope` in memory, so the SQL list is the same set of rows.
+ */
+export function inScopeSql(scope: AdminScope, personCol: AnyMySqlColumn, tokenCol: AnyMySqlColumn): SQL | undefined {
+  if (scope.all) return undefined;
+  const tokens = [...scope.tokenIds], people = [...scope.personIds];
+  const tokenOk = tokens.length === 0 ? sql`1 = 0` : inArray(tokenCol, tokens);
+  const personOk = people.length === 0 ? sql`1 = 0` : inArray(personCol, people);
+  return sql`(CASE WHEN ${tokenCol} IS NOT NULL AND ${tokenCol} <> '' AND LOWER(${tokenCol}) <> ${ZERO_GUID} THEN ${tokenOk} ELSE ${personOk} END)`;
+}
+
 /** The same as raw SQL text over a table alias-free column names (for the dashboard's hand-written aggregates). */
 export function scopeRawSql(scope: AdminScope, column: 'PersonId' | 'PersonTokenId'): SQL {
   if (scope.all) return sql`1 = 1`;

@@ -391,10 +391,13 @@ describe('serving the built client', () => {
     const dir = mkdtempSync(join(tmpdir(), 'client-'));
     mkdirSync(join(dir, 'assets'));
     writeFileSync(join(dir, 'index.html'), '<html>INDEX</html>');
-    writeFileSync(join(dir, 'assets', 'App-abc123.js'), 'x');
+    writeFileSync(join(dir, 'assets', 'App-BhmYHjwl.js'), 'x');
+    mkdirSync(join(dir, 'assets', 'media'));
+    writeFileSync(join(dir, 'assets', 'media', 'blank.png'), 'x'); // copied from public/: no hash, so not cached for good
     writeFileSync(join(dir, 'logo.png'), 'x');
     const app = createApp({} as never, { sessionSecret: 's', clientDir: dir, admin: { deps: { repos: {}, admin: {} } as never } });
-    expect((await request(app).get('/app/assets/App-abc123.js')).headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect((await request(app).get('/app/assets/App-BhmYHjwl.js')).headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect((await request(app).get('/app/assets/media/blank.png')).headers['cache-control']).not.toContain('immutable');
     expect((await request(app).get('/app/logo.png')).headers['cache-control']).not.toContain('immutable');
     expect((await request(app).get('/app/dashboard')).headers['cache-control']).toBe('no-cache');
     expect((await request(app).get('/admin/persons')).headers['cache-control']).toBe('no-cache');

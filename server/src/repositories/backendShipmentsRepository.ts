@@ -60,17 +60,26 @@ export class BackendShipmentsRepository extends CommonRepository<BackendShipment
 
     const inserts: BackendShipments[] = [];
     const updates: BackendShipments[] = [];
-    for (const item of uniqueList) {
-      const existing = (await this.get(
-        (b) => b.isActive === true && guidEq(b.personId, token.personId) && b.region === token.region && b.shipmentId === item,
+    // Both reads happen ONCE, before the loop (they ran once per shipment, each reading every row of the person). Same answers: nothing is
+    // written until after the loop, so every shipment saw these same rows; the first existing row per ShipmentId wins, as `get(...)[0]` did,
+    // and filtering `activeItems` keeps its row order, so each FnSKU is valued with the same row.
+    // (a Map compares keys like `===`, so the lookup by ShipmentId is exactly the old `b.shipmentId === item`)
+    const existingByShipmentId = new Map<BackendShipments['shipmentId'], BackendShipments>();
+    if (uniqueList.length > 0) {
+      for (const b of await this.get(
+        (b) => b.isActive === true && guidEq(b.personId, token.personId) && b.region === token.region,
         eq(backendShipments.personId, personId),
-      ))[0];
+      )) if (!existingByShipmentId.has(b.shipmentId)) existingByShipmentId.set(b.shipmentId, b);
+    }
+    const activeItems: BackendShipmentItems[] = uniqueList.length === 0 ? [] : await this.repos.backendShipmentItems.getEntities(
+      (b) => b.isActive === true && guidEq(b.personId, token.personId),
+      and(eq(this.repos.backendShipmentItems.personIdColumn, personId), eq(this.repos.backendShipmentItems.isActiveColumn, true)),
+    );
+    for (const item of uniqueList) {
+      const existing = existingByShipmentId.get(item);
       const group = list.filter((l) => l.shipmentId === item);
       const fnSKUs = group.map((l) => l.fnSKU);
-      const allItems: BackendShipmentItems[] = await this.repos.backendShipmentItems.getEntities(
-        (b) => fnSKUs.includes(b.fnSKU) && b.isActive === true && guidEq(b.personId, token.personId),
-        and(eq(this.repos.backendShipmentItems.personIdColumn, personId), eq(this.repos.backendShipmentItems.isActiveColumn, true)),
-      );
+      const allItems = activeItems.filter((b) => fnSKUs.includes(b.fnSKU));
 
       // one valuation row per FnSKU: the token's currency first, else the first row (fix #11)
       const tokCurrency = (() => { try { return regionToCurrency(token.region); } catch { return null; } })();
