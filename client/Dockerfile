@@ -15,11 +15,13 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 
-# only what `npm run build` (tsc --noEmit && vite build) reads
+# only what `npm run build` (tsc --noEmit && vite build && tsx scripts/check-dist.ts) reads
 COPY index.html vite.config.ts tsconfig.json ./
 COPY public ./public
 COPY src ./src
 COPY test ./test
+# run by `npm run build` after vite build: fails if a CSS/JS/font file of the build has no content hash (nginx caches those for a year)
+COPY scripts/check-dist.ts ./scripts/check-dist.ts
 RUN npm run build
 
 # ---------- phase 2: production ----------

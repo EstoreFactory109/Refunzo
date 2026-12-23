@@ -8,6 +8,8 @@ npm-debug.log*
 .env.*
 *.md
 scripts
+# ...except the check `npm run build` runs after vite build (see Dockerfile)
+!scripts/check-dist.ts
 docker-compose*.yml
 Dockerfile
 .dockerignore
