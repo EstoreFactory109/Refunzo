@@ -6,6 +6,21 @@
 # CHECK (optional) = "<service> <command>", run inside that container once everything is healthy (the server uses it to test the database).
 set -euo pipefail
 
+# One deploy at a time on this host. The client and server workflows both start on a push to main and deploy here; the prune at the end of
+# one (docker image prune -a) deleted the other's image while it was still being pulled ("failed to Lchown ... no such file or directory",
+# 2026-12-23). The lock is held until this script exits; a deploy that cannot get it within 20 minutes stops before changing anything.
+LOCK=/tmp/refunzo-deploy.lock
+if command -v flock >/dev/null 2>&1; then
+  [ -e "$LOCK" ] || touch "$LOCK"
+  exec 9<"$LOCK" # read-only is enough for flock, so a lock file another deploy user created still works
+  if ! flock -n 9; then
+    echo "another deploy is running on this host: waiting for it (up to 20 minutes)"
+    flock -w 1200 9 || { echo "::error::another deploy held the host for 20 minutes; nothing was changed"; exit 1; }
+  fi
+else
+  echo "::warning::flock is not installed on this host: deploys are not serialized"
+fi
+
 IMAGE_VAR="$1"; IMAGE="$2"; SERVICES="$3"; DIR="$4"; CHECK="${5:-}"
 cd "$DIR"
 
