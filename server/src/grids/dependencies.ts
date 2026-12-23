@@ -8,7 +8,7 @@ export const SHIPMENTS_DEPS: Dependency[] = [person('AllShipments'), person('Shi
 export const FEES_DEPS: Dependency[] = [person('FeeProtector'), person('ListingItems')];
 export const CASES_DEPS: Dependency[] = [
   person('BackendShipments'), person('BackendLostInventory'), person('BackendDamagedInventory'), person('BackendDisposedInventory'), person('BackendMissingInventory'),
-  person('BackendUnderpaid'), person('BackendFees'), global('AmazonRegions'),
+  person('BackendUnderpaid'), person('BackendFees'), person('BackendOtherClaims'), global('AmazonRegions'),
 ];
 export const REPORTS_DEPS: Dependency[] = [person('Reports'), person('PersonTokens')];
 

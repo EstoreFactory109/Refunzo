@@ -40,6 +40,7 @@ export const reconciliationColumns: Record<string, Col[]> = {
   missing: [...inventory, ...tail],
   damaged: [...inventory, ...tail],
   underpaid: [...[text('fnSKU', 'Fn SKU'), dateCol('reimbursedDate', 'Date'), text('reimbursementId', 'Reimbursement Id'), text('reason', 'Reason'), num('amountPerUnit', 'Amount Per Unit'), num('amountActual', 'Actual'), num('reimbursedUnits', 'Units'), money('expectedAmount', 'Expected Amount'), num('currency', 'Currency')], ...tail],
+  otherclaims: [...[text('claimType', 'Type'), text('fnSKU', 'Fn SKU'), text('sku', 'SKU'), text('orderId', 'Order / Month'), dateCol('eventDate', 'Date'), num('units', 'Units'), num('unitValue', 'Per Unit'), text('details', 'Details'), money('expectedAmount', 'Expected Amount'), num('currency', 'Currency')], ...tail],
   fees: [...[text('fnSKU', 'Fn SKU'), text('asin', 'ASIN'), num('quantity', 'Quantity'), num('chargedFee', 'Charged Fees'), num('actualFee', 'Fee Preview'), num('differenceInFees', 'Difference'), money('expectedAmount', 'Expected Amount')], ...tail],
   shipments: [
     ...[{ key: 'shipmentId', caption: 'Shipment Id', value: (r: AdminRow) => str(r['shipmentId']) } as Col, num('shippedQuantity', 'Shipped'), num('locatedQuantity', 'Located'), num('discrepancyQuantity', 'Discrepancy'), money('expectedAmount', 'Expected'), num('currency', 'Currency')],

@@ -7,7 +7,7 @@ import { guidEq } from '../../common/guid.js';
 import type { CommonRepository, BaseEntity } from '../../db/commonRepository.js';
 import { newNotifications } from '../../db/schema/entities.js';
 import type {
-  BackendDamagedInventory, BackendDisposedInventory, BackendFees, BackendLostInventory, BackendMissingInventory, BackendUnderpaid,
+  BackendDamagedInventory, BackendDisposedInventory, BackendFees, BackendLostInventory, BackendMissingInventory, BackendOtherClaims, BackendUnderpaid,
 } from '../../db/schema/entities.js';
 import * as t from '../../db/schema/tables.js';
 import type { Repositories } from '../../repositories/index.js';
@@ -152,6 +152,22 @@ const SPECS: Spec<CaseRow>[] = [
       differenceInFees: money(c['differenceInFees']!), expectedAmount: money(c['expectedAmount']!), ...tailSql(c),
     }),
   }),
+  spec({ // OtherClaims (BackendOtherClaims: customer returns, removal orders, storage fees; QUIRKS #59)
+    path: 'otherclaims', repo: (r) => r.backendOtherClaims, table: t.backendOtherClaims, onlyPositiveExpected: false, label: 'FnSKU',
+    updateModel: 'AdminUpdateOtherClaimCaseViewModel', idOf: (m: vm.AdminUpdateOtherClaimCaseViewModel) => m.otherClaimId,
+    grid: (e: BackendOtherClaims) => vm.newAdminOtherClaimsGridViewModel({
+      personId: e.personId, personTokenId: e.personTokenId, otherClaimId: e.id, claimType: OTHER_CLAIM_LABEL[e.claimType] ?? e.claimType, sku: e.sku, fnSKU: e.fnSKU,
+      asin: e.asin, orderId: s(e.orderId), eventDate: e.eventDate, units: e.units, unitValue: e.unitValue === null ? null : r2(e.unitValue), details: s(e.details),
+      expectedAmount: r2(e.expectedAmount), currency: e.currency, reimbursedAmount: r2(e.reimbursedAmount), caseId: e.caseId, caseStatus: e.caseStatus,
+      highlightColor: e.highlightColor,
+    }),
+    columns: (c) => ({
+      claimType: sqlText(sql`(CASE ${c['claimType']!} ${sql.join(Object.entries(OTHER_CLAIM_LABEL).map(([k, v]) => sql`WHEN ${k} THEN ${v}`), sql` `)} ELSE ${c['claimType']!} END)`),
+      fnSKU: sqlText(c['fnSKU']!), sku: sqlText(c['sku']!), orderId: sqlText(c['orderId']!), eventDate: sqlDate(c['eventDate']!),
+      units: sqlNumber(sql`${c['units']!}`), unitValue: sqlNumber(r2Sql(c['unitValue']!)), details: sqlText(c['details']!), expectedAmount: money(c['expectedAmount']!),
+      currency: sqlNullableText(c['currency']!), ...tailSql(c),
+    }),
+  }),
 ];
 
 /** A list row plus its claim window columns (Claim Status, Claim By). */
@@ -159,8 +175,10 @@ const withClaim = (sp: Spec<CaseRow>, e: CaseRow): Row => ({ ...(sp.grid(e) as R
 
 /** Which claim each list holds, for its day (claimDates.ts). */
 const CLAIM_KIND: Record<string, ClaimKind> = {
-  lostinventory: 'lost', damagedinventory: 'damaged', disposedinventory: 'disposed', missinginventory: 'missing', underpaid: 'underpaid', fees: 'fee',
+  lostinventory: 'lost', damagedinventory: 'damaged', disposedinventory: 'disposed', missinginventory: 'missing', underpaid: 'underpaid', fees: 'fee', otherclaims: 'other',
 };
+/** The words the list shows for a BackendOtherClaims type. */
+export const OTHER_CLAIM_LABEL: Record<string, string> = { returns: 'Customer return', removals: 'Removal order', storage: 'Storage fee' };
 
 export const RECONCILIATION_TYPES: ReconciliationType[] = SPECS.map((x) => ({ path: x.path, updateModel: x.updateModel, idOf: x.idOf }));
 

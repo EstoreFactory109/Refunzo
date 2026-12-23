@@ -37,6 +37,8 @@ const engine: EngineDeps = {
   pacer: new Pacer(connection, {
     orderMetrics: { perSecond: 1000 / Math.max(env.ORDER_METRICS_INTERVAL_MS, 1), burst: 10 },
     listings: { perSecond: 5, burst: 10 },
+    // Finances API listFinancialEvents: 0.5 requests a second, burst 30
+    financialEvents: { perSecond: 0.5, burst: 30 },
   }),
   redis: connection,
   http: nodeHttp,

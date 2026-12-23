@@ -9,7 +9,7 @@ import { sql, type SQL } from 'drizzle-orm';
  * Units lost AFTER a customer order (customer returns) are still paid at the sale price minus fees.
  * Units that were already unsellable when Amazon damaged them are paid a reduced value (UNSELLABLE_FACTOR).
  */
-export type ValuationBasis = 'cost' | 'partial_cost' | 'reduced_cost' | 'amazon_estimate' | 'sale_price' | 'refund';
+export type ValuationBasis = 'cost' | 'partial_cost' | 'reduced_cost' | 'amazon_estimate' | 'sale_price' | 'refund' | 'fee';
 
 export interface UnitValuation { unitValue: number | null; basis: ValuationBasis }
 
@@ -57,6 +57,7 @@ export function applyValuation<T extends { unitValue: number | null; valuationBa
 /** The words the lists show for a basis. */
 export const VALUATION_LABEL: Record<ValuationBasis, string> = {
   cost: 'Your cost', partial_cost: 'Your cost (some products have none)', reduced_cost: 'Reduced cost (unsellable)', amazon_estimate: "Amazon's estimate", sale_price: 'Sale price - fees', refund: 'Refund amount',
+  fee: 'Fee charged in excess',
 };
 export const valuationLabel = (b: string | null | undefined): string => (b && Object.hasOwn(VALUATION_LABEL, b) ? VALUATION_LABEL[b as ValuationBasis] : '');
 

@@ -15,6 +15,7 @@ const T: Record<ClaimKey, string> = {
   missing: tableMeta.backendMissingInventory.table,
   underpaid: tableMeta.backendUnderpaid.table,
   fee: tableMeta.backendFees.table,
+  other: tableMeta.backendOtherClaims.table,
 };
 const id = (name: string): SQL => sql.raw(`\`${name}\``); // the trusted table names above
 /** BackendFees has no Currency column: its rows take their marketplace's currency (currencyOf). */

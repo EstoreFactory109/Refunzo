@@ -1,0 +1,201 @@
+import { and, eq } from 'drizzle-orm';
+import { guidEq, newGuid } from '../common/guid.js';
+import { CommonRepository } from '../db/commonRepository.js';
+import { backendOtherClaims } from '../db/schema/tables.js';
+import { tableMeta } from '../db/schema/meta.js';
+import { newBackendOtherClaims, type BackendOtherClaims, type FeeProtector, type OtherClaimType, type PersonTokens } from '../db/schema/entities.js';
+import { OTHER_RULES, stampClaim } from '../claims/claimRules.js';
+import type { ValuationBasis } from '../claims/valuation.js';
+import { listAt, splitString } from '../common/dotnetString.js';
+import type { RepoDeps } from './support.js';
+import { splitLines } from './importSupport.js';
+import type { Repositories } from './index.js';
+
+const DAY_MS = 86_400_000;
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+const dayOf = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+
+/** A claim as a detector finds it; the repository adds the ids, the window and keeps the case columns of an existing row. */
+export interface FoundClaim {
+  claimKey: string;
+  sku: string; fnSKU: string; asin: string;
+  orderId: string | null;
+  units: number;
+  unitValue: number | null;
+  basis: ValuationBasis;
+  currency: string | null;
+  eventDate: Date | null;
+  details: string;
+}
+
+/** Customer returns refunded more than this many days ago are no longer read (the window closes at day 105). */
+export const RETURNS_LOOKBACK_DAYS = 150;
+
+/** A length in cm. */
+function toCm(v: number, units: string | null | undefined): number {
+  const u = (units ?? '').trim().toLowerCase();
+  if (['in', 'inch', 'inches'].includes(u)) return v * 2.54;
+  if (['mm', 'millimeter', 'millimeters'].includes(u)) return v / 10;
+  if (['m', 'meter', 'meters', 'metre', 'metres'].includes(u)) return v * 100;
+  return v; // cm, or unknown
+}
+
+/** One line of the monthly storage fee report (GET_FBA_STORAGE_FEE_CHARGES_DATA), the fields the storage claim uses. */
+export interface StorageFeeLine {
+  asin: string; fnsku: string; month: string;
+  longest: number; median: number; shortest: number; units: string;
+  averageQuantity: number; fee: number; currency: string;
+}
+
+export function parseStorageFees(text: string): StorageFeeLine[] {
+  const lines = splitLines(text);
+  const h = splitString(listAt(lines, 0), '\t', true).map((x) => x.trim().toLowerCase());
+  const ix = (n: string) => h.indexOf(n);
+  const c = {
+    asin: ix('asin'), fnsku: ix('fnsku'), month: ix('month_of_charge'), l: ix('longest_side'), m: ix('median_side'), s: ix('shortest_side'),
+    units: ix('measurement_units'), qty: ix('average_quantity_on_hand'), fee: ix('estimated_monthly_storage_fee'), cur: ix('currency'),
+  };
+  const out: StorageFeeLine[] = [];
+  const n = (t: string[], i: number) => { const v = Number.parseFloat(i >= 0 ? listAt(t, i) : ''); return Number.isFinite(v) ? v : 0; };
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i]!.trim() === '') continue;
+    const t = splitString(lines[i]!, '\t');
+    const at = (k: number) => (k >= 0 ? listAt(t, k).trim() : '');
+    if (at(c.fnsku) === '' || at(c.month) === '') continue;
+    out.push({
+      asin: at(c.asin), fnsku: at(c.fnsku), month: at(c.month).slice(0, 7), longest: n(t, c.l), median: n(t, c.m), shortest: n(t, c.s), units: at(c.units),
+      averageQuantity: n(t, c.qty), fee: n(t, c.fee), currency: at(c.cur),
+    });
+  }
+  return out;
+}
+
+/**
+ * The storage fee charged above what the seller's own measurements would cost, per FNSKU and month: storage is billed on cubic volume, so the
+ * fee shrinks by the ratio of the seller's volume to Amazon's. Only products with the seller's measurements (a Fee Protector Actual row).
+ */
+export function storageClaims(lines: StorageFeeLine[], actualByFnSku: Map<string, FeeProtector>, amazonByFnSku: Map<string, FeeProtector>): FoundClaim[] {
+  const groups = new Map<string, StorageFeeLine[]>();
+  for (const l of lines) {
+    const k = `${l.fnsku}|${l.month}`;
+    const g = groups.get(k);
+    if (g) g.push(l); else groups.set(k, [l]);
+  }
+  const out: FoundClaim[] = [];
+  for (const [key, g] of groups) {
+    const first = g[0]!;
+    const actual = actualByFnSku.get(first.fnsku);
+    if (!actual || !actual.longest || !actual.median || !actual.shortest) continue;
+    const units = amazonByFnSku.get(first.fnsku)?.dimensionUnits || actual.dimensionUnits;
+    const theirs = toCm(first.longest, first.units) * toCm(first.median, first.units) * toCm(first.shortest, first.units);
+    const ours = toCm(actual.longest, units) * toCm(actual.median, units) * toCm(actual.shortest, units);
+    if (!(theirs > 0) || !(ours > 0) || ours >= theirs) continue;
+    const fee = g.reduce((s, l) => s + l.fee, 0), qty = g.reduce((s, l) => s + l.averageQuantity, 0);
+    const over = round2(fee * (1 - ours / theirs));
+    if (over <= 0) continue;
+    const [y, m] = first.month.split('-').map(Number) as [number, number];
+    out.push({
+      claimKey: key, sku: actual.sku, fnSKU: first.fnsku, asin: first.asin || actual.asin, orderId: first.month, units: round2(qty),
+      unitValue: qty > 0 ? over / qty : over, basis: 'fee', currency: first.currency || null,
+      // storage fees are charged between the 7th and the 15th of the next month
+      eventDate: Number.isFinite(y) && Number.isFinite(m) ? new Date(Date.UTC(y, m, 7)) : null,
+      details: `storage ${first.month}: fee ${round2(fee)} on ${round2(theirs / 1000)} L per unit, ${round2(ours / 1000)} L by your measurements`,
+    });
+  }
+  return out;
+}
+
+/** The new claim types (BackendOtherClaims, migration 020; QUIRKS #59). */
+export class BackendOtherClaimsRepository extends CommonRepository<BackendOtherClaims> {
+  constructor(deps: RepoDeps, private readonly repos: Repositories) {
+    super(deps.db, backendOtherClaims, tableMeta.backendOtherClaims, { now: deps.now });
+  }
+
+  private active(token: PersonTokens, type: OtherClaimType): Promise<BackendOtherClaims[]> {
+    return this.get((c) => c.isActive === true && c.claimType === type && guidEq(c.personTokenId, token.id),
+      and(eq(backendOtherClaims.personTokenId, token.id.toLowerCase()), eq(backendOtherClaims.claimType, type), eq(backendOtherClaims.isActive, true)));
+  }
+
+  /**
+   * Writes the claims a detector found: new ones are inserted, existing ones (same type and key) updated, keeping their case. Rows the detector
+   * would have found but no longer does (`stale` says which rows it looked at) are removed unless a case was filed for them.
+   */
+  async apply(token: PersonTokens, type: OtherClaimType, found: FoundClaim[], stale: (row: BackendOtherClaims) => boolean): Promise<{ inserted: number; updated: number; removed: number }> {
+    const today = this.nowFn();
+    const existing = await this.active(token, type);
+    const byKey = new Map(existing.map((e) => [e.claimKey, e]));
+    const inserts: BackendOtherClaims[] = [], updates: BackendOtherClaims[] = [];
+    for (const f of found) {
+      const expected = f.unitValue === null ? null : round2(f.units * f.unitValue);
+      const row = byKey.get(f.claimKey) ?? newBackendOtherClaims({
+        id: newGuid(), personId: token.personId, region: token.region, personTokenId: token.id, claimType: type, claimKey: f.claimKey.slice(0, 255), reimbursedAmount: 0, caseId: '', caseStatus: '',
+      });
+      Object.assign(row, {
+        sku: f.sku, fnSKU: f.fnSKU, asin: f.asin, orderId: f.orderId, units: f.units, unitValue: f.unitValue === null ? null : round2(f.unitValue),
+        expectedAmount: expected, valuationBasis: f.basis, currency: f.currency, eventDate: f.eventDate, details: f.details.slice(0, 1000),
+      });
+      stampClaim(row, type, f.eventDate, today);
+      (byKey.has(f.claimKey) ? updates : inserts).push(row);
+    }
+    const keys = new Set(found.map((f) => f.claimKey));
+    const gone = existing.filter((e) => !keys.has(e.claimKey) && (e.caseId ?? '').trim() === '' && stale(e));
+    if (inserts.length) await this.insertRange(inserts, token.personId);
+    if (updates.length) await this.updateRange(updates, token.personId);
+    for (const g of gone) await this.delete(g, token.personId);
+    return { inserted: inserts.length, updated: updates.length, removed: gone.length };
+  }
+
+  /**
+   * Customer returns: units refunded (Finances API) but neither sent back (customer returns report) nor paid by Amazon (reimbursements report),
+   * once the refund is old enough to claim (OTHER_RULES.returns.fromDays). Valued at the refunded principal per unit.
+   */
+  async detectReturns(token: PersonTokens) {
+    const today = dayOf(this.nowFn());
+    const from = new Date(today.getTime() - RETURNS_LOOKBACK_DAYS * DAY_MS);
+    const to = new Date(today.getTime() - (OTHER_RULES.returns.fromDays - 1) * DAY_MS);
+    const found: FoundClaim[] = [];
+    for (const o of await this.repos.returnEvents.refundedOrders(token.id, from, to)) {
+      const units = o.refunded - Math.max(0, o.returned) - Math.max(0, o.reimbursed);
+      if (units <= 0 || o.refunded <= 0) continue;
+      found.push({
+        claimKey: `${o.orderId}|${o.sku}`, sku: o.sku, fnSKU: o.fnSku ?? '', asin: o.asin ?? '', orderId: o.orderId, units,
+        unitValue: o.refundAmount > 0 ? o.refundAmount / o.refunded : null, basis: o.refundAmount > 0 ? 'refund' : 'amazon_estimate', currency: o.currency,
+        eventDate: o.firstRefund, details: `refunded ${o.refunded}, returned ${o.returned}, reimbursed ${o.reimbursed}`,
+      });
+    }
+    await this.repos.returnEvents.deleteBefore(token.id, new Date(today.getTime() - (RETURNS_LOOKBACK_DAYS + 60) * DAY_MS));
+    return this.apply(token, 'returns', found, (e) => !!e.eventDate && e.eventDate >= from && e.eventDate < to);
+  }
+
+  /**
+   * Removal orders sent back to the seller: on a completed (or cancelled) Return order, the units neither cancelled, shipped, disposed nor still
+   * in process are missing. Valued at the seller's cost (Product costs); without one Amazon uses its own estimate.
+   */
+  async detectRemovals(token: PersonTokens) {
+    const costs = await this.repos.productCosts.costIndex(token.id);
+    const found: FoundClaim[] = [];
+    for (const o of await this.repos.removalOrders.forToken(token.id)) {
+      if (o.orderType.toLowerCase() !== 'return' || !['completed', 'cancelled'].includes(o.orderStatus.toLowerCase())) continue;
+      const missing = o.requested - o.cancelled - o.shipped - o.disposed - o.inProcess;
+      if (missing <= 0) continue;
+      const cost = costs.find(null, o.fnSku, o.sku);
+      found.push({
+        claimKey: `${o.orderId}|${o.fnSku}|${o.disposition}`, sku: o.sku, fnSKU: o.fnSku, asin: '', orderId: o.orderId, units: missing,
+        unitValue: cost, basis: cost === null ? 'amazon_estimate' : 'cost', currency: o.currency || null, eventDate: o.lastUpdatedDate ?? o.requestDate,
+        details: `${o.disposition || 'removal'}: requested ${o.requested}, cancelled ${o.cancelled}, shipped ${o.shipped}, disposed ${o.disposed}, in process ${o.inProcess}`,
+      });
+    }
+    return this.apply(token, 'removals', found, () => true);
+  }
+
+  /** Storage fees (monthly storage fee report) charged on Amazon's measurements where the seller's are smaller. */
+  async storeStorageFees(text: string, token: PersonTokens) {
+    const lines = parseStorageFees(text);
+    const fees = (await this.repos.feeProtector.getAllByPersonId(token.personId)).filter((f) => guidEq(f.personTokenId, token.id));
+    const actual = new Map<string, FeeProtector>(), amazon = new Map<string, FeeProtector>();
+    for (const f of fees) (f.feeProtectorType === 'Actual' ? actual : amazon).set(f.fnSKU, f);
+    const found = storageClaims(lines, actual, amazon);
+    const months = new Set(lines.map((l) => l.month));
+    return this.apply(token, 'storage', found, (e) => months.has(e.orderId ?? ''));
+  }
+}

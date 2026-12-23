@@ -53,7 +53,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
 
   it('one client + one merchant', async () => {
     const d = await ask({ personId: A, personTokenId: A1 });
-    expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 0, disposed: 0, missing: 0, underpaid: 0, fee: 7, total: 19 }); // 10.5 -> 10, 2.5 -> 2 (banker's rounding)
+    expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 0, disposed: 0, missing: 0, underpaid: 0, fee: 7, other: 0, total: 19 }); // 10.5 -> 10, 2.5 -> 2 (banker's rounding)
     expect(d).toMatchObject({ openCases: 2, totalReimbursements: 6, totalCases: 2, averageSuccessRatio: 0 }); // 2.5 + 4 = 6.5 -> 6 (X2 was saved after the range);
     // open: C1 and X2 (still open, whatever the range: QUIRKS 19, 2026-12-23)
     expect(d.chartLables).toEqual(['Mar, 2026', 'Apr, 2026']);
@@ -62,7 +62,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
 
   it('one client, all merchants', async () => {
     const d = await ask({ personId: A, personTokenId: null });
-    expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 0, disposed: 0, missing: 0, underpaid: 4, fee: 7, total: 23 }); // 3.5 -> 4
+    expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 0, disposed: 0, missing: 0, underpaid: 4, fee: 7, other: 0, total: 23 }); // 3.5 -> 4
     expect(d).toMatchObject({ openCases: 3, totalReimbursements: 8, totalCases: 3 }); // 7.5 -> 8; open: C1, X2, C3
     expect(d.chartDataPoints).toEqual([3.5, 4]);
   });
@@ -70,7 +70,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
   it('a merchant id without a client id means that merchant (fix ADMIN_QUIRKS 24: it used to mean everybody)', async () => {
     for (const body of [{ personId: '00000000-0000-0000-0000-000000000000', personTokenId: A1 }, { personId: null, personTokenId: A1 }]) {
       const d = await ask(body);
-      expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 0, disposed: 0, missing: 0, underpaid: 0, fee: 7, total: 19 });
+      expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 0, disposed: 0, missing: 0, underpaid: 0, fee: 7, other: 0, total: 19 });
       expect(d).toMatchObject({ openCases: 2, totalReimbursements: 6, totalCases: 2 });
     }
     expect(await ask({ personId: null, personTokenId: '99999999-0000-4000-8000-000000000000' })).toMatchObject({ expectedRefund: { total: 0 }, openCases: 0 }); // unknown merchant
@@ -79,7 +79,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
   it('all clients; the zero Guid counts as "not given"', async () => {
     for (const body of [{ personId: null, personTokenId: null }, { personId: '00000000-0000-0000-0000-000000000000', personTokenId: '00000000-0000-0000-0000-000000000000' }]) {
       const d = await ask(body);
-      expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 100, disposed: 0, missing: 0, underpaid: 4, fee: 7, total: 123 });
+      expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 100, disposed: 0, missing: 0, underpaid: 4, fee: 7, other: 0, total: 123 });
       expect(d).toMatchObject({ openCases: 5, totalReimbursements: 58, totalCases: 4 }); // status "open" counts; blank case id is no case; X2 is open whatever the range (QUIRKS 19, 2026-12-23); 57.5 -> 58
       expect(d.chartLables).toEqual(['Mar, 2026', 'Apr, 2026']);
       expect(d.chartDataPoints).toEqual([53.5, 4]);

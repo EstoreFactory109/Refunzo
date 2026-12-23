@@ -41,12 +41,22 @@ export const FEES: ReconConfig = {
   ],
 };
 
+export const OTHER: ReconConfig = {
+  nav: 'otherclaims', title: 'Returns, Removals & Storage Reconciliation', controller: 'OtherClaims', idKey: 'otherClaimId',
+  columns: [
+    col.text('claimType', 'Type', '7%'), col.text('fnSKU', 'Fn SKU', '7%'), col.text('sku', 'SKU', '7%'), col.text('orderId', 'Order / Month', '8%'),
+    col.date('eventDate', 'Date', '7%', date), col.num('units', 'Units', '4%'), col.num('unitValue', 'Per Unit', '5%'), col.text('details', 'Details', '12%'),
+    col.money('expectedAmount', 'Expected Amount', '7%'), col.num('currency', 'Currency', '4%'),
+  ],
+};
+
 export const LostInventory = () => <ReconciliationPage config={LOST} />;
 export const DisposedInventory = () => <ReconciliationPage config={DISPOSED} />;
 export const MissingInventory = () => <ReconciliationPage config={MISSING} />;
 export const DamagedInventory = () => <ReconciliationPage config={DAMAGED} />;
 export const UnderpaidReimbursements = () => <ReconciliationPage config={UNDERPAID} />;
 export const Fees = () => <ReconciliationPage config={FEES} />;
+export const OtherClaims = () => <ReconciliationPage config={OTHER} />;
 
 // ------------------------------------------------------------------ shipments (the same page with links, a composite key and file downloads)
 

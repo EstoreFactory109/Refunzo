@@ -24,10 +24,11 @@ import type { SpApiRequest } from '../integrations/spapi.js';
 import {
   newCreateReportViewModel, newShipmentResponseViewModel,
   type AmazonRegionViewModel, type CreateReportResponseViewModel, type GetReportResponseViewModel, type ListingItemResponseViewModel,
-  type ReportDocumentResponseViewModel, type ShipmentItemsResponseViewModel, type ShipmentResponseViewModel, type UnitsSoldResponseViewModel,
+  type ReportDocumentResponseViewModel, type ShipmentItemsResponseViewModel, type ShipmentResponseViewModel, type UnitsSoldResponseViewModel, type FinancialEventsResponseViewModel,
 } from '../models/viewModels.js';
 import type { FetchTask, NewTask, TaskStatus } from '../repositories/fetchRepository.js';
 import type { Repositories } from '../repositories/index.js';
+import { parseCustomerReturns, parseOrderReimbursements, parseRefundEvents } from '../repositories/returnEventsRepository.js';
 import { getSellerUrl, tryDecompressGzip } from './amazonMarketplace.js';
 import { addDaysText, chunkRange, dayStartIn, daysBetween, daysPerReport, fullDaysIn, orderDayZone, parseOrders, planRanges, rangeChunk, salesChannelOf, salesChannelsOf } from './ordersReport.js';
 import type { Pacer } from './pacer.js';
@@ -36,7 +37,8 @@ import { compareDays, type SharedOrdersMode } from '../esf/sharedDocuments.js';
 import type { SharedDocumentStore } from '../esf/store.js';
 
 // REMOVAL_ORDERS comes before LEDGER_DETAIL: the ledger import skips disposals the seller ordered (requests run one after the other in this order)
-export const REPORT_TYPES = ['FEES', 'LEDGER_SUMMARY', 'FBA_REIMB', 'REMOVAL_ORDERS', 'LEDGER_DETAIL', 'MONTHLY_REIMB'] as const;
+// CUSTOMER_RETURNS and STORAGE_FEES feed the new claim types (BackendOtherClaims, QUIRKS #59)
+export const REPORT_TYPES = ['FEES', 'LEDGER_SUMMARY', 'FBA_REIMB', 'REMOVAL_ORDERS', 'LEDGER_DETAIL', 'CUSTOMER_RETURNS', 'STORAGE_FEES', 'MONTHLY_REIMB'] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 const AMAZON_REPORT: Record<ReportType, string> = {
   FEES: 'GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA',
@@ -44,8 +46,13 @@ const AMAZON_REPORT: Record<ReportType, string> = {
   FBA_REIMB: 'GET_FBA_REIMBURSEMENTS_DATA',
   REMOVAL_ORDERS: 'GET_FBA_FULFILLMENT_REMOVAL_ORDER_DETAIL_DATA',
   LEDGER_DETAIL: 'GET_LEDGER_DETAIL_VIEW_DATA',
+  CUSTOMER_RETURNS: 'GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA',
+  STORAGE_FEES: 'GET_FBA_STORAGE_FEE_CHARGES_DATA',
   MONTHLY_REIMB: 'GET_FBA_REIMBURSEMENTS_DATA',
 };
+/** the monthly storage fee report is asked for from this day of the month (Amazon charges storage between the 7th and the 15th) */
+export const STORAGE_FEES_FROM_DAY = 8;
+const storageFeesKey = (tokenId: string, month: string) => `refunds:storageFees:${tokenId.toLowerCase()}:${month}`;
 const REPORTS = '/reports/2021-06-30/reports';
 const DOCUMENTS = '/reports/2021-06-30/documents';
 export const MAX_ATTEMPTS = 3;
@@ -270,6 +277,8 @@ export function initialTasks(token: PersonTokens, runDate: string): NewTask[] {
     { ...base, stage: 'salesTotals' },
     { ...base, stage: 'lostCleanup' },
     { ...base, stage: 'backendFees' },
+    { ...base, stage: 'refunds' },
+    { ...base, stage: 'otherClaims' },
     { ...base, stage: 'claimStatus' },
   ];
 }
@@ -309,8 +318,10 @@ export function dependenciesMet(task: FetchTask, sellerTasks: FetchTask[]): bool
   if (s === 'collectReport:LEDGER_DETAIL') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES', 'requestReport:REMOVAL_ORDERS', 'collectReport:REMOVAL_ORDERS']);
   if (s === 'lostCleanup') return allFinished(sellerTasks, ['requestReport:LEDGER_SUMMARY', 'collectReport:LEDGER_SUMMARY', 'requestReport:FBA_REIMB', 'collectReport:FBA_REIMB']);
   if (s === 'backendFees') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES', 'unitsSold', 'salesTotals']);
-  // every claim table is written by then: shipments (FEES import), lost, underpaid, damaged / disposed / missing, fees
-  if (s === 'claimStatus') return allFinished(sellerTasks, ['shipments', 'shipmentItems', 'requestReport:*', 'collectReport:*', 'unitsSold', 'salesTotals', 'lostCleanup', 'backendFees']);
+  // returns need the refunds, the returns received and the order reimbursements; removals the removal orders (and the costs, from the seller)
+  if (s === 'otherClaims') return allFinished(sellerTasks, ['refunds', 'requestReport:FBA_REIMB', 'collectReport:FBA_REIMB', 'requestReport:REMOVAL_ORDERS', 'collectReport:REMOVAL_ORDERS', 'requestReport:CUSTOMER_RETURNS', 'collectReport:CUSTOMER_RETURNS']);
+  // every claim table is written by then: shipments (FEES import), lost, underpaid, damaged / disposed / missing, fees, other claims
+  if (s === 'claimStatus') return allFinished(sellerTasks, ['shipments', 'shipmentItems', 'requestReport:*', 'collectReport:*', 'unitsSold', 'salesTotals', 'lostCleanup', 'backendFees', 'refunds', 'otherClaims']);
   return true;
 }
 
@@ -329,6 +340,12 @@ export async function runStage(ctx: StageContext, d: StageDeps): Promise<StageOu
   if (s === 'unitsSold') return unitsSold(ctx, d);
   if (s === 'lostCleanup') { await d.repos.backendLostInventory.deleteUnusedBackendLostInventoryData(ctx.token); return { kind: 'done' }; }
   if (s === 'backendFees') { await d.repos.backendFees.fetchAndStoreData(ctx.token); return { kind: 'done' }; }
+  if (s === 'refunds') return refunds(ctx, d);
+  if (s === 'otherClaims') {
+    const r = await d.repos.backendOtherClaims.detectReturns(ctx.token);
+    const m = await d.repos.backendOtherClaims.detectRemovals(ctx.token);
+    return { kind: 'done', note: `returns +${r.inserted} ~${r.updated} -${r.removed}; removals +${m.inserted} ~${m.updated} -${m.removed}` };
+  }
   if (s === 'claimStatus') {
     const n = await d.repos.claims.sweep(ctx.token.id, d.today(), ctx.token.personId);
     return { kind: 'done', note: Object.entries(n).map(([k, v]) => `${k} ${v}`).join(', ') };
@@ -444,7 +461,7 @@ async function shipmentItems(ctx: StageContext, d: StageDeps): Promise<StageOutc
 
 // ------------------------------------------------------------------ reports
 function reportRange(d: StageDeps, type: ReportType): { start: Date | null; end: Date | null; startText: string; endText: string } {
-  if (type !== 'MONTHLY_REIMB') return { start: null, end: null, startText: twelveMonthsAgo(d), endText: todayText(d) };
+  if (type !== 'MONTHLY_REIMB' && type !== 'STORAGE_FEES') return { start: null, end: null, startText: twelveMonthsAgo(d), endText: todayText(d) };
   const prev = addMonths(d.today(), -1);
   const start = new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth(), 1));
   const end = new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth() + 1, 0));
@@ -462,6 +479,10 @@ async function requestReport(ctx: StageContext, d: StageDeps, type: ReportType):
     if (d.today().getUTCDate() < 4) return { kind: 'done', note: 'not due before the 4th' };
     const r = reportRange(d, type);
     if (await d.repos.reports.checkIfReportExists('FBA Reimbursements', r.start!, r.end!, ctx.token)) return { kind: 'done', note: 'already stored this month' };
+  }
+  if (type === 'STORAGE_FEES') { // last month's storage fees, once, from the 8th
+    if (d.today().getUTCDate() < STORAGE_FEES_FROM_DAY) return { kind: 'done', note: `not due before the ${STORAGE_FEES_FROM_DAY}th` };
+    if (await d.redis.get(storageFeesKey(ctx.token.id, ymd(reportRange(d, type).start!).slice(0, 7)))) return { kind: 'done', note: 'already stored this month' };
   }
   if (type === 'FEES' && d.shared?.fees === 'shared') { // eStore Factory already asked Amazon for this seller's fee estimates
     // Amazon refused this seller's shipments in this run: ask Amazon for the report too, so a seller with no access is found
@@ -504,6 +525,14 @@ async function store(ctx: StageContext, d: StageDeps, type: ReportType, text: st
     await attempt('lost inventory', () => d.repos.backendLostInventory.storeFBATabbedData(text, t));
     await attempt('underpaid', () => d.repos.backendUnderpaid.storeTabularData(text, t));
     await attempt('inbound paid', () => d.repos.backendShipments.storeInboundReimbursements(text, t).then(() => undefined));
+    await attempt('order reimbursements', () => d.repos.returnEvents.store(parseOrderReimbursements(text), t).then(() => undefined));
+  }
+  if (type === 'CUSTOMER_RETURNS') await attempt('customer returns', () => d.repos.returnEvents.store(parseCustomerReturns(text), t).then(() => undefined));
+  if (type === 'STORAGE_FEES') {
+    await attempt('storage fees', async () => {
+      await d.repos.backendOtherClaims.storeStorageFees(text, t);
+      await d.redis.set(storageFeesKey(t.id, ymd(reportRange(d, type).start!).slice(0, 7)), '1', 'EX', 40 * 86_400);
+    });
   }
   if (type === 'REMOVAL_ORDERS') await attempt('removal orders', () => d.repos.removalOrders.storeTabbedData(text, t).then(() => undefined));
   if (type === 'LEDGER_DETAIL') await attempt('damaged inventory', () => d.repos.backendDamagedInventory.storeTabularData(text, t));
@@ -927,6 +956,51 @@ async function unitsSoldChunk(ctx: StageContext, d: StageDeps): Promise<StageOut
     if (status >= 200 && status <= 299) await d.repos.feeProtector.storeUnitsSold(data, asin, ctx.token.personId);
   }
   return { kind: 'done' };
+}
+
+// ------------------------------------------------------------------ refunds (Finances API)
+/** days of refunds read on a seller's first run; later runs carry on from where the last one stopped */
+export const REFUNDS_FIRST_DAYS = 120;
+/** days per Finances API window (each window is read to its end before the next starts) */
+export const REFUNDS_WINDOW_DAYS = 7;
+/** pages read per run at most; the rest waits for the next run (listFinancialEvents allows one call every 2 s) */
+export const REFUNDS_MAX_PAGES = 300;
+const refundsKey = (tokenId: string) => `refunds:financesFrom:${tokenId.toLowerCase()}`;
+
+/**
+ * The customer refunds of the days not read yet (listFinancialEvents, RefundEventList), stored as return events. A window is read to its last
+ * page before the next starts, and only a finished window moves the mark, so a run that stops halfway reads that window again next time
+ * (the events are upserted). A 403 (the seller did not grant the Finance and Accounting role) is not an error: no returns claims then.
+ */
+async function refunds(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
+  const DAY = 86_400_000;
+  const end = new Date(d.now().getTime() - 5 * 60_000); // PostedBefore must be at least 2 minutes in the past
+  const mark = await d.redis.get(refundsKey(ctx.token.id));
+  let from = mark ? new Date(mark) : new Date(end.getTime() - REFUNDS_FIRST_DAYS * DAY);
+  if (Number.isNaN(from.getTime()) || from.getTime() < end.getTime() - REFUNDS_FIRST_DAYS * DAY) from = new Date(end.getTime() - REFUNDS_FIRST_DAYS * DAY);
+  let pages = 0, stored = 0, windows = 0;
+  while (from < end) {
+    const to = new Date(Math.min(from.getTime() + REFUNDS_WINDOW_DAYS * DAY, end.getTime()));
+    let next: string | null = null;
+    do {
+      if (pages >= REFUNDS_MAX_PAGES) return { kind: 'done', note: `${stored} refunds from ${windows} windows; page limit reached, the rest next run` };
+      await d.pacer.wait(ctx.token.sellerPartnerId, 'financialEvents');
+      const query: [string, string][] = next
+        ? [['NextToken', next]]
+        : [['PostedAfter', from.toISOString()], ['PostedBefore', to.toISOString()], ['MaxResultsPerPage', '100']];
+      const { status, data } = await api<FinancialEventsResponseViewModel>(ctx, d, 'GET', '/finances/v0/financialEvents', query, 'FinancialEventsResponseViewModel');
+      pages++;
+      if (status === 403) return { kind: 'done', note: '403 finances refused (no Finance and Accounting role): no returns claims' };
+      if (status < 200 || status > 299) return { kind: 'failed', error: `listFinancialEvents answered ${status}` };
+      const page = parseRefundEvents(data.payload);
+      if (page.events.length) stored += await d.repos.returnEvents.store(page.events, ctx.token);
+      next = page.nextToken;
+    } while (next);
+    windows++;
+    from = to;
+    await d.redis.set(refundsKey(ctx.token.id), from.toISOString());
+  }
+  return { kind: 'done', note: `${stored} refunds from ${windows} windows` };
 }
 
 export { ymd as runDateOf };

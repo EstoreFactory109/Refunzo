@@ -1,6 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { eventDaySql, type ClaimKind } from '../repositories/claimDates.js';
 import { valuationLabel } from './valuation.js';
+import type { OtherClaimType } from '../db/schema/entities.js';
 
 /**
  * When Amazon accepts each kind of claim, and the status that gives a claim today.
@@ -43,7 +44,23 @@ const DEFAULT_RULES: Record<ClaimKind, WindowRule> = {
   underpaid: { fromDays: 0, untilDays: 60, verified: false, source: 'policy text: 60 days after reimbursement; Oct 2025 post: 90 days from the claim' },
   // itemized fee errors: 90 days from each charge (Amazon staff forum guide)
   fee: { fromDays: 0, untilDays: 90, verified: false, source: 'Amazon staff forum guide: 90 days for itemized fee errors' },
+  // BackendOtherClaims: each row's window comes from its ClaimType (OTHER_RULES below); this entry is only the fallback for an unknown type
+  other: { fromDays: 0, untilDays: 90, verified: false, source: 'fallback for an unknown ClaimType' },
 };
+
+/**
+ * The windows of the claim types kept in BackendOtherClaims (ClaimType). None is confirmed in Seller Central; each uses the research report's
+ * safe default ("Settle these conflicts").
+ */
+export const OTHER_RULES: Record<OtherClaimType, WindowRule> = {
+  // a refund without a return: Amazon settles it itself after 60 days; claimable until day 105 (US forum, Nov 2024 / Oct 2025) or day 120 (guides)
+  returns: { fromDays: 60, untilDays: 105, verified: false, source: 'US forum Nov 2024 / Oct 2025 (45-105 days) vs guides (60-120 days): file between 60 and 105' },
+  // removal order units never shipped: from 15 days after the order's last update; 75 days by the older reading, 135 by the Oct 2025 post
+  removals: { fromDays: 15, verifyAfterDays: 75, untilDays: 135, verified: false, source: 'Oct 2025 post (lost 15-135 days) vs guides (15-75 days)' },
+  // storage fees charged on inflated dimensions: an itemized fee error, 90 days from the charge
+  storage: { fromDays: 0, untilDays: 90, verified: false, source: 'Amazon staff forum guide: 90 days for itemized fee errors' },
+};
+export const OTHER_CLAIM_TYPES = Object.keys(OTHER_RULES) as OtherClaimType[];
 
 /**
  * Marketplace-specific rules (Region as stored on the rows). No Amazon.com.au source was found: Australia uses the US rules until checked.
@@ -68,9 +85,9 @@ const dayOf = (d: Date): Date => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCM
 const plusDays = (d: Date, n: number): Date => new Date(dayOf(d).getTime() + n * DAY_MS);
 
 /** The window of a claim that happened on `eventDate`; null when the claim has no day. */
-export function windowFor(kind: ClaimKind, region: string | null | undefined, eventDate: Date | null | undefined): ClaimWindow | null {
+export function windowFor(kind: ClaimKind | OtherClaimType, region: string | null | undefined, eventDate: Date | null | undefined): ClaimWindow | null {
   if (!eventDate || Number.isNaN(eventDate.getTime())) return null;
-  const r = ruleFor(kind, region);
+  const r = (OTHER_RULES as Record<string, WindowRule>)[kind] ?? ruleFor(kind as ClaimKind, region);
   return {
     claimableFrom: plusDays(eventDate, r.fromDays),
     claimVerifyAfter: r.verifyAfterDays === undefined ? null : plusDays(eventDate, r.verifyAfterDays),
@@ -103,7 +120,7 @@ export interface ClaimColumns extends ClaimStatusInput {
 }
 
 /** Sets a row's window and status from its day (an import calling it on insert / update keeps the row right before the daily sweep). */
-export function stampClaim<T extends ClaimColumns>(row: T, kind: ClaimKind, eventDate: Date | null, today: Date): T {
+export function stampClaim<T extends ClaimColumns>(row: T, kind: ClaimKind | OtherClaimType, eventDate: Date | null, today: Date): T {
   const w = windowFor(kind, row.region, eventDate);
   row.claimableFrom = w?.claimableFrom ?? null;
   row.claimVerifyAfter = w?.claimVerifyAfter ?? null;
@@ -133,6 +150,10 @@ export const NOT_EXPIRED_SQL: SQL = sql.raw(`(ClaimStatus IS NULL OR ClaimStatus
 /** `day + n days` for a rule field, per marketplace: a CASE over the regions with their own rule, else the default. */
 function offsetSql(kind: ClaimKind, day: SQL, pick: (r: WindowRule) => number | null | undefined): SQL {
   const at = (n: number | null | undefined): SQL => (n === null || n === undefined ? sql`NULL` : sql`DATE_ADD(DATE(${day}), INTERVAL ${sql.raw(String(n))} DAY)`);
+  if (kind === 'other') { // one table, a window per ClaimType
+    const whens = OTHER_CLAIM_TYPES.map((t) => sql`WHEN ClaimType = ${t} THEN ${at(pick(OTHER_RULES[t]))}`);
+    return sql`(CASE ${sql.join(whens, sql` `)} ELSE ${at(pick(DEFAULT_RULES.other))} END)`;
+  }
   const regions = Object.keys(REGION_RULES).filter((r) => REGION_RULES[r]![kind]);
   if (regions.length === 0) return at(pick(DEFAULT_RULES[kind]));
   const whens = regions.map((r) => sql`WHEN UPPER(TRIM(Region)) = ${r} THEN ${at(pick(REGION_RULES[r]![kind]!))}`);

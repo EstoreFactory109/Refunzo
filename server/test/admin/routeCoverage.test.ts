@@ -40,7 +40,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: no route is reachable without an ad
 
   it('finds the routes (sanity check of the walker)', () => {
     const routes = listRoutes(x.adminDeps);
-    expect(routes.length).toBe(61); // 18 auth/person/ticket/notification/dashboard/shipment routes + 6 x 4 reconciliation routes + ...
+    expect(routes.length).toBe(65); // 18 auth/person/ticket/notification/dashboard/shipment routes + 7 x 4 reconciliation routes (otherclaims added) + ...
     expect(routes).toContainEqual({ method: 'POST', path: '/authentication/perform/login' });
     expect(routes).toContainEqual({ method: 'DELETE', path: '/fees/delete/:id' });
     expect(routes).toContainEqual({ method: 'POST', path: '/dashboard/data' });

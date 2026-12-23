@@ -26,6 +26,7 @@ const DisposedInventory = lazy(adminLoaders['disposed']);
 const MissingInventory = lazy(adminLoaders['missing']);
 const DamagedInventory = lazy(adminLoaders['damaged']);
 const UnderpaidReimbursements = lazy(adminLoaders['underpaid']);
+const OtherClaims = lazy(adminLoaders['otherclaims']);
 const Fees = lazy(adminLoaders['fees']);
 const Shipments = lazy(adminLoaders['shipments']);
 
@@ -63,6 +64,7 @@ export default function AdminApp() {
         <Route path="/missing" element={<MissingInventory />} />
         <Route path="/damaged" element={<DamagedInventory />} />
         <Route path="/underpaid" element={<UnderpaidReimbursements />} />
+        <Route path="/otherclaims" element={<OtherClaims />} />
         <Route path="/fees" element={<Fees />} />
         <Route path="/tickets" element={<Tickets />} />
         <Route path="/edittickets/:ticketId" element={<EditTickets />} />

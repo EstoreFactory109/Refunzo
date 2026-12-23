@@ -9,7 +9,7 @@ import { UserOutlined } from '@ant-design/icons';
 import { adminLoaders } from './routeLoaders';
 import { prefetchOne } from '../lib/prefetch';
 
-export type AdminNavKey = 'dashboard' | 'persons' | 'notification' | 'shipment' | 'lost' | 'disposed' | 'missing' | 'damaged' | 'underpaid' | 'fees' | 'queries' | 'payments' | 'access';
+export type AdminNavKey = 'dashboard' | 'persons' | 'notification' | 'shipment' | 'lost' | 'disposed' | 'missing' | 'damaged' | 'underpaid' | 'fees' | 'otherclaims' | 'queries' | 'payments' | 'access';
 interface NavItem { key: AdminNavKey; to: string; icon: string; label: string; adminOnly?: boolean }
 /** The menu items in the order of the original, grouped into sections (the order inside each section is the original order). */
 const SECTIONS: { title: string; items: NavItem[]; group?: { icon: string } }[] = [
@@ -32,6 +32,7 @@ const SECTIONS: { title: string; items: NavItem[]; group?: { icon: string } }[] 
       { key: 'damaged', to: '/damaged', icon: 'ki-cross-square', label: 'Damaged Inventory' },
       { key: 'underpaid', to: '/underpaid', icon: 'ki-wallet', label: 'Underpaid Reimbursements' },
       { key: 'fees', to: '/fees', icon: 'ki-bill', label: 'Fees Reconciliation' },
+      { key: 'otherclaims', to: '/otherclaims', icon: 'ki-arrow-circle-left', label: 'Returns, Removals & Storage' },
     ],
   },
   { title: 'Administration', items: [{ key: 'access', to: '/backendpersontokensaccess', icon: 'ki-lock-2', label: 'Access Configuration', adminOnly: true }] },

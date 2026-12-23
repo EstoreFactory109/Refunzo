@@ -83,6 +83,7 @@ export interface AdminExpectedRefundsViewModel {
   missing: number;
   underpaid: number;
   fee: number;
+  other: number;
   total: number;
 }
 

@@ -63,6 +63,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin reconciliation lists paged by SQL = the 
       ['backendUnderpaid', (i) => E.newBackendUnderpaid({ ...common(i), reimbursedDate: r.pick(DATES), reimbursementId: r.pick(TEXTS), reasonCode: r.pick(['Lost', 'Damaged', null]), amountPerUnitReimbursed: r.pick(NUMS), amountPerUnitActual: r.pick(NUMS), reimbursedUnits: r.pick(NUMS), currency: r.pick(CURRENCIES) })],
       ['backendFees', (i) => E.newBackendFees({ ...common(i), quantity: r.pick(NUMS) ?? 0, chargedFee: r.pick(NUMS), actualFee: r.pick(NUMS), differenceInFees: r.pick(NUMS) })],
       ['backendShipments', (i) => E.newBackendShipments({ ...common(i), shipmentId: r.pick(['FBA1', 'FBA2', 'FBA10', 'fba3', 'S-9']), shipmentName: r.pick(['N', 'FBA STA (03/05/2026 10:00)-A', 'FBA (12/31/2025 1:00)', 'FBA (13/01/2026)', 'FBA (1/15/26)']), shippedQuantity: r.pick(NUMS), locatedQuantity: r.pick(NUMS), discrepancyQuantity: r.pick(NUMS), currency: r.pick(CURRENCIES) })],
+      ['backendOtherClaims', (i) => E.newBackendOtherClaims({ ...common(i), claimType: r.pick(['returns', 'removals', 'storage'] as const), claimKey: `K${i}`, orderId: r.pick([null, ...TEXTS]), units: r.pick(NUMS), details: r.pick([null, ...TEXTS]), eventDate: r.pick(DATES), unitValue: r.pick(NUMS), currency: r.pick(CURRENCIES) })],
     ];
     for (const [table, make] of all) {
       await k.generic(table).insertRange(Array.from({ length: N }, (_, i) => make(i)) as never[], clients[0]!.id);
@@ -127,7 +128,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin reconciliation lists paged by SQL = the 
   const dayOfRow: Record<string, ((r: Row) => string | null) | null> = {
     lostinventory: null, fees: null,
     damagedinventory: (r) => dayOf(r['dateAndTime']), disposedinventory: (r) => dayOf(r['dateAndTime']), missinginventory: (r) => dayOf(r['dateAndTime']),
-    underpaid: (r) => dayOf(r['reimbursedDate']), shipment: (r) => shipmentDay(r['shipmentName'] as string, 'USA'),
+    underpaid: (r) => dayOf(r['reimbursedDate']), otherclaims: (r) => dayOf(r['eventDate']), shipment: (r) => shipmentDay(r['shipmentName'] as string, 'USA'),
   };
 
   it.each(LISTS)('%s: with a date range, the same page as the in-memory engine over the rows dated inside it (and every undated row)', async (list) => {

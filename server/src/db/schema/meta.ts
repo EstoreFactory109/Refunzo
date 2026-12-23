@@ -98,6 +98,13 @@ export const tableMeta = {
     guid: ["id", "personId", "personTokenId", "createdBy", "modifiedBy"],
     limits: { region: 50, sku: 4000, fnSKU: 1000, asin: 1000, reimbursementId: 500, reasonCode: 500, currency: 50, caseId: 1000, caseStatus: 100, claimStatus: 16, valuationBasis: 16 },
   },
+  backendOtherClaims: {
+    table: "BackendOtherClaims",
+    computed: [],
+    smallDateTime: ["createdOn", "modifiedOn"],
+    guid: ["id", "personId", "personTokenId", "createdBy", "modifiedBy"],
+    limits: { region: 50, claimType: 16, claimKey: 255, sku: 1000, fnSKU: 1000, asin: 1000, orderId: 255, details: 1000, currency: 50, caseId: 1000, caseStatus: 100, claimStatus: 16, valuationBasis: 16 },
+  },
   feeProtector: {
     table: "FeeProtector",
     computed: [],

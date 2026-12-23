@@ -653,6 +653,51 @@ export function newBackendShipments(init: Partial<BackendShipments> = {}): Backe
   };
 }
 
+/** New claim types (table BackendOtherClaims, migration 020). */
+export type OtherClaimType = 'returns' | 'removals' | 'storage';
+export interface BackendOtherClaims {
+  id: string;
+  personId: string;
+  region: string;
+  personTokenId: string;
+  claimType: string;
+  claimKey: string;
+  sku: string;
+  fnSKU: string;
+  asin: string;
+  orderId: string | null;
+  units: number | null;
+  details: string | null;
+  highlightColor: number;
+  expectedAmount: number | null;
+  currency: string | null;
+  reimbursedAmount: number | null;
+  caseId: string | null;
+  caseStatus: string | null;
+  caseLastSavedOn: Date | null;
+  eventDate: Date | null;
+  claimableFrom: Date | null;
+  claimVerifyAfter: Date | null;
+  claimableUntil: Date | null;
+  claimStatus: string | null;
+  valuationBasis: string | null;
+  unitValue: number | null;
+  isActive: boolean;
+  createdBy: string;
+  createdOn: Date;
+  modifiedBy: string;
+  modifiedOn: Date;
+}
+export function newBackendOtherClaims(init: Partial<BackendOtherClaims> = {}): BackendOtherClaims {
+  return {
+    id: ZERO_GUID, personId: ZERO_GUID, region: '', personTokenId: ZERO_GUID, claimType: '', claimKey: '', sku: '', fnSKU: '', asin: '',
+    orderId: null, units: null, details: null, highlightColor: 0, expectedAmount: null, currency: null, reimbursedAmount: null, caseId: null,
+    caseStatus: null, caseLastSavedOn: null, eventDate: null, claimableFrom: null, claimVerifyAfter: null, claimableUntil: null, claimStatus: null,
+    valuationBasis: null, unitValue: null, isActive: false, createdBy: ZERO_GUID, createdOn: minDateTime(), modifiedBy: ZERO_GUID, modifiedOn: minDateTime(),
+    ...init,
+  };
+}
+
 /** C# model BackendUnderpaid (table BackendUnderpaid). Types follow the C# nullability, not the DB's. */
 export interface BackendUnderpaid {
   id: string;

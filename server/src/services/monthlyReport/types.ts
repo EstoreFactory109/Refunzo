@@ -8,7 +8,7 @@ export interface Money {
   amount: number;
 }
 
-/** The seven kinds of claim, in the order the portal lists them (CasesGridViewModel.caseType). */
+/** The eight kinds of claim, in the order the portal lists them (CasesGridViewModel.caseType). */
 export const CLAIM_TYPES = [
   { key: 'shipments', type: 1, label: 'Inbound shipments' },
   { key: 'lost', type: 2, label: 'Lost inventory' },
@@ -17,6 +17,7 @@ export const CLAIM_TYPES = [
   { key: 'missing', type: 7, label: 'Missing inventory' },
   { key: 'underpaid', type: 4, label: 'Underpaid reimbursements' },
   { key: 'fee', type: 5, label: 'FBA fee overcharges' },
+  { key: 'other', type: 8, label: 'Returns, removals and storage fees' },
 ] as const;
 export type ClaimKey = (typeof CLAIM_TYPES)[number]['key'];
 

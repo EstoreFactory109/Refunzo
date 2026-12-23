@@ -1,0 +1,112 @@
+/**
+ * The new claim types of BackendOtherClaims (migration 020, QUIRKS #59): customer returns refunded but never sent back, removal orders with units
+ * that never arrived, and storage fees charged on Amazon's larger measurements. Parsers are pure; the detectors run on real MySQL.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { newFeeProtector, newPersonTokens, type FeeProtector } from '../../src/db/schema/entities.js';
+import { parseCustomerReturns, parseOrderReimbursements, parseRefundEvents, type ReturnEvent } from '../../src/repositories/returnEventsRepository.js';
+import { parseStorageFees, storageClaims } from '../../src/repositories/backendOtherClaimsRepository.js';
+import { TEST_MYSQL_URL } from '../db/testDb.js';
+import { createKit, U, uid, type Kit } from './kit.js';
+
+const NL = '\r\n';
+const tsv = (...rows: string[][]) => rows.map((r) => r.join('\t')).join(NL);
+const P = U(1), TOK = U(10);
+
+describe('parsers', () => {
+  it('refunds (Finances API): one event per order item, the refunded principal as a positive amount, tax and fees left out; NextToken carried', () => {
+    const { events, nextToken } = parseRefundEvents({
+      NextToken: 'N2',
+      FinancialEvents: { RefundEventList: [
+        { AmazonOrderId: 'o-1', PostedDate: '2025-12-20T12:00:00Z', ShipmentItemAdjustmentList: [
+          { SellerSKU: 'sku-a', OrderAdjustmentItemId: 'adj-1', QuantityShipped: 2, ItemChargeAdjustmentList: [
+            { ChargeType: 'Principal', ChargeAmount: { CurrencyCode: 'USD', CurrencyAmount: -29.99 } }, { ChargeType: 'Tax', ChargeAmount: { CurrencyCode: 'USD', CurrencyAmount: -2.4 } }] },
+          { SellerSKU: '', OrderAdjustmentItemId: 'adj-x' }] },
+        { AmazonOrderId: '', PostedDate: '2025-12-21T00:00:00Z', ShipmentItemAdjustmentList: [{ SellerSKU: 'sku-b' }] },
+      ] },
+    });
+    expect(nextToken).toBe('N2');
+    expect(events).toEqual([{ eventType: 'refund', orderId: 'o-1', sku: 'sku-a', eventKey: 'adj-1', fnSku: null, asin: null, eventDate: new Date('2025-12-20T12:00:00Z'), quantity: 2, amount: 29.99, currency: 'USD', detail: null }]);
+    expect(parseRefundEvents(undefined)).toEqual({ events: [], nextToken: null });
+  });
+
+  it('customer returns report: one event per returned unit line, keyed by license plate', () => {
+    const events = parseCustomerReturns(tsv(['return-date', 'order-id', 'sku', 'asin', 'fnsku', 'quantity', 'detailed-disposition', 'reason', 'status', 'license-plate-number'],
+      ['2025-12-28T00:00:00+00:00', 'o-1', 'sku-a', 'A1', 'FN1', '1', 'SELLABLE', 'DEFECTIVE', 'Unit returned to inventory', 'LPN1'], ['', '', 'sku-a', '', '', '1', '', '', '', '']));
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ eventType: 'return', orderId: 'o-1', sku: 'sku-a', eventKey: 'LPN1', fnSku: 'FN1', quantity: 1, detail: 'SELLABLE / Unit returned to inventory / DEFECTIVE' });
+  });
+
+  it('reimbursements report: only customer-order reasons, a reversal of one counts back', () => {
+    const events = parseOrderReimbursements(tsv(['approval-date', 'reimbursement-id', 'amazon-order-id', 'reason', 'original-reimbursement-type', 'sku', 'fnsku', 'asin', 'amount-total', 'quantity-reimbursed-total', 'currency-unit'],
+      ['2026-01-05', 'r1', 'o-3', 'CustomerReturn', '', 'sku-a', 'FN1', 'A1', '15', '1', 'USD'],
+      ['2026-01-06', 'r2', 'o-4', 'Reimbursement_Reversal', 'CustomerServiceIssue', 'sku-a', 'FN1', 'A1', '-15', '-1', 'USD'],
+      ['2026-01-07', 'r3', 'o-5', 'Lost_Warehouse', '', 'sku-a', 'FN1', 'A1', '15', '1', 'USD'],
+      ['2026-01-08', 'r4', 'o-6', 'Reimbursement_Reversal', 'Lost_Warehouse', 'sku-a', 'FN1', 'A1', '-15', '-1', 'USD']));
+    expect(events.map((e) => [e.orderId, e.quantity])).toEqual([['o-3', 1], ['o-4', -1]]);
+  });
+
+  it('storage fees: the fee above what the seller\'s measurements would cost, per FNSKU and month, dated the 7th of the next month', () => {
+    const lines = parseStorageFees(tsv(['asin', 'fnsku', 'month_of_charge', 'longest_side', 'median_side', 'shortest_side', 'measurement_units', 'average_quantity_on_hand', 'estimated_monthly_storage_fee', 'currency'],
+      ['A1', 'FN1', '2026-01', '10', '10', '10', 'inches', '3', '2.00', 'USD'], ['A1', 'FN1', '2026-01', '10', '10', '10', 'inches', '1', '2.00', 'USD'],
+      ['A2', 'FN2', '2026-01', '10', '10', '10', 'inches', '5', '9.00', 'USD'], ['A3', 'FN3', '2026-01', '10', '10', '10', 'inches', '5', '9.00', 'USD']));
+    expect(lines).toHaveLength(4);
+    const fp = (fnSKU: string, l: number, m: number, s: number): FeeProtector => newFeeProtector({ fnSKU, sku: 'sku-' + fnSKU, asin: '', longest: l, median: m, shortest: s, dimensionUnits: 'inches', feeProtectorType: 'Actual' });
+    // FN1 is half Amazon's volume; FN2 is not smaller; FN3 has no measurements of the seller
+    const actual = new Map([['FN1', fp('FN1', 10, 10, 5)], ['FN2', fp('FN2', 10, 10, 10)]]);
+    const claims = storageClaims(lines, actual, new Map());
+    expect(claims).toHaveLength(1);
+    expect(claims[0]).toMatchObject({ claimKey: 'FN1|2026-01', fnSKU: 'FN1', sku: 'sku-FN1', orderId: '2026-01', units: 4, unitValue: 0.5, basis: 'fee', currency: 'USD', eventDate: new Date('2026-02-07T00:00:00Z') });
+  });
+});
+
+describe.skipIf(!TEST_MYSQL_URL)('BackendOtherClaims detectors (real MySQL)', () => {
+  let k: Kit;
+  beforeAll(async () => { k = await createKit(); });
+  afterAll(async () => { await k?.t.drop(); });
+  beforeEach(() => k.reset());
+
+  const token = () => newPersonTokens({ id: TOK, personId: P, region: 'USA' });
+  const raw = async (sql: string, args: unknown[] = []) => ((await k.t.pool.query(sql, args)) as any)[0] as any[];
+  const ev = (eventType: ReturnEvent['eventType'], orderId: string, day: string, quantity: number, amount: number | null = null): ReturnEvent => ({
+    eventType, orderId, sku: 'sku-a', eventKey: `${eventType}-${orderId}-${day}-${quantity}`, fnSku: eventType === 'refund' ? null : 'FN1', asin: null,
+    eventDate: new Date(`${day}T12:00:00Z`), quantity, amount, currency: amount === null ? null : 'USD', detail: null,
+  });
+  const claims = () => raw('SELECT ClaimType t, OrderId o, FnSKU f, Units u, UnitValue v, ExpectedAmount x, ValuationBasis b, ClaimStatus s, CaseId c, IsActive a FROM BackendOtherClaims ORDER BY OrderId');
+
+  it('returns: refunded units neither sent back nor reimbursed, once the refund is 60 days old; a later return removes the claim unless a case was filed', async () => {
+    // today is 4 Mar 2026
+    await k.repos.returnEvents.store([
+      ev('refund', 'o-1', '2025-12-20', 2, 30), ev('return', 'o-1', '2025-12-28', 1), // 1 of 2 back: 1 to claim at 15
+      ev('refund', 'o-2', '2026-02-01', 1, 9), // refunded 31 days ago: too early
+      ev('refund', 'o-3', '2025-12-21', 1, 12), ev('reimbursement', 'o-3', '2026-01-05', 1), // Amazon paid it already
+      ev('refund', 'o-4', '2025-12-22', 1, 20), ev('reimbursement', 'o-4', '2026-01-05', 1), ev('reimbursement', 'o-4', '2026-01-09', -1), // paid, then taken back
+      ev('refund', 'o-5', '2025-09-01', 1, 5), // older than the look-back
+    ], token());
+    expect(await k.repos.backendOtherClaims.detectReturns(token())).toEqual({ inserted: 2, updated: 0, removed: 0 });
+    expect(await claims()).toEqual([
+      { t: 'returns', o: 'o-1', f: 'FN1', u: 1, v: 15, x: 15, b: 'refund', s: 'open', c: '', a: 1 },
+      { t: 'returns', o: 'o-4', f: 'FN1', u: 1, v: 20, x: 20, b: 'refund', s: 'open', c: '', a: 1 },
+    ]);
+
+    // a case is filed for o-4; then both orders come back
+    await raw("UPDATE BackendOtherClaims SET CaseId = 'C-9' WHERE OrderId = 'o-4'");
+    await k.repos.returnEvents.store([ev('return', 'o-1', '2026-03-01', 1), ev('return', 'o-4', '2026-03-01', 1)], token());
+    expect(await k.repos.backendOtherClaims.detectReturns(token())).toEqual({ inserted: 0, updated: 0, removed: 1 });
+    expect((await claims()).filter((c) => c.a === 1).map((c) => [c.o, c.c])).toEqual([['o-4', 'C-9']]);
+  });
+
+  it('removals: units of a completed Return order neither cancelled, shipped, disposed nor in process, valued at the seller\'s cost', async () => {
+    await raw('INSERT INTO ProductCosts (Id, PersonId, PersonTokenId, Region, SKU, FnSKU, ASIN, Cost, Currency, CreatedOn, ModifiedOn) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())',
+      [uid(), P, TOK.toLowerCase(), 'USA', 'sku-a', 'FN1', null, 8, 'USD']);
+    const hdr = ['request-date', 'order-id', 'order-type', 'order-status', 'last-updated-date', 'sku', 'fnsku', 'disposition', 'requested-quantity', 'cancelled-quantity', 'disposed-quantity', 'shipped-quantity', 'in-process-quantity', 'removal-fee', 'currency'];
+    await k.repos.removalOrders.storeTabbedData(tsv(hdr,
+      ['2026-01-10T00:00:00+00:00', 'r-1', 'Return', 'Completed', '2026-01-20T00:00:00+00:00', 'sku-a', 'FN1', 'Sellable', '5', '1', '0', '2', '0', '1', 'USD'], // 2 missing, at cost
+      ['2026-01-10T00:00:00+00:00', 'r-2', 'Return', 'Completed', '2026-01-20T00:00:00+00:00', 'sku-b', 'FN2', 'Sellable', '3', '0', '0', '2', '0', '1', 'USD'], // 1 missing, no cost
+      ['2026-01-10T00:00:00+00:00', 'r-3', 'Return', 'Pending', '2026-01-20T00:00:00+00:00', 'sku-a', 'FN1', 'Sellable', '3', '0', '0', '0', '0', '1', 'USD'], // still open
+      ['2026-01-10T00:00:00+00:00', 'r-4', 'Disposal', 'Completed', '2026-01-20T00:00:00+00:00', 'sku-a', 'FN1', 'Sellable', '3', '0', '1', '0', '0', '1', 'USD'], // a disposal order
+    ), token());
+    await k.repos.backendOtherClaims.detectRemovals(token());
+    expect((await claims()).map((c) => [c.o, c.u, c.v, c.x, c.b])).toEqual([['r-1', 2, 8, 16, 'cost'], ['r-2', 1, null, null, 'amazon_estimate']]);
+  });
+});

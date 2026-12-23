@@ -9,10 +9,11 @@ import { sql, type SQL } from 'drizzle-orm';
  *   shipments                     the date in the shipment's name, "FBA ASDN (10/19/2026 19:34)-TCY1": month/day in the US, Canada, Mexico and
  *                                 Brazil, day/month elsewhere; a first or second number above 12 settles it either way (SellerQI's rule, ShipmentValue.js)
  *   lost / fee                    none: each row is a running balance per product (lost minus found minus reimbursed over the whole ledger), not an event
+ *   other                         the EventDate its detector sets (refund day, removal order update, storage fee charge)
  *
  * A claim without a day (lost, fees, a shipment whose name has no date) is an open balance: it counts in every window.
  */
-export type ClaimKind = 'shipments' | 'lost' | 'damaged' | 'disposed' | 'missing' | 'underpaid' | 'fee';
+export type ClaimKind = 'shipments' | 'lost' | 'damaged' | 'disposed' | 'missing' | 'underpaid' | 'fee' | 'other';
 
 /** Marketplaces whose Seller Central writes dates month first. */
 export const MONTH_FIRST_REGIONS = ['USA', 'CAN', 'MEX', 'BRA'] as const;
@@ -60,6 +61,7 @@ const EVENT_SQL: Record<ClaimKind, string | null> = {
   missing: 'DATE(DateAndTime)',
   underpaid: 'DATE(ReimbursedDate)',
   fee: null,
+  other: 'DATE(EventDate)',
 };
 
 /** The claim's day as a DATE expression (NULL = no day), or null when the kind never has one. */

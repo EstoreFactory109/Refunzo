@@ -15,6 +15,7 @@ export const CLAIM_TABLES: Record<ClaimKind, string> = {
   missing: tableMeta.backendMissingInventory.table,
   underpaid: tableMeta.backendUnderpaid.table,
   fee: tableMeta.backendFees.table,
+  other: tableMeta.backendOtherClaims.table,
 };
 
 /**
