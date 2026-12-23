@@ -9,7 +9,8 @@ import { dbNum, rawRows } from './support.js';
  * Each value is exactly what the old per-figure query returned:
  *   expected   `SELECT SUM(ExpectedAmount) WHERE base AND created`              -> CASE gives NULL outside the window, and SUM skips NULLs (NULL when nothing matches);
  *              `created` = the claim happened inside the window, or has no day (claimDates.ts)
- *   open       `SELECT COUNT(*) WHERE base AND RTRIM(CaseStatus)='Open' AND saved`
+ *   open       `SELECT COUNT(*) WHERE base AND RTRIM(CaseStatus)='Open'`: every case open now, whatever the window (QUIRKS 19, 2026-12-23: it used to need a save
+ *              inside the window, so a case still open but last saved before it counted 0)
  *   reimbursed `SELECT COALESCE(SUM(COALESCE(ReimbursedAmount,0)),0) WHERE base AND saved`
  *   withCase   `SELECT COUNT(*) WHERE base AND <CaseId not blank> AND saved`
  *   months     `SELECT COALESCE(SUM(COALESCE(ReimbursedAmount,0)),0) WHERE base AND saved AND MONTH(..)=m AND YEAR(..)=y`, for every month at once (GROUP BY);
@@ -36,7 +37,7 @@ export async function tableFigures(db: Db, table: string, base: SQL, created: SQ
   const [totals, reimbursed, months] = await Promise.all([
     rawRows<{ expected: unknown; open: unknown; withCase: unknown }>(db, sql`
       SELECT SUM(CASE WHEN ${created} THEN ExpectedAmount END) AS expected,
-             COALESCE(SUM(CASE WHEN RTRIM(CaseStatus) = 'Open' AND ${saved} THEN 1 ELSE 0 END), 0) AS open,
+             COALESCE(SUM(CASE WHEN RTRIM(CaseStatus) = 'Open' THEN 1 ELSE 0 END), 0) AS open,
              COALESCE(SUM(CASE WHEN ${notBlank('CaseId')} AND ${saved} THEN 1 ELSE 0 END), 0) AS withCase
       FROM ${t} WHERE ${base}`),
     rawRows<{ v: unknown }>(db, sql`SELECT COALESCE(SUM(COALESCE(ReimbursedAmount, 0)), 0) AS v FROM ${t} WHERE ${base} AND ${saved}`),
