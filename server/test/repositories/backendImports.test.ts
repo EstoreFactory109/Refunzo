@@ -3,7 +3,7 @@ import { InvalidOperationError } from '../../src/db/errors.js';
 import { KeyNotFoundError } from '../../src/common/countryCurrency.js';
 import { ArgumentOutOfRangeError } from '../../src/common/dotnetErrors.js';
 import {
-  newAllShipments, newBackendDisposedInventory, newBackendLostInventory, newBackendShipmentItems, newBackendShipments, newPersonTokens, newShipmentAdjustments, newShipmentItems,
+  newAllShipments, newBackendDisposedInventory, newBackendLostInventory, newBackendShipmentItems, newBackendShipments, newBackendUnderpaid, newPersonTokens, newShipmentAdjustments, newShipmentItems,
 } from '../../src/db/schema/entities.js';
 import { newListingItemResponseViewModel, newMainImage, newSummaryListingItem } from '../../src/models/viewModels.js';
 import { TEST_MYSQL_URL } from '../db/testDb.js';
@@ -132,6 +132,59 @@ describe.skipIf(!TEST_MYSQL_URL)('Backend importers (real MySQL)', () => {
       const after = await raw('SELECT * FROM BackendUnderpaid');
       expect(after).toHaveLength(1);
       expect(after[0]).toMatchObject({ ReimbursementId: 'r9', ExpectedAmount: 18 });
+    });
+
+    const under = (over = {}) => newBackendUnderpaid({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, sku: 'seed', fnSKU: 'f1', asin: 'A1', reasonCode: 'Lost', reimbursementId: 'old', currency: 'USD', caseId: '', caseStatus: '', ...over });
+
+    it('a mixed reimbursements report gives the same rows as the original row-by-row lookups (golden result recorded before the batched lookups)', async () => {
+      // shipment items (cost 20 -> limit 8): A1/f1, A2/f2, A3/f3, A4 with two FnSKUs
+      for (const [a, f] of [['A1', 'f1'], ['A2', 'f2'], ['A3', 'f3'], ['A4', 'f4x'], ['A4', 'f4y']]) await k.repos.backendShipmentItems.insert(item({ asin: a, fnSKU: f, salesPrice: 30, estimatedFeesTotal: 10 }), P);
+      // existing underpaid rows: A1/f1 twice (the FIRST is updated), A2/f2 soft-deleted (not matched), A3 under another FnSKU, A4/f4y, Q's A1/f1
+      await k.repos.backendUnderpaid.insert(under({ sku: 'first' }), P);
+      await k.repos.backendUnderpaid.insert(under({ sku: 'second' }), P);
+      await k.repos.backendUnderpaid.insert(under({ sku: 'deleted', fnSKU: 'f2', asin: 'A2' }), P);
+      await raw("UPDATE BackendUnderpaid SET IsActive = 0 WHERE SKU = 'deleted'");
+      await k.repos.backendUnderpaid.insert(under({ sku: 'a3-other', fnSKU: 'fOther', asin: 'A3' }), P);
+      await k.repos.backendUnderpaid.insert(under({ sku: 'a4-y', fnSKU: 'f4y', asin: 'A4' }), P);
+      await k.repos.backendUnderpaid.insert(under({ personId: Q, sku: 'tenant-q' }), Q);
+      const d = '2026-01-05T10:00:00+00:00';
+      await k.repos.backendUnderpaid.storeTabularData(tsv(hdr,
+        [d, 'r1', 'Lost', 's1', 'f1', 'A1', '5', '2', 'USD'], [d, 'r2', 'Lost', 's1', 'f1', 'A1', '4', '1', 'USD'], // same key twice: the first line wins
+        [d, 'r3', 'Lost', 's2', 'f2', 'A2', '3', '1', 'USD'], // only a soft-deleted row: inserted
+        [d, 'r4', 'Lost', 's3', 'f3', 'A3', '2', '1', 'USD'], [d, 'r5', 'Lost', 's3', 'f3', 'A3', '1', '4', 'USD'], // new key twice: inserted twice, as before
+        [d, 'r6', 'Lost', 's4', 'f4x', 'A4', '6', '1', 'USD'], [d, 'r7', 'Lost', 's4', 'f4y', 'A4', '7', '1', 'USD'],
+        [d, 'r8', 'Lost', 's1', 'f1', 'a1', '1', '1', 'USD'], // another case: no shipment item matches (ordinal)
+        [d, 'r9', 'Lost', 's1', 'f1', 'A1', '9', '1', 'USD'], // above the 40% limit
+        [d, 'rA', 'REIMBURSEMENT_REVERSAL', 's1', 'f1', 'A1', '1', '1', 'USD'],
+        [d, 'rB', 'Lost', 's1', 'f1', 'A1', '1', '1', 'EUR']), token());
+      const rows = (await raw('SELECT PersonId, SKU, FnSKU, ASIN, ReimbursementId, AmountPerUnitReimbursed, AmountPerUnitActual, ReimbursedUnits, ExpectedAmount, IsActive FROM BackendUnderpaid ORDER BY PersonId, ASIN, FnSKU, SKU, ReimbursementId'))
+        .map((r) => `${r.PersonId === P ? 'P' : 'Q'} ${r.SKU} ${r.FnSKU} ${r.ASIN} ${r.ReimbursementId} ${r.AmountPerUnitReimbursed} ${r.AmountPerUnitActual} ${r.ReimbursedUnits} ${r.ExpectedAmount} ${r.IsActive}`);
+      expect(rows).toMatchInlineSnapshot(`
+        [
+          "P first f1 A1 r1 5 20 2 30 1",
+          "P second f1 A1 old null null null null 1",
+          "P deleted f2 A2 old null null null null 0",
+          "P s2 f2 A2 r3 3 20 1 17 1",
+          "P s3 f3 A3 r4 2 20 1 18 1",
+          "P s3 f3 A3 r5 1 20 4 76 1",
+          "P a3-other fOther A3 old null null null null 1",
+          "P s4 f4x A4 r6 6 20 1 14 1",
+          "P a4-y f4y A4 r7 7 20 1 13 1",
+          "Q tenant-q f1 A1 old null null null null 1",
+        ]
+      `);
+    });
+
+    it('a long reimbursements report is looked up per batch of 500 ASINs, never one query per line; a second import updates instead of adding', async () => {
+      await k.repos.backendShipmentItems.insertRange(Array.from({ length: 1200 }, (_, i) => item({ asin: `B${i}`, fnSKU: `g${i}`, salesPrice: 30, estimatedFeesTotal: 10 })), P);
+      const lines = (amount: string) => Array.from({ length: 1200 }, (_, i) => ['2026-01-05T10:00:00+00:00', `r${i}`, 'Lost', `s${i}`, `g${i}`, `B${i}`, amount, '1', 'USD']);
+      const underGet = vi.spyOn(k.repos.backendUnderpaid as unknown as { get: () => unknown }, 'get');
+      await k.repos.backendUnderpaid.storeTabularData(tsv(hdr, ...lines('5')), token());
+      expect(underGet).toHaveBeenCalledTimes(3);
+      expect((await raw('SELECT COUNT(*) n FROM BackendUnderpaid'))[0].n).toBe(1200);
+      await k.repos.backendUnderpaid.storeTabularData(tsv(hdr, ...lines('2')), token());
+      expect(await raw('SELECT COUNT(*) n, MAX(AmountPerUnitReimbursed) hi FROM BackendUnderpaid')).toEqual([{ n: 1200, hi: 2 }]);
+      vi.restoreAllMocks();
     });
   });
 
@@ -369,6 +422,61 @@ describe.skipIf(!TEST_MYSQL_URL)('Backend importers (real MySQL)', () => {
       await k.repos.shipmentItems.insert(sitem('S9', 'f9', 5, 0), P);
       await k.repos.backendShipments.processBackendShipmentsOnImport(token());
       expect(await raw('SELECT * FROM BackendShipments')).toHaveLength(0);
+    });
+
+    it('50 shipments read BackendShipments and BackendShipmentItems once each, not once per shipment', async () => {
+      const ids = Array.from({ length: 50 }, (_, i) => `S${i}`);
+      await k.repos.allShipments.insertRange(ids.map((s) => ship(s)), P);
+      await k.repos.shipmentItems.insertRange(ids.map((s, i) => sitem(s, `f${i}`, 5, 2)), P);
+      await k.repos.backendShipmentItems.insertRange(ids.map((_, i) => item({ fnSKU: `f${i}`, asin: `A${i}`, reimbursementPerUnit: i })), P);
+      await k.repos.backendShipments.insertRange(ids.slice(0, 10).map((s) => newBackendShipments({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, shipmentId: s, caseId: 'C-' + s })), P);
+      const shipGet = vi.spyOn(k.repos.backendShipments as unknown as { get: () => unknown }, 'get');
+      const itemsGet = vi.spyOn(k.repos.backendShipmentItems, 'getEntities');
+      await k.repos.backendShipments.processBackendShipmentsOnImport(token());
+      expect(shipGet).toHaveBeenCalledTimes(1);
+      expect(itemsGet).toHaveBeenCalledTimes(1);
+      const rows = await raw('SELECT ShipmentId, CaseId, DiscrepancyQuantity, ExpectedAmount FROM BackendShipments');
+      expect(rows).toHaveLength(50); // 10 updated, 40 inserted
+      expect(rows.find((r) => r.ShipmentId === 'S7')).toMatchObject({ CaseId: 'C-S7', DiscrepancyQuantity: 3, ExpectedAmount: 21 });
+      expect(rows.find((r) => r.ShipmentId === 'S42')).toMatchObject({ DiscrepancyQuantity: 3, ExpectedAmount: 126 });
+      vi.restoreAllMocks();
+    });
+
+    it('many shipments give the same rows as the original per-shipment lookups (golden result recorded before the reads left the loop)', async () => {
+      const ids = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6'];
+      await k.repos.allShipments.insertRange(ids.map((s) => ship(s)), P);
+      await k.repos.shipmentItems.insertRange([
+        sitem('S1', 'f1', 10, 7), sitem('S1', 'f2', 5, 1), sitem('S2', 'f1', 4, 0), sitem('S3', 'f3', 3, 1), sitem('S4', 'f4', 9, 2), sitem('S5', 'f1', 2, 1), sitem('S5', 'f5', 8, 0), sitem('S6', 'f6', 1, 0),
+      ], P);
+      // valuation rows: f1 in EUR first then USD (USD wins), f2 twice in USD (the first wins), f4 inactive, f5 only in EUR, Q's f6
+      await k.repos.backendShipmentItems.insertRange([
+        item({ fnSKU: 'f1', asin: 'x1', reimbursementPerUnit: 1, currency: 'EUR' }), item({ fnSKU: 'f1', reimbursementPerUnit: 15, currency: 'USD' }),
+        item({ fnSKU: 'f2', reimbursementPerUnit: 7, currency: 'USD' }), item({ fnSKU: 'f2', asin: 'x2', reimbursementPerUnit: 70, currency: 'USD' }),
+        item({ fnSKU: 'f4', reimbursementPerUnit: 50, currency: 'USD' }), item({ fnSKU: 'f5', reimbursementPerUnit: 3, currency: 'EUR' }),
+        item({ personId: Q, fnSKU: 'f6', reimbursementPerUnit: 1000, currency: 'USD' }),
+      ], P);
+      await raw('UPDATE BackendShipmentItems SET IsActive = 0 WHERE FnSKU = ?', ['f4']);
+      // existing rows: S1 twice (the FIRST is updated), S2 soft-deleted (a new row is inserted), S3 in another region (not matched), Q's S4
+      const bs = (shipmentId: string, caseId: string, over = {}) => newBackendShipments({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, shipmentId, caseId, ...over });
+      await k.repos.backendShipments.insertRange([bs('S1', 'first'), bs('S1', 'second'), bs('S2', 'deleted'), bs('S3', 'other-region', { region: 'CAN' }), bs('S4', 'tenant-q', { personId: Q })], P);
+      await raw("UPDATE BackendShipments SET IsActive = 0 WHERE CaseId = 'deleted'");
+      await k.repos.backendShipments.processBackendShipmentsOnImport(token());
+      const rows = (await raw('SELECT PersonId, Region, ShipmentId, CaseId, ShippedQuantity, LocatedQuantity, DiscrepancyQuantity, ExpectedAmount, Currency, IsActive FROM BackendShipments ORDER BY PersonId, ShipmentId, Region, CaseId'))
+        .map((r) => `${r.PersonId === P ? 'P' : 'Q'} ${r.Region} ${r.ShipmentId} ${r.CaseId} ${r.ShippedQuantity} ${r.LocatedQuantity} ${r.DiscrepancyQuantity} ${r.ExpectedAmount} ${r.Currency} ${r.IsActive}`);
+      expect(rows).toMatchInlineSnapshot(`
+        [
+          "P USA S1 first 15 8 7 73 USD 1",
+          "P USA S1 second null null null null null 1",
+          "P USA S2 null 4 0 4 60 USD 1",
+          "P USA S2 deleted null null null null null 0",
+          "P CAN S3 other-region null null null null null 1",
+          "P USA S3 null 3 1 2 0  1",
+          "P USA S4 null 9 2 7 0  1",
+          "P USA S5 null 10 1 9 39 USD, EUR 1",
+          "P USA S6 null 1 0 1 0  1",
+          "Q USA S4 tenant-q null null null null null 1",
+        ]
+      `);
     });
   });
 

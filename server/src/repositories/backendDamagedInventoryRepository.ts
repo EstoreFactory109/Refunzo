@@ -11,11 +11,11 @@ import {
   type BackendDamagedInventory, type BackendDisposedInventory, type BackendMissingInventory, type PersonTokens,
 } from '../db/schema/entities.js';
 import type { RepoDeps } from './support.js';
-import { nMul, splitLines, stripQuoted, tokenCurrency } from './importSupport.js';
+import { ASIN_BATCH, firstBy, keyOf, nMul, splitLines, stripQuoted, tokenCurrency } from './importSupport.js';
 import type { Repositories } from './index.js';
 
-/** ASINs per batch of the ledger import: bounds memory (only these ASINs' rows are loaded) and keeps queries few. */
-export const ASIN_BATCH = 500;
+/** ASINs per batch of the ledger import (shared with the other imports, see importSupport.ts). */
+export { ASIN_BATCH };
 
 /** BackendDamagedInventoryDatabase: the ledger-detail importer, which also feeds the Disposed and Missing tables. */
 export class BackendDamagedInventoryRepository extends CommonRepository<BackendDamagedInventory> {
@@ -86,19 +86,16 @@ export class BackendDamagedInventoryRepository extends CommonRepository<BackendD
     // so memory stays bounded however many rows a seller has (one query per line, and a scan of every shipment item per line, took hours).
     // Same answers as the per-line lookups: the FIRST match per key, from the DB state at the start of the call (rows written by this call
     // are not looked up again: a file with the same new key twice still inserts twice, as before).
-    const firstBy = <T>(rows: T[], key: (r: T) => string | null) => { const m = new Map<string, T>(); for (const r of rows) { const k = key(r); if (k !== null && !m.has(k)) m.set(k, r); } return m; };
-    // a row with an empty (null) key field never matched a report line (null !== string), so it is left out of the map
-    const key3 = (x: string | null | undefined, y: string | null | undefined, z: string | null | undefined) =>
-      (typeof x === 'string' && typeof y === 'string' && typeof z === 'string' ? `${x}\u0000${y}\u0000${z}` : null);
+    // (firstBy / keyOf: importSupport.ts; a row with an empty (null) key field never matched a report line, so it is left out of the map)
     const asins = [...byAsin.keys()];
     for (let b = 0; b < asins.length; b += ASIN_BATCH) {
       const batch = asins.slice(b, b + ASIN_BATCH);
-      const shipByKey = firstBy(await this.repos.backendShipmentItems.getActiveForPersonAsins(token.personId, batch), (a) => key3(a.asin, a.fnSKU, a.currency));
+      const shipByKey = firstBy(await this.repos.backendShipmentItems.getActiveForPersonAsins(token.personId, batch), (a) => keyOf(a.asin, a.fnSKU, a.currency));
       const existingBy = {
-        disposed: firstBy(await this.repos.backendDisposedInventory.activeByPersonAsins(token.personId, batch), (a) => key3(a.fnSKU, a.asin, a.referenceId)),
-        missing: firstBy(await this.repos.backendMissingInventory.activeByPersonAsins(token.personId, batch), (a) => key3(a.fnSKU, a.asin, a.referenceId)),
+        disposed: firstBy(await this.repos.backendDisposedInventory.activeByPersonAsins(token.personId, batch), (a) => keyOf(a.fnSKU, a.asin, a.referenceId)),
+        missing: firstBy(await this.repos.backendMissingInventory.activeByPersonAsins(token.personId, batch), (a) => keyOf(a.fnSKU, a.asin, a.referenceId)),
         damaged: firstBy(await this.get((a) => a.isActive === true && guidEq(a.personId, token.personId), // fix #5
-          and(eq(backendDamagedInventory.personId, token.personId.toLowerCase()), inArray(backendDamagedInventory.asin, batch))), (a) => key3(a.fnSKU, a.asin, a.referenceId)),
+          and(eq(backendDamagedInventory.personId, token.personId.toLowerCase()), inArray(backendDamagedInventory.asin, batch))), (a) => keyOf(a.fnSKU, a.asin, a.referenceId)),
       };
       const inserts = { disposed: [] as BackendDisposedInventory[], missing: [] as BackendMissingInventory[], damaged: [] as BackendDamagedInventory[] };
       const updates = { disposed: [] as BackendDisposedInventory[], missing: [] as BackendMissingInventory[], damaged: [] as BackendDamagedInventory[] };
@@ -106,8 +103,8 @@ export class BackendDamagedInventoryRepository extends CommonRepository<BackendD
       const make = { disposed: newBackendDisposedInventory, missing: newBackendMissingInventory, damaged: newBackendDamagedInventory };
 
       for (const asin of batch) for (const l of byAsin.get(asin)!) {
-        const existing = existingBy[l.kind].get(key3(l.fnSku, l.asin, l.reference)!);
-        const ship = shipByKey.get(key3(l.asin, l.fnSku, l.currency)!); // fix #9: FnSKU too
+        const existing = existingBy[l.kind].get(keyOf(l.fnSku, l.asin, l.reference)!);
+        const ship = shipByKey.get(keyOf(l.asin, l.fnSku, l.currency)!); // fix #9: FnSKU too
         if (existing) {
           const id = `${l.kind}:${existing.id.toLowerCase()}`;
           if (updated.has(id)) continue;

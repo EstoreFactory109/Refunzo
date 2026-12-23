@@ -270,7 +270,8 @@ CREATE TABLE `BackendShipmentItems` (
   `CreatedOn` DATETIME NULL,
   `ModifiedBy` CHAR(36) NULL,
   `ModifiedOn` DATETIME NULL,
-  PRIMARY KEY (`Id`)
+  PRIMARY KEY (`Id`),
+  KEY `ix_person_asin_active` (`PersonId`, `ASIN`(16), `IsActive`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `BackendShipments` (
@@ -333,7 +334,8 @@ CREATE TABLE `BackendUnderpaid` (
   KEY `index_casestatus` (`CaseStatus`),
   KEY `ix_person_active_saved` (`PersonId`, `IsActive`, `CaseLastSavedOn`),
   KEY `ix_token_active_saved` (`PersonTokenId`, `IsActive`, `CaseLastSavedOn`),
-  KEY `ix_active_saved` (`IsActive`, `CaseLastSavedOn`)
+  KEY `ix_active_saved` (`IsActive`, `CaseLastSavedOn`),
+  KEY `ix_person_asin` (`PersonId`, `ASIN`(16))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_as_ci;
 
 CREATE TABLE `FeeProtector` (

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { calculateFees } from '../../src/common/calculateFees.js';
 import { newFeeProtector, newListingItems, newPersonTokens } from '../../src/db/schema/entities.js';
 import { InvalidOperationError } from '../../src/db/errors.js';
@@ -54,6 +54,92 @@ describe.skipIf(!TEST_MYSQL_URL)('FeeProtector + BackendFees (real MySQL)', () =
       await k.repos.feeProtector.storeAmazonTabbedData(tsv(feesHdr, ['s1', 'f1', 'A1', '1', '2', '3', 'in', '4', 'lb', '8', 'USD', '30']), token());
       expect((await raw('SELECT PersonId, Fees FROM FeeProtector ORDER BY PersonId'))).toHaveLength(2);
       expect((await raw('SELECT Fees FROM FeeProtector WHERE PersonId = ?', [P]))[0].Fees).toBe(8);
+    });
+
+    it('a mixed fee report gives the same rows as the original row-by-row lookups (golden result recorded before the batched lookups)', async () => {
+      const { newBackendShipmentItems } = await import('../../src/db/schema/entities.js');
+      const sitem = (over = {}) => newBackendShipmentItems({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, sku: 'seed', fnSKU: 'f1', asin: 'A1', salesPrice: 1, estimatedFeesTotal: 1, reimbursementPerUnit: 0, currency: 'USD', ...over });
+      // FeeProtector: A1 twice (the FIRST must be updated), A2 soft-deleted (still matched: no IsActive filter), A3 only as Actual, A5 under another SKU, Q's A1
+      await k.repos.feeProtector.insert(fee({ category: 'first' }), P);
+      await k.repos.feeProtector.insert(fee({ category: 'second' }), P);
+      await k.repos.feeProtector.insert(fee({ sku: 's2', fnSKU: 'f2', asin: 'A2', category: 'deleted' }), P);
+      await k.repos.feeProtector.insert(fee({ sku: 's3', fnSKU: 'f3', asin: 'A3', feeProtectorType: 'Actual', category: 'actual' }), P);
+      await k.repos.feeProtector.insert(fee({ sku: 'other', fnSKU: 'f5', asin: 'A5', category: 'other-sku' }), P);
+      await k.repos.feeProtector.insert(fee({ personId: Q, category: 'tenant-q' }), Q);
+      await raw("UPDATE FeeProtector SET IsActive = 0 WHERE Category = 'deleted'");
+      // BackendShipmentItems: A1/f1 twice (FIRST wins), A2/f2 inactive (not matched), A4 with two FnSKUs, Q's A1/f1
+      await k.repos.backendShipmentItems.insert(sitem({ sku: 'first' }), P);
+      await k.repos.backendShipmentItems.insert(sitem({ sku: 'second' }), P);
+      await k.repos.backendShipmentItems.insert(sitem({ sku: 'inactive', fnSKU: 'f2', asin: 'A2' }), P);
+      await raw("UPDATE BackendShipmentItems SET IsActive = 0 WHERE SKU = 'inactive'");
+      await k.repos.backendShipmentItems.insert(sitem({ sku: 'a4-x', fnSKU: 'f4x', asin: 'A4' }), P);
+      await k.repos.backendShipmentItems.insert(sitem({ sku: 'a4-y', fnSKU: 'f4y', asin: 'A4' }), P);
+      await k.repos.backendShipmentItems.insert(sitem({ personId: Q, sku: 'tenant-q' }), Q);
+      const line = (sku: string, fn: string, asin: string, fees: string, cur = 'USD', price = '30') => [sku, fn, asin, '1', '2', '3', 'in', '4', 'lb', fees, cur, price];
+      await k.repos.feeProtector.storeAmazonTabbedData(tsv(feesHdr,
+        line('s1', 'f1', 'A1', '7'), line('s1', 'f1', 'A1', '8'), // the same key twice: the first line wins
+        line('s2', 'f2', 'A2', '6'),
+        line('s3', 'f3', 'A3', '5'),
+        line('s4', 'f4y', 'A4', '4', 'usd'), line('s4', 'f4z', 'A4', '3'),
+        line('s5', 'f5', 'A5', '2'),
+        line('s1', 'f1', 'a1', '9'), // another case: the ordinal compare does not match A1
+        line('s6', 'f6', 'A6', '1'), line('s6', 'f6', 'A6', '1.5'), // a new key twice: inserted twice, as before
+        line('s1', 'f1', 'A1', '99', 'EUR')), token());
+      const fp = (await raw('SELECT PersonId, SKU, FnSKU, ASIN, FeeProtectorType, Category, Fees, IsActive FROM FeeProtector ORDER BY PersonId, ASIN, SKU, FnSKU, FeeProtectorType, Category, Fees'))
+        .map((r) => `${r.PersonId === P ? 'P' : 'Q'} ${r.SKU} ${r.FnSKU} ${r.ASIN} ${r.FeeProtectorType} ${r.Category} ${r.Fees} ${r.IsActive}`);
+      const bsi = (await raw('SELECT PersonId, SKU, FnSKU, ASIN, SalesPrice, EstimatedFeesTotal, ReimbursementPerUnit, Currency, IsActive FROM BackendShipmentItems ORDER BY PersonId, ASIN, FnSKU, SKU, EstimatedFeesTotal'))
+        .map((r) => `${r.PersonId === P ? 'P' : 'Q'} ${r.SKU} ${r.FnSKU} ${r.ASIN} ${r.SalesPrice} ${r.EstimatedFeesTotal} ${r.ReimbursementPerUnit} ${r.Currency} ${r.IsActive}`);
+      expect({ fp, bsi }).toMatchInlineSnapshot(`
+        {
+          "bsi": [
+            "P first f1 A1 30 7 23 USD 1",
+            "P s1 f1 a1 30 9 21 USD 1",
+            "P second f1 A1 1 1 0 USD 1",
+            "P inactive f2 A2 1 1 0 USD 0",
+            "P s2 f2 A2 30 6 24 USD 1",
+            "P s3 f3 A3 30 5 25 USD 1",
+            "P a4-x f4x A4 1 1 0 USD 1",
+            "P a4-y f4y A4 30 4 26 usd 1",
+            "P s4 f4z A4 30 3 27 USD 1",
+            "P s5 f5 A5 30 2 28 USD 1",
+            "P s6 f6 A6 30 1 29 USD 1",
+            "P s6 f6 A6 30 1.5 28.5 USD 1",
+            "Q tenant-q f1 A1 1 1 0 USD 1",
+          ],
+          "fp": [
+            "P s1 f1 A1 Amazon first 7 1",
+            "P s1 f1 a1 Amazon Other 9 1",
+            "P s1 f1 A1 Amazon second 5 1",
+            "P s2 f2 A2 Amazon deleted 6 0",
+            "P s3 f3 A3 Actual actual 5 1",
+            "P s3 f3 A3 Amazon Other 5 1",
+            "P s4 f4y A4 Amazon Other 4 1",
+            "P s4 f4z A4 Amazon Other 3 1",
+            "P other f5 A5 Amazon other-sku 5 1",
+            "P s5 f5 A5 Amazon Other 2 1",
+            "P s6 f6 A6 Amazon Other 1 1",
+            "P s6 f6 A6 Amazon Other 1.5 1",
+            "Q s1 f1 A1 Amazon tenant-q 5 1",
+          ],
+        }
+      `);
+    });
+
+    it('a long fee report is looked up per batch of 500 ASINs, never one query per line; a second import updates instead of adding', async () => {
+      const lines = Array.from({ length: 1200 }, (_, i) => [`s${i}`, `f${i}`, `B${i}`, '1', '2', '3', 'in', '4', 'lb', '2', 'USD', '10']);
+      const feeGet = vi.spyOn(k.repos.feeProtector as unknown as { get: () => unknown }, 'get');
+      const items = vi.spyOn(k.repos.backendShipmentItems, 'getActiveForPersonAsins');
+      const perLine = vi.spyOn(k.repos.backendShipmentItems, 'getEntities');
+      await k.repos.feeProtector.storeAmazonTabbedData(tsv(feesHdr, ...lines), token());
+      expect(feeGet).toHaveBeenCalledTimes(3);
+      expect(items.mock.calls.map((c) => c[1].length)).toEqual([500, 500, 200]);
+      expect(perLine).not.toHaveBeenCalled(); // (the shipment import afterwards reads nothing: no shipment has a discrepancy)
+      expect((await raw('SELECT COUNT(*) n FROM FeeProtector'))[0].n).toBe(1200);
+      expect((await raw('SELECT COUNT(*) n FROM BackendShipmentItems'))[0].n).toBe(1200);
+      await k.repos.feeProtector.storeAmazonTabbedData(tsv(feesHdr, ...lines.map((l) => l.map((c, i) => (i === 9 ? '3' : c)))), token());
+      expect(await raw('SELECT COUNT(*) n, MIN(Fees) lo FROM FeeProtector')).toEqual([{ n: 1200, lo: 3 }]);
+      expect(await raw('SELECT COUNT(*) n, MIN(EstimatedFeesTotal) lo FROM BackendShipmentItems')).toEqual([{ n: 1200, lo: 3 }]);
+      vi.restoreAllMocks();
     });
 
     it('an unknown column in the header throws once a row needs it', async () => {

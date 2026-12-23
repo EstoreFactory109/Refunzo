@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { guidEq, newGuid } from '../common/guid.js';
 import { listAt, splitString } from '../common/dotnetString.js';
 import { convertToDouble, tryParseDouble } from '../common/dotnetParse.js';
@@ -11,7 +11,7 @@ import { tableMeta } from '../db/schema/meta.js';
 import { newBackendNotifications, newBackendShipmentItems, newFeeProtector, type BackendShipmentItems, type FeeProtector, type ListingItems, type PersonTokens } from '../db/schema/entities.js';
 import { newFeeProtectorViewModel, type FeeProtectorViewModel, type UnitsSoldResponseViewModel } from '../models/viewModels.js';
 import type { RepoDeps } from './support.js';
-import { NEW_LINE, nMul, nSub, splitLines, tokenCurrency } from './importSupport.js';
+import { NEW_LINE, firstBy, inBatches, keyOf, nMul, nSub, splitLines, tokenCurrency } from './importSupport.js';
 import type { Repositories } from './index.js';
 
 const AMAZON = 'Amazon'; // FeeProtectorType.Amazon.ToString()
@@ -43,6 +43,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
    * Fees TSV (GET_FBA_ESTIMATED_FBA_FEES_TXT_DATA). Fixed #3 (both lookups below are now limited to this person); was: the existing-row lookups (FeeProtector by SKU+FnSKU+ASIN+type Amazon, and
    * BackendShipmentItems by FnSKU+ASIN) have NO PersonId filter, so another client's row is updated and this person's row is not created.
    * Rows whose currency differs from the token currency are skipped (case-insensitive compare).
+   * Both existing-row lookups are loaded per batch of ASINs before the loops, not once per line (see importSupport.ts: same rows, first match wins).
    */
   async storeAmazonTabbedData(tabularData: string, token: PersonTokens): Promise<void> {
     const lines = splitLines(tabularData);
@@ -64,12 +65,28 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
     const insertEntities: FeeProtector[] = [];
     const tokCurrency = tokenCurrency(token.region);
 
+    // The existing rows both loops look up, loaded per batch of the ASINs of the lines in the token's currency (one query per batch and table,
+    // instead of one per line that read every row of the person): FeeProtector by SKU + FnSKU + ASIN (type Amazon; no IsActive filter, as before)
+    // and BackendShipmentItems by FnSKU + ASIN (active rows).
+    const personId = token.personId.toLowerCase();
+    const usedAsins = new Set<string>();
+    for (let count = 1; count < lines.length; count++) {
+      const tabData = splitString(lines[count]!, '\t');
+      if (tokCurrency.toLowerCase() === listAt(tabData, currency).toLowerCase()) usedAsins.add(listAt(tabData, asinIndex));
+    }
+    const feeByKey = new Map<string, FeeProtector>();
+    const itemByKey = new Map<string, BackendShipmentItems>();
+    for (const batch of inBatches([...usedAsins])) {
+      firstBy(await this.get((s) => s.feeProtectorType === AMAZON && guidEq(s.personId, token.personId),
+        and(eq(feeProtector.personId, personId), eq(feeProtector.feeProtectorType, AMAZON), inArray(feeProtector.asin, batch))), (s) => keyOf(s.sku, s.fnSKU, s.asin), feeByKey);
+      firstBy(await this.repos.backendShipmentItems.getActiveForPersonAsins(token.personId, batch), (s) => keyOf(s.fnSKU, s.asin), itemByKey);
+    }
+
     for (let count = 1; count < lines.length; count++) {
       const tabData = splitString(lines[count]!, '\t');
       if (tokCurrency.toLowerCase() === listAt(tabData, currency).toLowerCase()) {
         const sku = listAt(tabData, skuIndex), fnSku = listAt(tabData, fnSkuIndex), asin = listAt(tabData, asinIndex);
-        const existing = (await this.get((s) => s.sku === sku && s.fnSKU === fnSku && s.asin === asin && s.feeProtectorType === AMAZON && guidEq(s.personId, token.personId),
-          and(eq(feeProtector.asin, asin), eq(feeProtector.feeProtectorType, AMAZON), eq(feeProtector.personId, token.personId.toLowerCase()))))[0];
+        const existing = feeByKey.get(keyOf(sku, fnSku, asin)!);
         const lon = tryParseDouble(listAt(tabData, longest));
         const med = tryParseDouble(listAt(tabData, median));
         const sho = tryParseDouble(listAt(tabData, shortest));
@@ -103,8 +120,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
       const tabData = splitString(lines[count]!, '\t');
       if (tokCurrency.toLowerCase() === listAt(tabData, currency).toLowerCase()) {
         const fnSku = listAt(tabData, fnSkuIndex), asin = listAt(tabData, asinIndex);
-        const existing = (await this.repos.backendShipmentItems.getEntities((s) => s.isActive === true && s.fnSKU === fnSku && s.asin === asin && guidEq(s.personId, token.personId),
-          and(eq(this.repos.backendShipmentItems.isActiveColumn, true), eq(this.repos.backendShipmentItems.asinColumn, asin), eq(this.repos.backendShipmentItems.personIdColumn, token.personId.toLowerCase()))))[0];
+        const existing = itemByKey.get(keyOf(fnSku, asin)!);
         const sp = tryParseDouble(listAt(tabData, salesPrice));
         const fe = tryParseDouble(listAt(tabData, fees));
         if (existing) {
