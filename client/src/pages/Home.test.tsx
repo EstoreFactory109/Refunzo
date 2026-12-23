@@ -5,11 +5,13 @@ import Home from './Home';
 import * as helpers from './authHelpers';
 import { mockFetch, renderAt, type Call } from './authTestUtils';
 import { pickValue } from '../test/uiHelpers';
+import { navigateExternal } from '../lib/externalNav';
 
 const regionBox = () => screen.getByRole('combobox', { name: 'Region' });
 const regionStatus = () => regionBox().closest('.ui-select');
 
 vi.mock('./authHelpers', async (orig) => ({ ...(await orig<typeof import('./authHelpers')>()), hardNavigate: vi.fn() }));
+vi.mock('../lib/externalNav', () => ({ navigateExternal: vi.fn() }));
 
 const REGIONS = [{ id: '1', region: 'USA', visibleName: 'United States' }, { id: '2', region: 'AUS', visibleName: 'Australia' }];
 let calls: Call[];
@@ -18,6 +20,7 @@ let complete = false;
 beforeEach(() => {
   complete = false;
   vi.mocked(helpers.hardNavigate).mockClear();
+  vi.mocked(navigateExternal).mockClear();
   calls = mockFetch((c) => {
     if (c.url === 'Authentication/regions/all') return { body: REGIONS };
     if (c.url === 'Authentication/login/is/complete') return { body: { result: complete } };
@@ -28,6 +31,17 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Home', () => {
+  it('signed in through eStore Factory: goes to its Amazon tab, never Refunzo\'s own form', async () => {
+    const esf = { accountUrl: 'https://www.estorefactory.com/account/#account', signInUrl: 'https://www.estorefactory.com/sign-in/', billing: { status: 'active' as const, unpaid: [] }, loginSource: 'esf' };
+    renderAt(<Home />, '/home', { isUserLoggedIn: true, esf });
+    await waitFor(() => expect(navigateExternal).toHaveBeenCalledWith('https://www.estorefactory.com/account/#amazon'));
+    expect(screen.queryByRole('combobox', { name: 'Region' })).not.toBeInTheDocument();
+    expect(calls).toEqual([]); // no regions, no consent url: nothing from Refunzo's own Amazon app
+    await userEvent.click(screen.getByRole('button', { name: 'Connect on eStore Factory' }));
+    expect(navigateExternal).toHaveBeenLastCalledWith('https://www.estorefactory.com/account/#amazon');
+    expect(helpers.hardNavigate).not.toHaveBeenCalled();
+  });
+
   it('not logged in: shows <LogOff /> and goes to /', async () => {
     renderAt(<Home />, '/home');
     await waitFor(() => expect(screen.getByTestId('path').textContent).toBe('/'));
