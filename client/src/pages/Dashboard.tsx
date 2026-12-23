@@ -1,4 +1,6 @@
 import { DateRangeField } from '../ui/DateRangeField';
+import { addMonths, tomorrow, ymd } from '../lib/dates';
+import { useDateRange, type SharedRange } from '../state/dateRange';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
@@ -30,16 +32,6 @@ const emptyViewModel = (): DashboardDataViewModel => ({
   openCases: 0, averageSuccessRatio: 0, totalReimbursements: 0, totalCases: 0, chartDataPoints: [], chartLables: [],
 });
 
-const p2 = (n: number) => String(n).padStart(2, '0');
-const ymd = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-/** DateTime.Today.AddDays(1) */
-const tomorrow = (): Date => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1); };
-/** DateTime.AddMonths(-9): the day is clamped to the length of the target month */
-const addMonths = (d: Date, n: number): Date => {
-  const first = new Date(d.getFullYear(), d.getMonth() + n, 1);
-  const last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  return new Date(first.getFullYear(), first.getMonth(), Math.min(d.getDate(), last));
-};
 
 export default function Dashboard() {
   useActiveNav('dashboard');
@@ -49,15 +41,15 @@ export default function Dashboard() {
   const [viewModel, setViewModel] = useState<DashboardDataViewModel>(emptyViewModel);
   const [personTokens, setPersonTokens] = useState<PersonTokenViewModel[]>([]);
   const [currentToken, setCurrentTokenState] = useState(ZERO_GUID);
-  const [startDate, setStartDate] = useState(() => ymd(addMonths(tomorrow(), -9)));
-  const [endDate, setEndDate] = useState(() => ymd(tomorrow()));
+  // the period every dated page shares (All time until the user picks one)
+  const { range, setRange } = useDateRange();
   const [isLoading, setIsLoading] = useState(gated); // the first paint is already the placeholder
   const [dataReady, setDataReady] = useState(false);
   const [showhide, setShowhide] = useState<'none' | 'block'>('none');
   const [tipOpen, setTipOpen] = useState(false);
   const [error, setError] = useState('');
 
-  const filterRef = useRef({ token: ZERO_GUID, start: startDate, end: endDate });
+  const filterRef = useRef<{ token: string; range: SharedRange }>({ token: ZERO_GUID, range });
   const started = useRef(false);
   /** how many requests are running: the progress bar shows while any is */
   const pending = useRef(0);
@@ -67,7 +59,10 @@ export default function Dashboard() {
   /** POST Dashboard/data; the figures and the chart are only replaced by a successful answer. Returns the failure message, or '' when it worked. */
   const requestData = async (): Promise<string> => {
     const f = filterRef.current;
-    const response = await api.send('POST', 'Dashboard/data', { merchantToken: f.token, startDate: `${f.start}T00:00:00`, endDate: `${f.end}T00:00:00` });
+    // All time: no dates
+    const response = await api.send('POST', 'Dashboard/data', {
+      merchantToken: f.token, startDate: f.range ? `${f.range.start}T00:00:00` : null, endDate: f.range ? `${f.range.end}T00:00:00` : null,
+    });
     if (!response.ok) return responseError(response, 'Loading the dashboard data');
     setViewModel({ ...emptyViewModel(), ...(response.json<DashboardDataViewModel>() ?? {}) });
     setDataReady(true);
@@ -125,24 +120,21 @@ export default function Dashboard() {
     filterRef.current.token = v;
     run(loadData(), 'Loading the dashboard data');
   };
+  const applyRange = (r: SharedRange) => {
+    setRange(r);
+    filterRef.current.range = r;
+    run(loadData(), 'Loading the dashboard data');
+  };
+  // one end typed while on All time: the other end is the old default (9 months back / tomorrow)
   const onStartDateChanged = (v: string) => {
     if (v === '') return; // PARITY-DEVIATION: a cleared native date input is ignored
-    setStartDate(v);
-    filterRef.current.start = v;
-    run(loadData(), 'Loading the dashboard data');
+    applyRange({ start: v, end: filterRef.current.range?.end ?? ymd(tomorrow()) });
   };
   const onEndDateChanged = (v: string) => {
     if (v === '') return;
-    setEndDate(v);
-    filterRef.current.end = v;
-    run(loadData(), 'Loading the dashboard data');
+    applyRange({ start: filterRef.current.range?.start ?? ymd(addMonths(tomorrow(), -9)), end: v });
   };
-
-  const onRangeChanged = (s: string, e: string) => {
-    setStartDate(s); setEndDate(e);
-    filterRef.current.start = s; filterRef.current.end = e;
-    run(loadData(), 'Loading the dashboard data');
-  };
+  const onRangeChanged = (s: string, e: string) => applyRange({ start: s, end: e });
 
   if (!gated) return <LogOff />;
 
@@ -164,7 +156,7 @@ export default function Dashboard() {
       <PageHeader title="Dashboard" subtitle="Expected refunds and reimbursements for the selected seller account and period." />
 
       <div className="ui-card ui-toolbar">
-        <DateRangeField start={startDate} end={endDate} onStart={onStartDateChanged} onEnd={onEndDateChanged} onRange={onRangeChanged} />
+        <DateRangeField start={range?.start ?? ''} end={range?.end ?? ''} onStart={onStartDateChanged} onEnd={onEndDateChanged} onRange={onRangeChanged} onAllTime={() => applyRange(null)} />
         <TokenSelect label="Merchant" tokens={personTokens} value={currentToken} onChange={onTokenChange} loading={isLoading && personTokens.length === 0} />
       </div>
 

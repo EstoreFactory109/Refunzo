@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { SharedDateRangeField } from '../../ui/SharedDateRangeField';
+import { rangeParams, useDateRange } from '../../state/dateRange';
 import { DataGrid, type Column } from '../../components/DataGrid';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { PageHeader } from '../../ui/PageHeader';
@@ -19,7 +21,8 @@ const timeText = (r: AdminNotificationGridViewModel) => formatDate(r.notificatio
 export default function Notifications() {
   useAdminNav('notification');
   // the server searches, filters, sorts and pages (a real-time table: read live)
-  const grid = useServerGrid<AdminNotificationGridViewModel>({ path: 'BackendNotification/grid/data', get, what: 'Loading the notifications' });
+  const { range } = useDateRange();
+  const grid = useServerGrid<AdminNotificationGridViewModel>({ path: 'BackendNotification/grid/data', get, params: rangeParams(range), what: 'Loading the notifications' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -78,7 +81,7 @@ export default function Notifications() {
       <ErrorBanner message={error || grid.error} onClose={() => { setError(''); grid.setError(''); }} />
       <TopProgress active={grid.loading || busy} />
       <DataGrid columns={columns} data={grid.rows} rowKey={(r) => r.id} rowImportantStyle={(r) => ROW_COLORS[r.highlightColor]}
-        loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
+        loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} toolbar={<SharedDateRangeField />} />
     </>
   );
 }

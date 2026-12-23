@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionProvider } from '../state/session';
+import { DateRangeProvider } from '../state/dateRange';
 import Cases from './Cases';
 import { UiVariantContext } from '../ui/variant';
 import { openActions, pickValue } from '../test/uiHelpers';
@@ -22,6 +23,7 @@ const CASES: CasesGridViewModel[] = [
 
 let calls: { url: string; method: string }[];
 beforeEach(() => {
+  window.sessionStorage.clear(); // the shared period starts at All time in every test
   calls = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, method: init?.method ?? 'GET' });
@@ -37,9 +39,11 @@ const renderPage = (initial = { isUserLoggedIn: true, isUserAmazonConnected: tru
   render(
     <MemoryRouter initialEntries={['/cases']}>
       <SessionProvider initial={initial}>
-        <UiVariantContext.Provider value="modern">
-          <Routes><Route path="/" element={<div>LOGIN</div>} /><Route path="/cases" element={<Cases />} /></Routes>
-        </UiVariantContext.Provider>
+        <DateRangeProvider side="app" userId="u1">
+          <UiVariantContext.Provider value="modern">
+            <Routes><Route path="/" element={<div>LOGIN</div>} /><Route path="/cases" element={<Cases />} /></Routes>
+          </UiVariantContext.Provider>
+        </DateRangeProvider>
       </SessionProvider>
     </MemoryRouter>,
   );
@@ -53,6 +57,17 @@ const filter = (caption: string, v: string) => {
 const ready = async () => { await waitFor(() => expect(ids().length).toBeGreaterThan(0)); fireEvent.change(screen.getByLabelText('Page size'), { target: { value: '5' } }); await waitFor(() => expect(ids().length).toBeLessThanOrEqual(5)); };
 
 describe('Cases', () => {
+  it('the shared period: All time sends no dates; a period sends from / to and says undated rows stay', async () => {
+    renderPage();
+    await waitFor(() => expect(calls.some((c) => c.url.includes('grid/cases'))).toBe(true));
+    expect(calls.find((c) => c.url.includes('grid/cases'))!.url).not.toMatch(/[?&](from|to)=/);
+    expect(screen.getAllByPlaceholderText('All time').length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByLabelText('Start'), { target: { value: '2026-03-01' } });
+    fireEvent.change(screen.getByLabelText('End'), { target: { value: '2026-03-31' } });
+    await waitFor(() => expect(calls.at(-1)!.url).toMatch(/from=2026-03-01&to=2026-03-31/));
+    expect(screen.getByText('Rows without a date are always shown.')).toBeInTheDocument();
+  });
+
   it('loads tokens then the case list and shows the first page (5 rows, 7 items)', async () => {
     renderPage();
     await ready();

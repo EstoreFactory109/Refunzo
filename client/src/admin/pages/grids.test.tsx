@@ -38,13 +38,13 @@ describe('Dashboard', () => {
   const handler = (onData: (c: Call) => unknown = () => data()) => (c: Call) =>
     c.url === 'Person/clients' ? { body: clients } : c.url === 'Person/merchants' ? { body: merchants } : c.url === 'Dashboard/data' ? { body: onData(c) } : undefined;
 
-  it('asks for "all clients / all merchants" first (zero ids, the default 9-month range) and shows the four cards and the chart', async () => {
+  it('asks for "all clients / all merchants" first (zero ids, All time) and shows the four cards and the chart', async () => {
     const calls = mockFetch(handler());
     renderAt(<Dashboard />, '/dashboard', SIGNED_IN);
     expect(await screen.findByText('99')).toBeInTheDocument();
     const req = calls.find((c) => c.url === 'Dashboard/data')!;
     expect(req).toMatchObject({ method: 'POST', body: { personId: Z, personTokenId: Z } });
-    expect((req.body as { startDate: string }).startDate).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00$/);
+    expect(req.body).toMatchObject({ startDate: null, endDate: null });
     expect(screen.getByText('28')).toBeInTheDocument();
     expect(screen.getByText('Open Cases').closest('.ui-stat')).toHaveTextContent('4');
     expect(screen.getByText('Total Cases').closest('.ui-stat')).toHaveTextContent('12');

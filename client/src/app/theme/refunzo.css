@@ -657,6 +657,9 @@ input[type='date'] { color-scheme: dark; }
 .rf-range .ant-picker-input > input { color: #ffffff94; font-weight: 700; font-size: 1rem; }
 .rf-range .ant-picker .ant-picker-active-bar { background: var(--accent); }
 .rf-range-pop .ant-picker-presets ul li { padding: 15px 2px !important; }
+.rf-range-note { display: block; margin-top: 4px; font-size: 0.8rem; color: var(--muted, #ffffff80); }
+.rf-range-all { background: none; border: 0; padding: 6px 0; color: var(--accent); font-weight: 700; cursor: pointer; }
+.rf-range-all:hover { text-decoration: underline; }
 .rf-range-pop .ant-picker-presets ul li:hover { background: var(--accent) !important; color: #fff; }
 .rf-range-pop .ant-picker-cell-today .ant-picker-cell-inner::before { border-color: var(--accent) !important; }
 .rf-range-pop .ant-picker-cell-in-view.ant-picker-cell-in-range::before { background: rgba(229, 72, 77, 0.08) !important; }
