@@ -14,6 +14,8 @@ import { PAGE_SIZES, type GridQuery } from '../../src/grids/query.js';
 import { byClientMerchant, reconciliationSpecs } from '../../src/grids/specs/admin.js';
 import type { Row } from '../../src/grids/specs/customer.js';
 import { SCOPE_ALL, type AdminScope } from '../../src/admin/scope.js';
+import { dayOf, inDayWindow } from '../../src/grids/dateWindow.js';
+import { shipmentDay } from '../../src/repositories/claimDates.js';
 import { createKit, uid, type Kit } from '../repositories/kit.js';
 import { makeApps, type Apps } from './harness.js';
 
@@ -60,7 +62,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin reconciliation lists paged by SQL = the 
       ['backendMissingInventory', (i) => E.newBackendMissingInventory(inventory(i))],
       ['backendUnderpaid', (i) => E.newBackendUnderpaid({ ...common(i), reimbursedDate: r.pick(DATES), reimbursementId: r.pick(TEXTS), reasonCode: r.pick(['Lost', 'Damaged', null]), amountPerUnitReimbursed: r.pick(NUMS), amountPerUnitActual: r.pick(NUMS), reimbursedUnits: r.pick(NUMS), currency: r.pick(CURRENCIES) })],
       ['backendFees', (i) => E.newBackendFees({ ...common(i), quantity: r.pick(NUMS) ?? 0, chargedFee: r.pick(NUMS), actualFee: r.pick(NUMS), differenceInFees: r.pick(NUMS) })],
-      ['backendShipments', (i) => E.newBackendShipments({ ...common(i), shipmentId: r.pick(['FBA1', 'FBA2', 'FBA10', 'fba3', 'S-9']), shipmentName: 'N', shippedQuantity: r.pick(NUMS), locatedQuantity: r.pick(NUMS), discrepancyQuantity: r.pick(NUMS), currency: r.pick(CURRENCIES) })],
+      ['backendShipments', (i) => E.newBackendShipments({ ...common(i), shipmentId: r.pick(['FBA1', 'FBA2', 'FBA10', 'fba3', 'S-9']), shipmentName: r.pick(['N', 'FBA STA (03/05/2026 10:00)-A', 'FBA (12/31/2025 1:00)', 'FBA (13/01/2026)', 'FBA (1/15/26)']), shippedQuantity: r.pick(NUMS), locatedQuantity: r.pick(NUMS), discrepancyQuantity: r.pick(NUMS), currency: r.pick(CURRENCIES) })],
     ];
     for (const [table, make] of all) {
       await k.generic(table).insertRange(Array.from({ length: N }, (_, i) => make(i)) as never[], clients[0]!.id);
@@ -119,6 +121,30 @@ describe.skipIf(!TEST_MYSQL_URL)('admin reconciliation lists paged by SQL = the 
       checked++;
     }
     expect(checked).toBeGreaterThan(150);
+  });
+
+  /** The day each list's rows are dated by (claimDates.ts); lost inventory and fees have none. */
+  const dayOfRow: Record<string, ((r: Row) => string | null) | null> = {
+    lostinventory: null, fees: null,
+    damagedinventory: (r) => dayOf(r['dateAndTime']), disposedinventory: (r) => dayOf(r['dateAndTime']), missinginventory: (r) => dayOf(r['dateAndTime']),
+    underpaid: (r) => dayOf(r['reimbursedDate']), shipment: (r) => shipmentDay(r['shipmentName'] as string, 'USA'),
+  };
+
+  it.each(LISTS)('%s: with a date range, the same page as the in-memory engine over the rows dated inside it (and every undated row)', async (list) => {
+    await seed();
+    const ranges = [{ from: '2026-03-01', to: '2026-03-31' }, { from: '2025-12-31', to: '2025-12-31' }, { from: '2026-01-01', to: '2026-01-31' }, { from: '2030-01-01', to: '2030-12-31' }];
+    const pick = dayOfRow[list]!;
+    let narrowed = 0;
+    for (const w of ranges) {
+      for (const base of queries(list).filter((_, i) => i % 7 === 0)) {
+        const q: GridQuery = { ...base, extra: { ...base.extra, ...w } };
+        const rows = toWire<Row>(list === 'shipment' ? await x.admin.shipments.getGridViewModel(SCOPE_ALL) : await x.admin.reconciliation.getGridViewModel(list, SCOPE_ALL));
+        const kept = pick === null ? rows : rows.filter((r) => inDayWindow(pick(r), w));
+        if (kept.length < rows.length) narrowed++;
+        expect({ q, page: await sqlPageOf(list, q, SCOPE_ALL) }).toEqual({ q, page: pageRows(kept, reconciliationSpecs[list]!, q, byClientMerchant) });
+      }
+    }
+    if (pick !== null) expect(narrowed).toBeGreaterThan(0); // the ranges really drop rows
   });
 
   it.each(LISTS)('%s: a user without IsAdmin pages exactly the rows of the granted merchant', async (list) => {

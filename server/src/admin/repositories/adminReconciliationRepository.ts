@@ -1,4 +1,6 @@
 import { and, eq, gt, sql, type SQL } from 'drizzle-orm';
+import { dayWindow } from '../../grids/dateWindow.js';
+import { claimInWindow, type ClaimKind } from '../../repositories/claimDates.js';
 import type { AnyMySqlColumn, AnyMySqlTable } from 'drizzle-orm/mysql-core';
 import { roundAwayFromZero } from '../../common/dotnetMath.js';
 import { guidEq } from '../../common/guid.js';
@@ -147,6 +149,11 @@ const SPECS: Spec<CaseRow>[] = [
   }),
 ];
 
+/** Which claim each list holds, for its day (claimDates.ts). */
+const CLAIM_KIND: Record<string, ClaimKind> = {
+  lostinventory: 'lost', damagedinventory: 'damaged', disposedinventory: 'disposed', missinginventory: 'missing', underpaid: 'underpaid', fees: 'fee',
+};
+
 export const RECONCILIATION_TYPES: ReconciliationType[] = SPECS.map((x) => ({ path: x.path, updateModel: x.updateModel, idOf: x.idOf }));
 
 /**
@@ -181,10 +188,13 @@ export class AdminReconciliationRepository {
     const sp = this.spec(path);
     const cols = sp.table as unknown as Record<string, AnyMySqlColumn>;
     const pick = byClientMerchantSql(q, this.col(sp, 'personId'), this.col(sp, 'personTokenId'));
+    // the shared date picker: the day each claim happened, a claim without one always stays (lost inventory and fees have none: no limit)
+    const w = dayWindow(q);
     const base = and(
       eq(this.col(sp, 'isActive'), true), sp.onlyPositiveExpected ? gt(this.col(sp, 'expectedAmount'), 0) : undefined,
       scopeSql(scope, this.col(sp, 'personId'), this.col(sp, 'personTokenId')), inScopeSql(scope, this.col(sp, 'personId'), this.col(sp, 'personTokenId')), pick,
       notDataOnlySql(this.col(sp, 'personId')), // hidden data-only accounts, as getGridViewModel()
+      w ? claimInWindow(CLAIM_KIND[path]!, `${w.from} 00:00:00`, `${w.to} 00:00:00`) : undefined,
     ) as SQL;
     return sqlPage<CaseRow, Row>({
       db: this.deps.db as Db, table: sp.table, id: this.col(sp, 'id'), base, spec: reconciliationSpecs[path]!, columns: sp.columns(cols), query: q,

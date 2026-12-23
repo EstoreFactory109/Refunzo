@@ -137,18 +137,29 @@ describe.skipIf(!TEST_MYSQL_URL)('ReportsRepository (real MySQL)', () => {
       // Created on 2026-02-10 (all P rows); fee row was created at the same instant. 10.5 -> 10 (half to even), 2.5 -> 2, 7, 0.4 -> 0
       expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 7, disposed: 0, missing: 0, underpaid: 0, fee: 0, total: 19 });
       expect(d.openCases).toBe(3); // 'open' matches case-insensitively; the fee row was saved before the window and is still open (QUIRKS 19, 2026-12-23); Q's row is another person
-      expect(d.totalCases).toBe(3); // shipment A, lost B and fee C, whatever the window (QUIRKS 19, 2026-12-23); damaged ' ' is blank
-      expect(d.totalReimbursements).toBe(7); // every reimbursement, whatever the window: 3 + 1.25 + 2 + 0.6 = 6.85 -> 7
+      expect(d.totalCases).toBe(2); // shipment A and lost B (damaged ' ' is blank; fee C was saved before the window)
+      expect(d.totalReimbursements).toBe(6); // saved inside the window: 3 + 1.25 + 2 = 6.25 -> 6
       expect(d.chartLables).toEqual(['Jan, 2026', 'Feb, 2026', 'Mar, 2026']);
       expect(d.chartDataPoints).toEqual([0, 3, 3.25]);
       expect(d.averageSuccessRatio).toBe(31); // fix #19: reimbursed in the window 6.25 / expected 20.4 = 30.6 % (the ratio keeps the window)
+    });
+
+    it('All time (no dates): every case and reimbursement, the chart from the first month with a save', async () => {
+      await seed();
+      const d = await k.repos.reports.getDashboardViewModel(P, req({ startDate: null, endDate: null }));
+      expect(d.openCases).toBe(3);
+      expect(d.totalCases).toBe(3); // A, B and C (saved before any window)
+      expect(d.totalReimbursements).toBe(7); // 3 + 1.25 + 2 + 0.6 = 6.85 -> 7
+      // first save 2025-12-31, last 2026-03-06 (after the clock's February)
+      expect(d.chartLables).toEqual(['Dec, 2025', 'Jan, 2026', 'Feb, 2026', 'Mar, 2026']);
+      expect(d.chartDataPoints).toEqual([0.6, 0, 3, 3.25]);
     });
 
     it('merchant token: only that token\'s rows', async () => {
       await seed();
       const d = await k.repos.reports.getDashboardViewModel(P, req({ merchantToken: TOK }));
       expect(d.expectedRefund).toMatchObject({ shipments: 10, lost: 2, damaged: 0, total: 12 });
-      expect(d.totalReimbursements).toBe(5); // 3 + 1.25 + 0.6 (the fee, saved before the window) = 4.85 -> 5
+      expect(d.totalReimbursements).toBe(4); // 3 + 1.25 = 4.25
       expect(d.chartDataPoints).toEqual([0, 3, 1.25]);
     });
 

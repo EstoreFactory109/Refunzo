@@ -1,12 +1,11 @@
 import { sql, type SQL } from 'drizzle-orm';
-import { formatMMMCommaYyyy, toMySqlDateTime } from '../../common/dates.js';
+import { formatMMMCommaYyyy, nowNaive } from '../../common/dates.js';
 import { roundHalfEven, truncToInt } from '../../common/dotnetMath.js';
 import { ZERO_GUID } from '../../db/csharpDefaults.js';
 import { tableMeta } from '../../db/schema/meta.js';
 import type { Repositories } from '../../repositories/index.js';
 import type { RepoDeps } from '../../repositories/support.js';
-import { allTableFigures } from '../../repositories/dashboardFigures.js';
-import { claimInWindow } from '../../repositories/claimDates.js';
+import { allTableFigures, caseWindows, chartMonths, createdWindow, dashboardWindow } from '../../repositories/dashboardFigures.js';
 import { newAdminDashboardDataViewModel, type AdminDashboardDataViewModel, type AdminDashboardRequestViewModel } from '../models/viewModels.js';
 import type { AdminCoreRepos } from './index.js';
 import { notDataOnlyRawSql, SCOPE_ALL, scopeRawSql, type AdminScope } from '../scope.js';
@@ -34,8 +33,9 @@ export class AdminDashboardRepository {
   constructor(protected readonly deps: RepoDeps, protected readonly repos: Repositories, protected readonly core: AdminCoreRepos) {}
 
   /**
-   * Windows: ExpectedRefund uses CreatedOn, every other figure CaseLastSavedOn (rows without a case save time never count). Money is cast with
-   * (int)Math.Round (banker's rounding). One chart point per calendar month between StartDate and EndDate, built from the case saves in that month.
+   * StartDate / EndDate left out (null) = All time. Windows as the customer dashboard (dashboardFigures.ts): ExpectedRefund the day each claim happened;
+   * Total Cases / Total Reimbursements the case's last save, a case never saved always counting; Open Cases every case open now. Money is cast with
+   * (int)Math.Round (banker's rounding). One chart point per calendar month (chartMonths), built from the case saves in that month.
    * ADMIN-QUIRK: the .NET month points counted a whole month even when the range started / ended inside it; like the customer dashboard (fix #19) they now count only
    * saves between StartDate and EndDate. AverageSuccessRatio is never set by the .NET admin dashboard and its page does not show it: stays 0.
    */
@@ -50,13 +50,11 @@ export class AdminDashboardRepository {
       ? sql`PersonId = ${viewModel.personId!.toLowerCase()} AND IsActive = 1 AND PersonTokenId = ${viewModel.personTokenId!.toLowerCase()}`
       : hasPerson ? sql`PersonId = ${viewModel.personId!.toLowerCase()} AND IsActive = 1` : sql`IsActive = 1`;
     const base: SQL = sql`${baseRequested} AND ${scopeRawSql(scope, 'PersonTokenId')} AND ${notDataOnlyRawSql}`;
-    const start = toMySqlDateTime(viewModel.startDate);
-    const end = toMySqlDateTime(viewModel.endDate);
+    const w = dashboardWindow(viewModel.startDate, viewModel.endDate); // null = All time
     // expected refund: claims that happened inside the window plus open balances (claimDates.ts), as the customer dashboard
-    const created = (k: TableKey) => sql`ExpectedAmount >= 0 AND ${claimInWindow(k, start, end)}`;
-    const saved = sql`CaseLastSavedOn IS NOT NULL AND CaseLastSavedOn >= ${start} AND CaseLastSavedOn <= ${end}`;
+    const created = (k: TableKey) => sql`ExpectedAmount >= 0 AND ${createdWindow(k, w)}`;
 
-    const f = await allTableFigures(this.deps.db, T, base, created, saved); // every table at once (was 28 + 7 x months queries in a row)
+    const f = await allTableFigures(this.deps.db, T, base, created, caseWindows(w)); // every table at once (was 28 + 7 x months queries in a row)
     /** Sum over the seven tables in C# order. */
     const sumAll = (pick: (k: TableKey) => number): number => {
       let total = 0;
@@ -84,22 +82,16 @@ export class AdminDashboardRepository {
     result.openCases = 0;
     for (const k of ORDER) result.openCases += f[k].open;
 
-    // every reimbursement and every case, whatever the window (QUIRKS 19 / ADMIN_QUIRKS 25, 2026-12-23)
-    result.totalReimbursements = truncToInt(roundHalfEven(sumAll((k) => f[k].reimbursedAllTime)));
+    result.totalReimbursements = truncToInt(roundHalfEven(sumAll((k) => f[k].reimbursed)));
 
     result.totalCases = 0;
     for (const k of ORDER) result.totalCases += f[k].withCase;
 
     const graph = new Map<string, { y: number; m: number; value: number }>();
-    const sy = viewModel.startDate.getUTCFullYear(), ey = viewModel.endDate.getUTCFullYear();
-    for (let y = sy; y <= ey; y++) {
-      const mStart = y === sy ? viewModel.startDate.getUTCMonth() + 1 : 1;
-      const mEnd = y === ey ? viewModel.endDate.getUTCMonth() + 1 : 12;
-      for (let m = mStart; m <= mEnd; m++) {
-        const key = `${y}-${m}`;
-        if (graph.has(key)) continue;
-        graph.set(key, { y, m, value: sumAll((k) => f[k].months.get(key) ?? 0) });
-      }
+    for (const { y, m } of chartMonths(viewModel.startDate, viewModel.endDate, f, (this.deps.now ?? nowNaive)())) {
+      const key = `${y}-${m}`;
+      if (graph.has(key)) continue;
+      graph.set(key, { y, m, value: sumAll((k) => f[k].months.get(key) ?? 0) });
     }
     result.chartLables = [];
     result.chartDataPoints = [];

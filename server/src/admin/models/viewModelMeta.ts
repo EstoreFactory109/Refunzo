@@ -83,8 +83,8 @@ export const modelMeta: Record<string, readonly MetaProp[]> = {
   AdminDashboardRequestViewModel: [
     { key: "personId", cs: "PersonId", type: "guid", nullable: true },
     { key: "personTokenId", cs: "PersonTokenId", type: "guid", nullable: true },
-    { key: "startDate", cs: "StartDate", type: "datetime", nullable: false },
-    { key: "endDate", cs: "EndDate", type: "datetime", nullable: false },
+    { key: "startDate", cs: "StartDate", type: "datetime", nullable: true },
+    { key: "endDate", cs: "EndDate", type: "datetime", nullable: true },
   ],
   AdminDisposedInventoryGridViewModel: [
     { key: "personId", cs: "PersonId", type: "guid", nullable: false },

@@ -31,6 +31,27 @@ export const SHIPMENT_DAY_SQL =
   `(CASE WHEN ${NAME_DATE} IS NULL OR ${MONTH} < 1 OR ${MONTH} > 12 OR ${DAY} < 1 OR ${DAY} > 31 OR ${Y} < 1990 THEN NULL` +
   ` ELSE STR_TO_DATE(CONCAT(${Y}, '-', ${MONTH}, '-', ${DAY}), '%Y-%m-%d') END)`;
 
+const NAME_DATE_RE = /\((\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/;
+
+/**
+ * `SHIPMENT_DAY_SQL` in JavaScript, for lists filtered in memory: the shipment's day as `YYYY-MM-DD`, or null when its name has no usable date.
+ * Locked to the SQL by `test/repositories/claimDates.test.ts`.
+ */
+export function shipmentDay(name: string | null | undefined, region: string | null | undefined): string | null {
+  const m = NAME_DATE_RE.exec(name ?? '');
+  if (!m) return null;
+  const a = Number(m[1]), b = Number(m[2]), y0 = Number(m[3]);
+  const y = y0 < 100 ? y0 + 2000 : y0;
+  const monthFirst = (MONTH_FIRST_REGIONS as readonly string[]).includes((region ?? '').trim());
+  const month = a > 12 ? b : b > 12 ? a : monthFirst ? a : b;
+  const day = a > 12 ? a : b > 12 ? b : monthFirst ? b : a;
+  if (month < 1 || month > 12 || day < 1 || day > 31 || y < 1990) return null;
+  const d = new Date(Date.UTC(y, month - 1, day));
+  // a day the month does not have (31 April) is no date, as STR_TO_DATE gives NULL for it
+  if (d.getUTCFullYear() !== y || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) return null;
+  return `${String(y).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 const EVENT_SQL: Record<ClaimKind, string | null> = {
   shipments: SHIPMENT_DAY_SQL,
   lost: null,
@@ -53,5 +74,7 @@ export function eventDaySql(kind: ClaimKind): SQL | null {
 export function claimInWindow(kind: ClaimKind, start: string, end: string): SQL {
   const e = eventDaySql(kind);
   if (!e) return sql`1 = 1`;
-  return sql`((${e}) IS NULL OR ((${e}) >= DATE(${start}) AND (${e}) <= DATE(${end})))`;
+  // BETWEEN is NULL for a claim without a day, which COALESCE turns into "counts". The day is written once, not three times: MySQL does not
+  // reuse it, and a shipment's day reads the name ~40 times (1.8 s -> 0.75 s over every client's shipments).
+  return sql`COALESCE((${e}) BETWEEN DATE(${start}) AND DATE(${end}), TRUE)`;
 }

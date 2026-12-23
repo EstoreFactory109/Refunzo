@@ -5,6 +5,7 @@ import { RECONCILIATION_TYPES } from '../repositories/adminReconciliationReposit
 import { adminScope } from '../scope.js';
 import { assertCaseStatus } from '../caseNotification.js';
 import type { AdminDeps } from '../deps.js';
+import { DATE_EXTRA } from '../../grids/dateWindow.js';
 import { gridAction } from '../../grids/paged.js';
 import { reconciliationSpecs } from '../../grids/specs/admin.js';
 import type { Row } from '../../grids/specs/customer.js';
@@ -22,7 +23,7 @@ export function reconciliationRoutes(d: AdminDeps): Router {
     const r = Router();
     // a page comes straight from SQL (the table is never loaded whole); without `page` the old bare array of every row
     r.get('/grid/view/model', gridAction<Row>({
-      spec: reconciliationSpecs[type.path]!, extra: ['personId', 'personTokenId'],
+      spec: reconciliationSpecs[type.path]!, extra: ['personId', 'personTokenId', ...DATE_EXTRA],
       load: async (ctx) => rec.getGridViewModel(type.path, await adminScope(d, ctx.session)),
       sqlPage: async (ctx, q) => rec.getGridPage(type.path, q, await adminScope(d, ctx.session)),
     }));

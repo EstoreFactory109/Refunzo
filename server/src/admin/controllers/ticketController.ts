@@ -1,3 +1,5 @@
+import { DATE_EXTRA } from '../../grids/dateWindow.js';
+import { ticketsByDate } from '../../grids/specs/customer.js';
 import { gridAction } from '../../grids/paged.js';
 import { adminTicketsActiveSpec, adminTicketsArchivedSpec } from '../../grids/specs/admin.js';
 import type { Row } from '../../grids/specs/customer.js';
@@ -38,8 +40,8 @@ export function ticketRoutes(d: AdminDeps): Router {
     return model.id;
   }));
 
-  r.get('/my/active', gridAction<Row>({ spec: adminTicketsActiveSpec, load: async (ctx) => t.getMyActiveTickets(await adminScope(d, ctx.session)) }));
-  r.get('/my/archived', gridAction<Row>({ spec: adminTicketsArchivedSpec, load: async (ctx) => t.getMyArchivedTickets(await adminScope(d, ctx.session)) }));
+  r.get('/my/active', gridAction<Row>({ spec: adminTicketsActiveSpec, extra: DATE_EXTRA, prefilter: ticketsByDate, load: async (ctx) => t.getMyActiveTickets(await adminScope(d, ctx.session)) }));
+  r.get('/my/archived', gridAction<Row>({ spec: adminTicketsArchivedSpec, extra: DATE_EXTRA, prefilter: ticketsByDate, load: async (ctx) => t.getMyArchivedTickets(await adminScope(d, ctx.session)) }));
 
   /** POST (was GET: a link or image tag could archive tickets). */
   r.post('/make/archived/:ticketId', action(async (ctx) => {
