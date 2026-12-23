@@ -145,7 +145,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin reconciliation lists paged by SQL = the 
       }
     }
     if (pick !== null) expect(narrowed).toBeGreaterThan(0); // the ranges really drop rows
-  });
+  }, 20_000); // the shipments list reads each shipment's day out of its name (a regex per row): ~5 s on a laptop MySQL
 
   it.each(LISTS)('%s: a user without IsAdmin pages exactly the rows of the granted merchant', async (list) => {
     await seed();

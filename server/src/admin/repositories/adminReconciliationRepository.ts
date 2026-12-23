@@ -22,12 +22,15 @@ import type { GridQuery } from '../../grids/query.js';
 import { byClientMerchantSql, reconciliationSpecs } from '../../grids/specs/admin.js';
 import type { Row } from '../../grids/specs/customer.js';
 import { caseMessage } from '../caseNotification.js';
+import { claimListFields, claimStatusLabelSql, statusAt } from '../../claims/claimRules.js';
 
 /** What every reconciliation row has in common (the six Backend* tables the admin tool lists). */
 export interface CaseRow extends BaseEntity {
   personId: string; region: string; personTokenId: string; highlightColor: number;
   asin: string; fnSKU: string; caseId: string | null; caseStatus: string | null; caseLastSavedOn: Date | null;
   reimbursedAmount: number | null; expectedAmount: number | null;
+  /** claim window and status (migration 016, claimRules.ts) */
+  claimableFrom: Date | null; claimVerifyAfter: Date | null; claimableUntil: Date | null; claimStatus: string | null;
   /** not on BackendFees (that table has no currency) */
   currency?: string | null;
 }
@@ -57,6 +60,7 @@ interface Spec<E extends CaseRow> {
 const money = (x: AnyMySqlColumn): SqlColumn => sqlNumber(r2Sql(sql`COALESCE(${x}, 0)`));
 /** Reimbursed / Case Id / Case Status / Action, the last four columns of every reconciliation grid. */
 const tailSql = (c: Record<string, AnyMySqlColumn>): Record<string, SqlColumn> => ({
+  claimStatus: sqlText(claimStatusLabelSql(c['claimStatus']!)), claimableUntil: sqlDate(c['claimableUntil']!),
   reimbursedAmount: money(c['reimbursedAmount']!), caseId: sqlText(c['caseId']!), caseStatus: sqlText(c['caseStatus']!), highlightColor: sqlNumber(sql`${c['highlightColor']!}`),
 });
 /** Damaged / Disposed / Missing share their columns. */
@@ -149,6 +153,9 @@ const SPECS: Spec<CaseRow>[] = [
   }),
 ];
 
+/** A list row plus its claim window columns (Claim Status, Claim By). */
+const withClaim = (sp: Spec<CaseRow>, e: CaseRow): Row => ({ ...(sp.grid(e) as Row), ...claimListFields(e) });
+
 /** Which claim each list holds, for its day (claimDates.ts). */
 const CLAIM_KIND: Record<string, ClaimKind> = {
   lostinventory: 'lost', damagedinventory: 'damaged', disposedinventory: 'disposed', missinginventory: 'missing', underpaid: 'underpaid', fees: 'fee',
@@ -198,7 +205,7 @@ export class AdminReconciliationRepository {
     ) as SQL;
     return sqlPage<CaseRow, Row>({
       db: this.deps.db as Db, table: sp.table, id: this.col(sp, 'id'), base, spec: reconciliationSpecs[path]!, columns: sp.columns(cols), query: q,
-      toRows: (rows) => rows.map(sp.grid),
+      toRows: (rows) => rows.map((e) => withClaim(sp, e)),
       avoidIndex: 'ix_active_saved',
     });
   }
@@ -212,7 +219,7 @@ export class AdminReconciliationRepository {
     );
     const rows = (await sp.repo(this.repos).get((e) => e.isActive === true && (!sp.onlyPositiveExpected || (e.expectedAmount ?? 0) > 0), where as SQL))
       .filter((r) => inScope(scope, r.personId, r.personTokenId));
-    return rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map(sp.grid);
+    return rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map((e) => withClaim(sp, e));
   }
 
   /**
@@ -228,6 +235,7 @@ export class AdminReconciliationRepository {
     existing.caseStatus = input.caseStatus;
     existing.reimbursedAmount = input.reimbursedAmount;
     existing.caseLastSavedOn = this.now();
+    existing.claimStatus = statusAt(existing, this.now()); // a case id makes it 'case' at once, clearing it brings the window back
     await sp.repo(this.repos).update(existing, adminId);
     const name = sp.label === 'ASIN' ? existing.asin : existing.fnSKU;
     const message = caseMessage(sp.label, name, existing.caseStatus ?? '', existing.reimbursedAmount, existing.currency);

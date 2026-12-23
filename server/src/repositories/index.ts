@@ -25,6 +25,7 @@ import { ShipmentUploadsRepository } from './shipmentUploadsRepository.js';
 import { TicketDetailsRepository } from './ticketDetailsRepository.js';
 import { TicketsRepository } from './ticketsRepository.js';
 import type { RepoDeps } from './support.js';
+import { ClaimsRepository } from '../claims/claimSweep.js';
 
 export type { RepoDeps, ImageStore, StripeGateway, StripePaymentMethod } from './support.js';
 
@@ -60,6 +61,8 @@ export class Repositories {
   readonly esfReportRows: EsfReportRowsRepository;
   readonly esfReimbursements: EsfReimbursementsRepository;
   readonly monthlyReport: MonthlyReportRepository;
+  /** claim windows and statuses across the claim tables (src/claims) */
+  readonly claims: ClaimsRepository;
 
   constructor(deps: RepoDeps) {
     this.amazonRegions = new AmazonRegionsRepository(deps);
@@ -89,5 +92,6 @@ export class Repositories {
     this.esfReportRows = new EsfReportRowsRepository(deps);
     this.esfReimbursements = new EsfReimbursementsRepository(deps);
     this.monthlyReport = new MonthlyReportRepository(deps, this);
+    this.claims = new ClaimsRepository(deps);
   }
 }

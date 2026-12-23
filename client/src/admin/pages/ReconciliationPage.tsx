@@ -5,7 +5,8 @@ import { DataGrid, type Column } from '../../components/DataGrid';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { ActionMenu } from '../../ui/ActionMenu';
 import { PageHeader } from '../../ui/PageHeader';
-import { CaseChip } from '../../ui/Chip';
+import { CaseChip, ClaimChip } from '../../ui/Chip';
+import { formatDate } from '../../lib/format';
 import { Modal } from '../../components/Modal';
 import { TopProgress } from '../../ui/TopProgress';
 import { errorText, responseError } from '../../lib/errors';
@@ -163,6 +164,9 @@ export default function ReconciliationPage({ config }: { config: ReconConfig }) 
   const tail = config.tailWidth ?? '8%';
   const columns: Column<ReconRow>[] = [
     ...config.columns,
+    // the claim's window (server/src/claims/claimRules.ts): whether it can still be filed, and the last day to file it
+    { key: 'claimStatus', caption: 'Claim Status', width: tail, ...cell, render: (r) => <ClaimChip status={s(r.claimStatus)} /> },
+    { key: 'claimableUntil', caption: 'Claim By', width: tail, ...cell, render: (r) => <span>{r.claimableUntil ? formatDate(r.claimableUntil as string, 'dd-MMM-yyyy') : ''}</span> },
     {
       key: 'reimbursedAmount', caption: 'Reimbursed', width: tail, ...right,
       render: (r) => {

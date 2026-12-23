@@ -1,0 +1,91 @@
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { claimStatusLabel, ruleFor, stampClaim, statusAt, windowFor } from '../../src/claims/claimRules.js';
+import {
+  newBackendDamagedInventory, newBackendFees, newBackendLostInventory, newBackendShipments,
+} from '../../src/db/schema/entities.js';
+import { caseWindows, createdWindow, tableFigures } from '../../src/repositories/dashboardFigures.js';
+import { TEST_MYSQL_URL } from '../db/testDb.js';
+import { createKit, U, uid, type Kit } from '../repositories/kit.js';
+
+const day = (s: string) => new Date(`${s}T00:00:00.000Z`);
+const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+
+describe('claim windows (pure)', () => {
+  it('counts each window from the claim day: inbound 14 days on, disputed after 30, last day 270', () => {
+    const w = windowFor('shipments', 'USA', day('2026-10-01'))!;
+    expect([ymd(w.claimableFrom), ymd(w.claimVerifyAfter), ymd(w.claimableUntil)]).toEqual(['2026-10-15', '2026-10-31', '2027-06-28']);
+  });
+  it('warehouse losses: 60 days, lost waits 7 days for the automatic payment; fee errors 90 days', () => {
+    expect(ymd(windowFor('damaged', 'USA', day('2026-11-01'))!.claimableUntil)).toBe('2026-12-31');
+    expect(ymd(windowFor('lost', 'USA', day('2026-11-01'))!.claimableFrom)).toBe('2026-11-08');
+    expect(ymd(windowFor('fee', 'USA', day('2026-11-01'))!.claimableUntil)).toBe('2027-01-30');
+  });
+  it('a claim without a day has no window; Australia uses the US rules until confirmed', () => {
+    expect(windowFor('lost', 'USA', null)).toBeNull();
+    expect(ruleFor('damaged', 'AUS')).toEqual(ruleFor('damaged', 'USA'));
+  });
+  it('status on a day: not yet / open / verify / expired, and a case id wins', () => {
+    const w = { caseId: null, ...windowFor('shipments', 'USA', day('2026-10-01'))! };
+    expect(statusAt(w, day('2026-10-10'))).toBe('not_yet');
+    expect(statusAt(w, day('2026-10-15'))).toBe('open');
+    expect(statusAt(w, day('2026-10-31'))).toBe('open'); // last day of the short reading still open
+    expect(statusAt(w, day('2026-11-01'))).toBe('verify');
+    expect(statusAt(w, day('2027-06-29'))).toBe('expired');
+    expect(statusAt({ ...w, caseId: '  ' }, day('2027-06-29'))).toBe('expired');
+    expect(statusAt({ ...w, caseId: '1234' }, day('2027-06-29'))).toBe('case');
+    expect(statusAt({ caseId: null, claimableFrom: null, claimVerifyAfter: null, claimableUntil: null }, day('2030-01-01'))).toBe('open');
+  });
+  it('stampClaim writes the window and the status on a row', () => {
+    const row = stampClaim(newBackendDamagedInventory({ region: 'USA' }), 'damaged', day('2026-09-01'), day('2026-12-21'));
+    expect([ymd(row.claimableUntil), row.claimStatus]).toEqual(['2026-10-31', 'expired']);
+  });
+  it('labels', () => {
+    expect([claimStatusLabel(null), claimStatusLabel('verify'), claimStatusLabel('expired'), claimStatusLabel('case')]).toEqual(['Open', 'Check window', 'Expired', 'Case filed']);
+  });
+});
+
+describe.skipIf(!TEST_MYSQL_URL)('claim sweep and totals (real MySQL)', () => {
+  let k: Kit;
+  const P = U(1), TOK = U(10), OTHER = U(11);
+  const today = day('2026-12-21');
+  beforeAll(async () => { k = await createKit(); });
+  afterAll(async () => { await k?.t.drop(); });
+  beforeEach(() => k.reset());
+  const raw = async (q: string) => ((await k.t.pool.query(q)) as any)[0] as any[];
+  const damaged = (over = {}) => newBackendDamagedInventory({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, asin: 'A', fnSKU: 'F', isActive: true, expectedAmount: 10, ...over });
+
+  it('stamps every claim table of one connection, leaves other connections alone', async () => {
+    await k.repos.backendDamagedInventory.insert(damaged({ referenceId: 'old', dateAndTime: day('2026-09-01') }), P); // 60 days ended 31 Oct
+    await k.repos.backendDamagedInventory.insert(damaged({ referenceId: 'new', dateAndTime: day('2026-12-01') }), P);
+    await k.repos.backendDamagedInventory.insert(damaged({ referenceId: 'case', dateAndTime: day('2026-09-01'), caseId: 'C-1' }), P);
+    await k.repos.backendDamagedInventory.insert(damaged({ referenceId: 'other', dateAndTime: day('2026-09-01'), personTokenId: OTHER }), P);
+    await k.repos.backendLostInventory.insert(newBackendLostInventory({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, sku: 's', fnSKU: 'F', asin: 'A', isActive: true }), P);
+    await k.repos.backendShipments.insert(newBackendShipments({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, isActive: true, shipmentId: 'FBA1', shipmentName: 'FBA STA (12/10/2026 10:00)-X' }), P);
+    await k.repos.backendFees.insert(newBackendFees({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, sku: 's', fnSKU: 'F', asin: 'A', isActive: true, eventDate: day('2026-12-01') }), P);
+
+    const n = await k.repos.claims.sweep(TOK, today);
+    expect(n).toMatchObject({ damaged: 3, lost: 1, shipments: 1, fee: 1 });
+
+    const d = await raw('SELECT ReferenceId r, ClaimStatus s, DATE_FORMAT(ClaimableUntil, "%Y-%m-%d") u FROM BackendDamagedInventory ORDER BY ReferenceId');
+    expect(d).toEqual([
+      { r: 'case', s: 'case', u: '2026-10-31' },
+      { r: 'new', s: 'open', u: '2027-01-30' },
+      { r: 'old', s: 'expired', u: '2026-10-31' },
+      { r: 'other', s: null, u: null },
+    ]);
+    expect((await raw('SELECT ClaimStatus s, ClaimableUntil u FROM BackendLostInventory'))[0]).toEqual({ s: 'open', u: null }); // no day yet: open balance
+    // received 10 Dec: claimable from 24 Dec
+    expect((await raw('SELECT ClaimStatus s, DATE_FORMAT(ClaimableFrom, "%Y-%m-%d") f FROM BackendShipments'))[0]).toEqual({ s: 'not_yet', f: '2026-12-24' });
+    expect((await raw('SELECT ClaimStatus s FROM BackendFees'))[0]).toEqual({ s: 'open' });
+  });
+
+  it('expired claims leave Expected Refund; claims not stamped yet still count', async () => {
+    await k.repos.backendDamagedInventory.insert(damaged({ referenceId: 'old', dateAndTime: day('2026-09-01'), expectedAmount: 100 }), P);
+    await k.repos.backendDamagedInventory.insert(damaged({ referenceId: 'new', dateAndTime: day('2026-12-01'), expectedAmount: 7 }), P);
+    const figures = () => tableFigures(k.t.db, 'BackendDamagedInventory', sql`PersonId = ${P} AND IsActive = 1`, createdWindow('damaged', null), caseWindows(null));
+    expect((await figures()).expected).toBe(107);
+    await k.repos.claims.sweep(TOK, today);
+    expect((await figures()).expected).toBe(7);
+  });
+});

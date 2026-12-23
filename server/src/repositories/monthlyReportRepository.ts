@@ -1,3 +1,4 @@
+import { NOT_EXPIRED_SQL } from '../claims/claimRules.js';
 import { sql, type SQL } from 'drizzle-orm';
 import { toMySqlDateTime } from '../common/dates.js';
 import { tableMeta } from '../db/schema/meta.js';
@@ -143,10 +144,10 @@ export class MonthlyReportRepository {
         SELECT Region, ${currencyCol(c.key)} AS Currency,
           SUM(CASE WHEN ${FILED} AND ${OPEN} THEN 1 ELSE 0 END) AS OpenCount,
           SUM(CASE WHEN ${FILED} AND ${OPEN} THEN COALESCE(ExpectedAmount, 0) ELSE 0 END) AS OpenExpected,
-          SUM(CASE WHEN ${NOT_FILED} AND ExpectedAmount > 0 THEN 1 ELSE 0 END) AS UnfiledCount,
-          SUM(CASE WHEN ${NOT_FILED} AND ExpectedAmount > 0 THEN ExpectedAmount ELSE 0 END) AS UnfiledExpected,
-          SUM(CASE WHEN ${inPeriod('CreatedOn')} AND ExpectedAmount > 0 THEN 1 ELSE 0 END) AS NewCount,
-          SUM(CASE WHEN ${inPeriod('CreatedOn')} AND ExpectedAmount > 0 THEN ExpectedAmount ELSE 0 END) AS NewExpected,
+          SUM(CASE WHEN ${NOT_FILED} AND ${NOT_EXPIRED_SQL} AND ExpectedAmount > 0 THEN 1 ELSE 0 END) AS UnfiledCount,
+          SUM(CASE WHEN ${NOT_FILED} AND ${NOT_EXPIRED_SQL} AND ExpectedAmount > 0 THEN ExpectedAmount ELSE 0 END) AS UnfiledExpected,
+          SUM(CASE WHEN ${inPeriod('CreatedOn')} AND ${NOT_EXPIRED_SQL} AND ExpectedAmount > 0 THEN 1 ELSE 0 END) AS NewCount,
+          SUM(CASE WHEN ${inPeriod('CreatedOn')} AND ${NOT_EXPIRED_SQL} AND ExpectedAmount > 0 THEN ExpectedAmount ELSE 0 END) AS NewExpected,
           SUM(CASE WHEN ${FILED} THEN 1 ELSE 0 END) AS Filed,
           SUM(CASE WHEN ${FILED} AND ${RESOLVED} THEN 1 ELSE 0 END) AS Resolved,
           SUM(CASE WHEN ${FILED} AND ${RESOLVED} THEN COALESCE(ExpectedAmount, 0) ELSE 0 END) AS ResolvedExpected,

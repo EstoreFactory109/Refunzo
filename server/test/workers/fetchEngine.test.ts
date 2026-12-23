@@ -169,7 +169,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     const tasks = await raw(`SELECT Stage, Chunk, Status FROM FetchTasks ORDER BY Stage, Chunk`);
     expect(tasks.every((t) => t.Status === 'done')).toBe(true);
     expect(tasks.map((t) => t.Stage + (t.Chunk ? `[${t.Chunk}]` : ''))).toEqual([
-      'backendFees', 'collectReport:FBA_REIMB', 'collectReport:FEES', 'collectReport:LEDGER_DETAIL', 'collectReport:LEDGER_SUMMARY', 'collectReport:MONTHLY_REIMB', 'lostCleanup',
+      'backendFees', 'claimStatus', 'collectReport:FBA_REIMB', 'collectReport:FEES', 'collectReport:LEDGER_DETAIL', 'collectReport:LEDGER_SUMMARY', 'collectReport:MONTHLY_REIMB', 'lostCleanup',
       'requestReport:FBA_REIMB', 'requestReport:FEES', 'requestReport:LEDGER_DETAIL', 'requestReport:LEDGER_SUMMARY', 'requestReport:MONTHLY_REIMB',
       'salesSync', 'salesTotals', 'shipmentItems[FBA1]', 'shipments', 'unitsSold[0]', 'unitsSold[1]',
     ]);
@@ -197,7 +197,7 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     expect((await k.repos.fetch.noAccessSellers()).map((s) => s.personTokenId)).toEqual([TOK.toLowerCase()]);
     expect(e.calls.filter((c) => c.method === 'POST')).toHaveLength(1); // only the first report was tried
     const statuses = await raw(`SELECT Status, COUNT(*) n FROM FetchTasks GROUP BY Status ORDER BY Status`);
-    expect(statuses).toEqual([{ Status: 'done', n: 1 }, { Status: 'skipped', n: 9 }]);
+    expect(statuses).toEqual([{ Status: 'done', n: 1 }, { Status: 'skipped', n: 10 }]);
 
     k.clock.now = new Date('2026-03-05T10:00:00Z');
     expect((await planDay(e.d))!).toMatchObject({ sellers: 0, noAccess: 1, probes: 0 });

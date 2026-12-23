@@ -1,3 +1,4 @@
+import { claimListFields, claimStatusLabelSql, statusAt } from '../../claims/claimRules.js';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { dayWindow } from '../../grids/dateWindow.js';
 import { claimInWindow } from '../../repositories/claimDates.js';
@@ -10,7 +11,7 @@ import type { RepoDeps } from '../../repositories/support.js';
 import { newAdminShipmentGridFileViewModel, newAdminShipmentGridViewModel, type AdminShipmentGridViewModel } from '../models/viewModels.js';
 import type { AdminCoreRepos } from './index.js';
 import { SCOPE_ALL, inScope, inScopeSql, notDataOnlySql, scopeSql, type AdminScope } from '../scope.js';
-import { r2Sql, sqlNullableText, sqlNumber, sqlPage, sqlText, type SqlColumn } from '../../grids/sqlPaged.js';
+import { r2Sql, sqlDate, sqlNullableText, sqlNumber, sqlPage, sqlText, type SqlColumn } from '../../grids/sqlPaged.js';
 import type { PagedResult } from '../../grids/paged.js';
 import type { GridQuery } from '../../grids/query.js';
 import { byClientMerchantSql, reconciliationSpecs } from '../../grids/specs/admin.js';
@@ -33,6 +34,7 @@ const SHIPMENT_COLUMNS: Record<string, SqlColumn> = {
   shipmentId: sqlText(backendShipments.shipmentId), shippedQuantity: sqlNumber(sql`${backendShipments.shippedQuantity}`), locatedQuantity: sqlNumber(sql`${backendShipments.locatedQuantity}`),
   discrepancyQuantity: sqlNumber(sql`${backendShipments.discrepancyQuantity}`), expectedAmount: sqlNumber(r2Sql(sql`COALESCE(${backendShipments.expectedAmount}, 0)`)),
   currency: sqlNullableText(backendShipments.currency), reimbursedAmount: sqlNumber(r2Sql(backendShipments.reimbursedAmount)), // NULL stays NULL here (no `?? 0`)
+  claimStatus: sqlText(claimStatusLabelSql(backendShipments.claimStatus)), claimableUntil: sqlDate(backendShipments.claimableUntil),
   caseId: sqlText(backendShipments.caseId), caseStatus: sqlText(backendShipments.caseStatus), highlightColor: sqlNumber(sql`${backendShipments.highlightColor}`),
   invoiceFiles: fileNamesSql(INVOICE), bolFiles: fileNamesSql(BOL),
 };
@@ -97,7 +99,7 @@ export class AdminShipmentsRepository {
       expectedAmount: roundAwayFromZero(s.expectedAmount ?? 0, 2), currency: s.currency, highlightColor: s.highlightColor,
       reimbursedAmount: s.reimbursedAmount === null ? null : roundAwayFromZero(s.reimbursedAmount, 2), caseId: s.caseId, caseStatus: s.caseStatus,
       invoiceFiles: filesOf(s, INVOICE), bolFiles: filesOf(s, BOL),
-    }));
+    })).map((row, i) => ({ ...row, ...claimListFields(rows[i]!) }));
   }
 
   /** GetActualFile: the stored document of an active upload the user may see, or null (the .NET answered an empty file with an empty name). */
@@ -126,6 +128,7 @@ export class AdminShipmentsRepository {
     existing.caseStatus = input.caseStatus;
     existing.reimbursedAmount = input.reimbursedAmount;
     existing.caseLastSavedOn = this.now();
+    existing.claimStatus = statusAt(existing, this.now()); // a case id makes it 'case' at once, clearing it brings the window back
     await this.repos.backendShipments.update(existing, adminId);
     const message = caseMessage('Shipment Id', existing.shipmentId, existing.caseStatus ?? '', existing.reimbursedAmount, existing.currency);
     await this.repos.notifications.insertNotification(newNotifications({

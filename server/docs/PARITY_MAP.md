@@ -59,6 +59,11 @@ The `scripts/gen-viewmodels.ts` generator now also reads constructor assignments
 | session store | `src/http/redisSessionStore.ts` | ☑ | `test/http/redisSessionStore.test.ts` |
 | Azure SQL -> MySQL data copy | `scripts/migrate-from-sqlserver.ts` | ☐ written + tested against an in-memory source (whole copy, `--person`, `--anonymize`); never run against a real SQL Server | - |
 
+## Reimbursement logic 2026 (deliberate departures from .NET)
+| Change | TypeScript | Status | How it was verified |
+|---|---|---|---|
+| Claim windows and statuses (QUIRKS #56) | `src/claims/claimRules.ts`, `src/claims/claimSweep.ts`, stage `claimStatus` in `src/workers/stages.ts`, migration `016_claim_deadlines.sql` | ✔ | `test/claims/claimRules.test.ts` (windows, statuses, sweep on real MySQL, expired rows leave Expected Refund) |
+
 ## Not started
 Shadow-run tooling (running Node and .NET side by side on one database copy and diffing every table) and the API contract replay against the .NET app: both need the .NET app running somewhere.
 

@@ -26,6 +26,7 @@ export async function createTestDb(): Promise<TestDb> {
     await admin.query(readFileSync('sql/migrations/006_sales_daily.sql', 'utf8'));
     await admin.query(readFileSync('sql/migrations/012_sales_fetched_at.sql', 'utf8'));
     await admin.query(readFileSync('sql/migrations/013_esf_report_rows.sql', 'utf8'));
+    await admin.query(readFileSync('sql/migrations/016_claim_deadlines.sql', 'utf8')); // claim deadline / valuation columns
   } finally {
     await admin.end();
   }

@@ -19,6 +19,7 @@ const dateCol = (key: string, caption: string): Col => ({ key, caption, value: (
 
 /** the columns every reconciliation page ends with (ReconciliationPage.tsx) */
 const tail: Col[] = [
+  text('claimStatus', 'Claim Status'), dateCol('claimableUntil', 'Claim By'),
   { key: 'reimbursedAmount', caption: 'Reimbursed', value: (r) => r['reimbursedAmount'], filterText: (r) => s(r['reimbursedAmount']) },
   { key: 'caseId', caption: 'Case Id', value: (r) => s(r['caseId']) },
   { key: 'caseStatus', caption: 'Case Status', value: (r) => s(r['caseStatus']) },

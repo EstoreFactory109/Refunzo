@@ -1,4 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm';
+import { NOT_EXPIRED_SQL } from '../claims/claimRules.js';
 import type { Db } from '../db/connection.js';
 import { toMySqlDateTime } from '../common/dates.js';
 import { claimInWindow, type ClaimKind } from './claimDates.js';
@@ -94,9 +95,9 @@ export function caseWindows(w: DashboardWindow | null): CaseWindows {
   return { counted: sql`(CaseLastSavedOn IS NULL OR (${inside}))`, charted: sql`CaseLastSavedOn IS NOT NULL AND ${inside}` };
 }
 
-/** The claims that count for Expected Refund (claimDates.ts); All time = every claim. */
+/** The claims that count for Expected Refund (claimDates.ts); All time = every claim. Expired claims (claimRules.ts) never count. */
 export function createdWindow(kind: ClaimKind, w: DashboardWindow | null): SQL {
-  return w === null ? sql`1 = 1` : claimInWindow(kind, w.start, w.end);
+  return w === null ? NOT_EXPIRED_SQL : sql`${NOT_EXPIRED_SQL} AND ${claimInWindow(kind, w.start, w.end)}`;
 }
 
 /**

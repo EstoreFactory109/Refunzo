@@ -9,6 +9,7 @@
  *   collectReport:T    report status; DONE -> download + store (steps 5, 7, 9, 11); FEES also -> `unitsSold` chunks
  *   unitsSold          step 6 for one group of ASINs
  *   lostCleanup        step 8          backendFees   step 10
+ *   claimStatus        last: stamps every claim's window and status (src/claims/claimRules.ts)
  */
 import { Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
@@ -266,6 +267,7 @@ export function initialTasks(token: PersonTokens, runDate: string): NewTask[] {
     { ...base, stage: 'salesTotals' },
     { ...base, stage: 'lostCleanup' },
     { ...base, stage: 'backendFees' },
+    { ...base, stage: 'claimStatus' },
   ];
 }
 
@@ -302,6 +304,8 @@ export function dependenciesMet(task: FetchTask, sellerTasks: FetchTask[]): bool
   if (s === 'collectReport:LEDGER_SUMMARY' || s === 'collectReport:FBA_REIMB' || s === 'collectReport:LEDGER_DETAIL') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES']);
   if (s === 'lostCleanup') return allFinished(sellerTasks, ['requestReport:LEDGER_SUMMARY', 'collectReport:LEDGER_SUMMARY', 'requestReport:FBA_REIMB', 'collectReport:FBA_REIMB']);
   if (s === 'backendFees') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES', 'unitsSold', 'salesTotals']);
+  // every claim table is written by then: shipments (FEES import), lost, underpaid, damaged / disposed / missing, fees
+  if (s === 'claimStatus') return allFinished(sellerTasks, ['shipments', 'shipmentItems', 'requestReport:*', 'collectReport:*', 'unitsSold', 'salesTotals', 'lostCleanup', 'backendFees']);
   return true;
 }
 
@@ -320,6 +324,10 @@ export async function runStage(ctx: StageContext, d: StageDeps): Promise<StageOu
   if (s === 'unitsSold') return unitsSold(ctx, d);
   if (s === 'lostCleanup') { await d.repos.backendLostInventory.deleteUnusedBackendLostInventoryData(ctx.token); return { kind: 'done' }; }
   if (s === 'backendFees') { await d.repos.backendFees.fetchAndStoreData(ctx.token); return { kind: 'done' }; }
+  if (s === 'claimStatus') {
+    const n = await d.repos.claims.sweep(ctx.token.id, d.today());
+    return { kind: 'done', note: Object.entries(n).map(([k, v]) => `${k} ${v}`).join(', ') };
+  }
   return { kind: 'failed', error: `Unknown stage ${s}` };
 }
 
