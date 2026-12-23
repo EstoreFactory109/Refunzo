@@ -66,10 +66,6 @@ jobs:
       id-token: write   # lets the job exchange its GitHub OIDC token for AWS credentials
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-        with:
-          # the builder's helper image comes from AWS's public registry (Docker Hub refuses GitHub's runners)
-          driver-opts: image=public.ecr.aws/vend/moby/buildkit:buildx-stable-1
       - name: Configure AWS credentials
         if: ${{ github.event_name != 'pull_request' }}
         uses: aws-actions/configure-aws-credentials@v4
@@ -80,6 +76,28 @@ jobs:
         id: login-ecr
         if: ${{ github.event_name != 'pull_request' }}
         uses: aws-actions/amazon-ecr-login@v2
+      - name: Log in to Amazon ECR Public
+        # signed-in pulls from public.ecr.aws (the builder's helper image, the base images) get a far larger download allowance than
+        # anonymous ones; needs ecr-public:GetAuthorizationToken + sts:GetServiceBearerToken on the role, and without them the build
+        # simply pulls anonymously as before
+        if: ${{ github.event_name != 'pull_request' }}
+        continue-on-error: true
+        uses: aws-actions/amazon-ecr-login@v2
+        with:
+          registry-type: public
+      - name: Set up the builder
+        id: buildx
+        # its helper image comes from AWS's public registry (Docker Hub refuses GitHub's runners); that registry sometimes refuses a
+        # runner too ("Data limit exceeded"), so a failure here falls back to the runner's own Docker below instead of failing the build
+        continue-on-error: true
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: image=public.ecr.aws/vend/moby/buildkit:buildx-stable-1
+      - name: Set up the builder (fallback, the runner's own Docker; no layer cache)
+        if: ${{ steps.buildx.outcome == 'failure' }}
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker
       - id: meta
         uses: docker/metadata-action@v5
         with:
@@ -97,8 +115,9 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           provenance: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # the fallback builder cannot use the GitHub Actions cache
+          cache-from: ${{ steps.buildx.outcome == 'success' && 'type=gha' || '' }}
+          cache-to: ${{ steps.buildx.outcome == 'success' && 'type=gha,mode=max' || '' }}
 
   deploy:
     name: Deploy to staging
