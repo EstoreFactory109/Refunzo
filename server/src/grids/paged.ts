@@ -34,6 +34,11 @@ export interface GridRoute<T> {
   decorate?: (all: T[], shown: T[], base: T[]) => Record<string, unknown>;
   /** the 30-minute cache of the (shaped) list; omit for lists that must always be read live */
   cached?: { cache: GridCache | undefined; grid: string; deps: readonly Dependency[]; owner: (ctx: ActionContext) => string | Promise<string> };
+  /**
+   * The page straight from SQL (sqlPaged.ts) instead of `load()` + the in-memory engine: for lists too big to load whole (the back-office reconciliation lists).
+   * `load()` still answers a request without `page` (the old bare array); `shape`, `decorate`, `prefilter` and `cached` do not apply to SQL pages.
+   */
+  sqlPage?: (ctx: ActionContext, q: GridQuery) => Promise<PagedResult<T>>;
 }
 
 /**
@@ -44,6 +49,7 @@ export function gridAction<T>(route: GridRoute<T>): RequestHandler {
   return action(async (ctx) => {
     if (!isPagedRequest(ctx.req)) return route.load(ctx);
     const q = parseGridQuery(ctx.req, route.spec, route.extra ?? []);
+    if (route.sqlPage) return route.sqlPage(ctx, q);
     const compute = async (): Promise<T[]> => {
       const rows = toWire<T>(await route.load(ctx));
       return route.shape ? route.shape(rows) : rows;

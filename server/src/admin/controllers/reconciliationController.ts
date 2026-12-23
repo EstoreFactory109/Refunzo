@@ -6,25 +6,25 @@ import { adminScope } from '../scope.js';
 import { assertCaseStatus } from '../caseNotification.js';
 import type { AdminDeps } from '../deps.js';
 import { gridAction } from '../../grids/paged.js';
-import { reconciliationSpecs, byClientMerchant } from '../../grids/specs/admin.js';
-import { ADMIN_RECONCILIATION_DEPS } from '../../grids/dependencies.js';
+import { reconciliationSpecs } from '../../grids/specs/admin.js';
 import type { Row } from '../../grids/specs/customer.js';
-import { scopeKey } from '../scope.js';
 
 /**
  * LostInventory / DamagedInventory / DisposedInventory / MissingInventory / Underpaid / Fees controllers of eStore.Refunds.Backend: the same four routes each
  * (`/admin/api/<Name>/grid/view/model`, `update/case/information`, `highlight/{id}/{color}`, `delete/{id}`). Mounted at '/'.
- * The grid sends the rows of every client the user may see (IsAdmin: all; others: their granted merchants, fix ADMIN_QUIRKS 19) and the UI filters by client / merchant in the browser.
+ * The grid pages the rows of every client the user may see (IsAdmin: all; others: their granted merchants, fix ADMIN_QUIRKS 19), pre-filtered by the page's client / merchant,
+ * searched, sorted and paged by MySQL (ADMIN_QUIRKS 27).
  */
 export function reconciliationRoutes(d: AdminDeps): Router {
   const root = Router();
   const rec = d.admin.reconciliation;
   for (const type of RECONCILIATION_TYPES) {
     const r = Router();
+    // a page comes straight from SQL (the table is never loaded whole); without `page` the old bare array of every row
     r.get('/grid/view/model', gridAction<Row>({
-      spec: reconciliationSpecs[type.path]!, extra: ['personId', 'personTokenId'], prefilter: byClientMerchant,
+      spec: reconciliationSpecs[type.path]!, extra: ['personId', 'personTokenId'],
       load: async (ctx) => rec.getGridViewModel(type.path, await adminScope(d, ctx.session)),
-      cached: { cache: d.cache, grid: `admin-${type.path}`, deps: ADMIN_RECONCILIATION_DEPS[type.path]!, owner: async (ctx) => scopeKey(await adminScope(d, ctx.session)) },
+      sqlPage: async (ctx, q) => rec.getGridPage(type.path, q, await adminScope(d, ctx.session)),
     }));
     r.post('/update/case/information', action(async (ctx) => {
       const adminId = requireAdmin(ctx.session);

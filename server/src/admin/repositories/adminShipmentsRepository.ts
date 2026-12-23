@@ -1,4 +1,4 @@
-import { and, eq, inArray, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { roundAwayFromZero } from '../../common/dotnetMath.js';
 import { guidEq } from '../../common/guid.js';
 import { newNotifications, type BackendShipments } from '../../db/schema/entities.js';
@@ -7,11 +7,33 @@ import type { Repositories } from '../../repositories/index.js';
 import type { RepoDeps } from '../../repositories/support.js';
 import { newAdminShipmentGridFileViewModel, newAdminShipmentGridViewModel, type AdminShipmentGridViewModel } from '../models/viewModels.js';
 import type { AdminCoreRepos } from './index.js';
-import { notDataOnlySql, SCOPE_ALL, inScope, scopeSql, type AdminScope } from '../scope.js';
+import { SCOPE_ALL, inScope, inScopeSql, notDataOnlySql, scopeSql, type AdminScope } from '../scope.js';
+import { r2Sql, sqlNullableText, sqlNumber, sqlPage, sqlText, type SqlColumn } from '../../grids/sqlPaged.js';
+import type { PagedResult } from '../../grids/paged.js';
+import type { GridQuery } from '../../grids/query.js';
+import { byClientMerchantSql, reconciliationSpecs } from '../../grids/specs/admin.js';
+import type { Row } from '../../grids/specs/customer.js';
 import { caseMessage } from '../caseNotification.js';
 
 const INVOICE = 'Invoices / Proof of Ownership';
 const BOL = 'Proof of Delivery / Bill of Lading';
+
+/**
+ * The file names of one document type of a shipment row joined by ',' (the grid's sort / filter text of the file columns), as the list matches them: active uploads with
+ * exactly this ShipmentId and DocumentType (case-sensitive, like the Map / === lookups below) and this client, in Id order. (A list longer than group_concat_max_len is cut.)
+ */
+const fileNamesSql = (type: string): SqlColumn => sqlText(sql`(SELECT GROUP_CONCAT(COALESCE(${shipmentUploads.originalFileName}, '') ORDER BY ${shipmentUploads.id} SEPARATOR ',')
+  FROM ${shipmentUploads} WHERE ${shipmentUploads.isActive} = 1 AND ${shipmentUploads.shipmentId} = ${backendShipments.shipmentId} COLLATE utf8mb4_bin
+  AND ${shipmentUploads.personId} = ${backendShipments.personId} AND ${shipmentUploads.documentType} = ${type} COLLATE utf8mb4_bin)`);
+
+/** How the Shipments grid's columns (grids/specs/admin.ts `shipment`) sort and match in SQL: the twin of the view model built in toGridRows(). */
+const SHIPMENT_COLUMNS: Record<string, SqlColumn> = {
+  shipmentId: sqlText(backendShipments.shipmentId), shippedQuantity: sqlNumber(sql`${backendShipments.shippedQuantity}`), locatedQuantity: sqlNumber(sql`${backendShipments.locatedQuantity}`),
+  discrepancyQuantity: sqlNumber(sql`${backendShipments.discrepancyQuantity}`), expectedAmount: sqlNumber(r2Sql(sql`COALESCE(${backendShipments.expectedAmount}, 0)`)),
+  currency: sqlNullableText(backendShipments.currency), reimbursedAmount: sqlNumber(r2Sql(backendShipments.reimbursedAmount)), // NULL stays NULL here (no `?? 0`)
+  caseId: sqlText(backendShipments.caseId), caseStatus: sqlText(backendShipments.caseStatus), highlightColor: sqlNumber(sql`${backendShipments.highlightColor}`),
+  invoiceFiles: fileNamesSql(INVOICE), bolFiles: fileNamesSql(BOL),
+};
 
 /** BackendShipmentsDatabase + ShipmentUploadsDatabase of the admin tool. */
 export class AdminShipmentsRepository {
@@ -24,11 +46,31 @@ export class AdminShipmentsRepository {
    * by ShipmentId AND PersonId. The file bytes are not loaded (the .NET pulled every document blob into memory for this list).
    */
   async getGridViewModel(scope: AdminScope = SCOPE_ALL): Promise<AdminShipmentGridViewModel[]> {
-    const regions = await this.repos.amazonRegions.getAllRegions();
     const rows = (await this.repos.backendShipments.get((s) => s.isActive === true,
       and(eq(backendShipments.isActive, true), scopeSql(scope, backendShipments.personId, backendShipments.personTokenId), notDataOnlySql(backendShipments.personId)) as SQL))
       .filter((s) => inScope(scope, s.personId, s.personTokenId));
     rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return this.toGridRows(rows);
+  }
+
+  /** One page of the grid from SQL (grids/sqlPaged.ts): the rows getGridViewModel() lists, pre-filtered by the page's client / merchant; files and URLs only for that page. */
+  async getGridPage(q: GridQuery, scope: AdminScope = SCOPE_ALL): Promise<PagedResult<Row>> {
+    const pick = byClientMerchantSql(q, backendShipments.personId, backendShipments.personTokenId);
+    const base = and(
+      eq(backendShipments.isActive, true), scopeSql(scope, backendShipments.personId, backendShipments.personTokenId),
+      inScopeSql(scope, backendShipments.personId, backendShipments.personTokenId), pick,
+      notDataOnlySql(backendShipments.personId), // hidden data-only accounts, as getGridViewModel()
+    ) as SQL;
+    return sqlPage<BackendShipments, Row>({
+      db: this.deps.db, table: backendShipments, id: backendShipments.id, base, spec: reconciliationSpecs['shipment']!, columns: SHIPMENT_COLUMNS, query: q,
+      toRows: (rows) => this.toGridRows(rows),
+      avoidIndex: 'ix_active_saved',
+    });
+  }
+
+  /** The view models of these shipment rows (in this order), with their seller-central URL and uploaded files. */
+  private async toGridRows(rows: BackendShipments[]): Promise<AdminShipmentGridViewModel[]> {
+    const regions = await this.repos.amazonRegions.getAllRegions();
     const ids = [...new Set(rows.map((r) => r.shipmentId))];
     const files = ids.length === 0 ? [] : await this.deps.db.select({
       id: shipmentUploads.id, personId: shipmentUploads.personId, shipmentId: shipmentUploads.shipmentId, documentType: shipmentUploads.documentType, name: shipmentUploads.originalFileName,

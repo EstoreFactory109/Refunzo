@@ -12,14 +12,4 @@ export const CASES_DEPS: Dependency[] = [
 ];
 export const REPORTS_DEPS: Dependency[] = [person('Reports'), person('PersonTokens')];
 
-/** Back office: the lists span clients, so they depend on the WHOLE table (any client's write moves the counter). */
-const adminGlobal = (...tables: string[]): Dependency[] => tables.map((table) => global(table));
-export const ADMIN_RECONCILIATION_DEPS: Record<string, Dependency[]> = {
-  lostinventory: adminGlobal('BackendLostInventory'),
-  damagedinventory: adminGlobal('BackendDamagedInventory'),
-  disposedinventory: adminGlobal('BackendDisposedInventory'),
-  missinginventory: adminGlobal('BackendMissingInventory'),
-  underpaid: adminGlobal('BackendUnderpaid'),
-  fees: adminGlobal('BackendFees'),
-  shipment: adminGlobal('BackendShipments', 'ShipmentUploads', 'AmazonRegions'),
-};
+/** Back office: the reconciliation lists are paged by SQL (grids/sqlPaged.ts) and not cached: a page costs three small queries. */
