@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { SharedDateRangeField } from '../ui/SharedDateRangeField';
+import { rangeParams, useDateRange } from '../state/dateRange';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useSession } from '../state/session';
@@ -34,8 +36,9 @@ export default function Tickets() {
   const [busy, setBusy] = useState(false);
   // both lists are asked for at once and the server pages them (a real-time table: read live, never cached); the first page is requested before either grid is on screen,
   // so the counts in the tab badges are known at once
-  const active = useServerGrid<TicketGridViewModel>({ path: 'Ticket/my/active', get: api.get, enabled: ok, what: 'Loading the tickets', initialQuery: DEFAULT_QUERY });
-  const archived = useServerGrid<TicketGridViewModel>({ path: 'Ticket/my/archived', get: api.get, enabled: ok, what: 'Loading the tickets', initialQuery: DEFAULT_QUERY });
+  const { range } = useDateRange();
+  const active = useServerGrid<TicketGridViewModel>({ path: 'Ticket/my/active', get: api.get, params: rangeParams(range), enabled: ok, what: 'Loading the tickets', initialQuery: DEFAULT_QUERY });
+  const archived = useServerGrid<TicketGridViewModel>({ path: 'Ticket/my/archived', get: api.get, params: rangeParams(range), enabled: ok, what: 'Loading the tickets', initialQuery: DEFAULT_QUERY });
   const reloadBoth = () => { active.reload(); archived.reload(); };
 
   const onEditClicked = (ticketId: string) => navigate('/edittickets/' + ticketId);
@@ -112,6 +115,7 @@ export default function Tickets() {
         actions={<Link to={`/edittickets/${ZERO_GUID}`} className="btn btn-primary"><i className="fa fa-plus" aria-hidden="true" /> Create New Ticket</Link>} />
       <ErrorBanner message={error || active.error || archived.error} />
       <TopProgress active={active.loading || archived.loading || busy} />
+      <div className="ui-card ui-toolbar"><SharedDateRangeField /></div>
       <SegmentedTabs idPrefix="tickets" ariaLabel="Ticket lists" value={tab} onChange={(k) => setTab(k as 'active' | 'archived')}
         tabs={[{ key: 'active', label: 'Active', count: count(active) }, { key: 'archived', label: 'Archived', count: count(archived) }]} />
       <TabPanel idPrefix="tickets" tab="active" value={tab}>

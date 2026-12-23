@@ -14,7 +14,11 @@ import type { Tickets } from '../db/schema/entities.js';
 import type { AppDeps } from '../http/deps.js';
 import { gridAction } from '../grids/paged.js';
 import { CASES_DEPS, FEES_DEPS, REPORTS_DEPS, SHIPMENTS_DEPS } from '../grids/dependencies.js';
-import { amazonRowsByToken, byToken, casesSpec, feeProtectorSpec, notificationsSpec, reportsSpec, shipmentsSpec, ticketsSpec, withMoneyLostFromActual, relatedFeeRows, type Row } from '../grids/specs/customer.js';
+import {
+  amazonRowsByToken, byToken, casesByDate, casesSpec, feeProtectorSpec, notificationsByDate, notificationsSpec, reportsByMonth, reportsSpec, shipmentsByDate, shipmentsSpec,
+  ticketsByDate, ticketsSpec, withMoneyLostFromActual, relatedFeeRows, type Row,
+} from '../grids/specs/customer.js';
+import { chain, DATE_EXTRA } from '../grids/dateWindow.js';
 
 export function dashboardRoutes(d: AppDeps): Router {
   const r = Router();
@@ -55,7 +59,7 @@ export function feeRoutes(d: AppDeps): Router {
 
 export function notificationRoutes(d: AppDeps): Router {
   const r = Router();
-  r.get('/grid/data', gridAction<Row>({ spec: notificationsSpec, load: (ctx) => d.repos.notifications.getNotificationGridData(requirePerson(ctx.session)) }));
+  r.get('/grid/data', gridAction<Row>({ spec: notificationsSpec, extra: DATE_EXTRA, prefilter: notificationsByDate, load: (ctx) => d.repos.notifications.getNotificationGridData(requirePerson(ctx.session)) }));
   r.post('/dismiss/:notificationId', action(async (ctx) => {
     const id = routeGuid(ctx.req, 'notificationId');
     const personId = requirePerson(ctx.session);
@@ -74,7 +78,7 @@ export function notificationRoutes(d: AppDeps): Router {
 export function reportsRoutes(d: AppDeps): Router {
   const r = Router();
   r.get('/grid', gridAction<Row>({
-    spec: reportsSpec, load: (ctx) => d.repos.reports.getGridViewModel(requirePerson(ctx.session)),
+    spec: reportsSpec, extra: DATE_EXTRA, prefilter: reportsByMonth, load: (ctx) => d.repos.reports.getGridViewModel(requirePerson(ctx.session)),
     cached: { cache: d.cache, grid: 'reports', deps: REPORTS_DEPS, owner: (ctx) => requirePerson(ctx.session) },
   }));
   r.get('/download/:reportsId', action(async (ctx) => {
@@ -85,7 +89,7 @@ export function reportsRoutes(d: AppDeps): Router {
     return data === null ? new NotFoundResult() : new FileResult(data, 'text/csv', 'Reports.csv');
   }));
   r.get('/grid/cases', gridAction<Row>({
-    spec: casesSpec, extra: ['token'], prefilter: byToken, load: (ctx) => d.repos.reports.getGridViewModelsCases(requirePerson(ctx.session)),
+    spec: casesSpec, extra: ['token', ...DATE_EXTRA], prefilter: chain(byToken, casesByDate), load: (ctx) => d.repos.reports.getGridViewModelsCases(requirePerson(ctx.session)),
     cached: { cache: d.cache, grid: 'cases', deps: CASES_DEPS, owner: (ctx) => requirePerson(ctx.session) },
   }));
   return r;
@@ -94,7 +98,7 @@ export function reportsRoutes(d: AppDeps): Router {
 export function shipmentRoutes(d: AppDeps): Router {
   const r = Router();
   r.get('/load/grid', gridAction<Row>({
-    spec: shipmentsSpec, extra: ['token'], prefilter: byToken, load: (ctx) => d.repos.allShipments.getGridViewModel(requirePerson(ctx.session)),
+    spec: shipmentsSpec, extra: ['token', ...DATE_EXTRA], prefilter: chain(byToken, shipmentsByDate), load: (ctx) => d.repos.allShipments.getGridViewModel(requirePerson(ctx.session)),
     cached: { cache: d.cache, grid: 'shipments', deps: SHIPMENTS_DEPS, owner: (ctx) => requirePerson(ctx.session) },
   }));
   r.get('/shipment/details/:shipmentId', action((ctx) => d.repos.listingItems.getGridDetailViewModel(routeString(ctx.req, 'shipmentId'), requirePerson(ctx.session))));
@@ -158,8 +162,8 @@ export function ticketRoutes(d: AppDeps): Router {
     await commonEmailSend(model, '', vm.ticketConversation);
     return model.id;
   }));
-  r.get('/my/active', gridAction<Row>({ spec: ticketsSpec, load: (ctx) => d.repos.tickets.getMyActiveTickets(requirePerson(ctx.session)) }));
-  r.get('/my/archived', gridAction<Row>({ spec: ticketsSpec, load: (ctx) => d.repos.tickets.getMyArchivedTickets(requirePerson(ctx.session)) }));
+  r.get('/my/active', gridAction<Row>({ spec: ticketsSpec, extra: DATE_EXTRA, prefilter: ticketsByDate, load: (ctx) => d.repos.tickets.getMyActiveTickets(requirePerson(ctx.session)) }));
+  r.get('/my/archived', gridAction<Row>({ spec: ticketsSpec, extra: DATE_EXTRA, prefilter: ticketsByDate, load: (ctx) => d.repos.tickets.getMyArchivedTickets(requirePerson(ctx.session)) }));
   r.post('/make/archived/:ticketId', action(async (ctx) => {
     const id = routeGuid(ctx.req, 'ticketId');
     const personId = requirePerson(ctx.session);

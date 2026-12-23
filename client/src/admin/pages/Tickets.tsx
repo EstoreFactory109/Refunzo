@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { SharedDateRangeField } from '../../ui/SharedDateRangeField';
+import { rangeParams, useDateRange } from '../../state/dateRange';
 import { Link, useNavigate } from 'react-router-dom';
 import { DataGrid, type Column } from '../../components/DataGrid';
 import { ErrorBanner } from '../../components/ErrorBanner';
@@ -29,8 +31,9 @@ export default function Tickets() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   // both lists are asked for at once and the server pages them (a real-time table: read live); the first page is requested before either grid is on screen, so the tab counts are known at once
-  const active = useServerGrid<AdminTicketGridViewModel>({ path: 'Ticket/my/active', get, what: 'Loading the tickets', initialQuery: DEFAULT_QUERY });
-  const archived = useServerGrid<AdminTicketGridViewModel>({ path: 'Ticket/my/archived', get, what: 'Loading the tickets', initialQuery: DEFAULT_QUERY });
+  const { range } = useDateRange();
+  const active = useServerGrid<AdminTicketGridViewModel>({ path: 'Ticket/my/active', get, params: rangeParams(range), what: 'Loading the tickets', initialQuery: DEFAULT_QUERY });
+  const archived = useServerGrid<AdminTicketGridViewModel>({ path: 'Ticket/my/archived', get, params: rangeParams(range), what: 'Loading the tickets', initialQuery: DEFAULT_QUERY });
   const reloadBoth = () => Promise.all([active.reload(), archived.reload()]);
 
   /** Archive / Make Active: a refused call shows a message; the lists are reloaded either way. */
@@ -102,6 +105,7 @@ export default function Tickets() {
       <ErrorBanner message={error || active.error || archived.error} onClose={() => { setError(''); active.setError(''); archived.setError(''); }} />
       <TopProgress active={active.loading || archived.loading || busy} />
       {/* the tab counts are the whole lists (not narrowed by a grid's search / filters); unknown until the first answer */}
+      <div className="ui-card ui-toolbar"><SharedDateRangeField /></div>
       <div className="ui-tabs" role="tablist" aria-label="Ticket lists">{tabBtn('active', 'Active', active.data === null ? undefined : active.unfiltered)}{tabBtn('archived', 'Archived', archived.data === null ? undefined : archived.unfiltered)}</div>
       {tab === 'active' && (
         <DataGrid columns={columns(true, { caption: 'Archive', icon: 'fa-archive', path: (id) => `Ticket/make/archived/${id}`, what: 'Archiving the ticket' })} data={active.rows} rowKey={(r) => r.ticketId} rowImportantStyle={(r) => ROW_COLORS[r.highlightColor]}

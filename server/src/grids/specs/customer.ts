@@ -7,6 +7,8 @@ import { guidEq } from '../../common/guid.js';
 import { ZERO_GUID } from '../../db/csharpDefaults.js';
 import type { GridQuery, GridSpec } from '../query.js';
 import { formatDate, str } from '../format.js';
+import { byDay, byMonth, dayOf } from '../dateWindow.js';
+import { shipmentDay } from '../../repositories/claimDates.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Row = Record<string, any>;
@@ -22,6 +24,17 @@ export function byToken(rows: Row[], q: GridQuery): Row[] {
   if (t === undefined || t === ZERO_GUID) return rows;
   return rows.filter((r) => guidEq(r['personTokenId'], t));
 }
+
+/**
+ * The shared date picker (dateWindow.ts) on each dated list: the date shown in that list's own table; a row without one always stays.
+ * Fee Protector has no date (each row is a running balance), so it has no picker.
+ */
+export const casesByDate = byDay<Row>((r) => dayOf(r['lastUpdated']));
+export const shipmentsByDate = byDay<Row>((r) => shipmentDay(r['shipmentName'] as string | null, r['region'] as string | null));
+/** a report covers a whole month: kept when that month overlaps the range */
+export const reportsByMonth = byMonth<Row>((r) => dayOf(r['startDate']));
+export const notificationsByDate = byDay<Row>((r) => dayOf(r['notificationDate']));
+export const ticketsByDate = byDay<Row>((r) => dayOf(r['creationDate']));
 
 /** Fee Protector lists the Amazon rows only (the Actual rows are looked up beside them), then the seller filter. */
 export const amazonRowsByToken = (rows: Row[], q: GridQuery): Row[] => byToken(rows.filter((r) => r['feeType'] === 'Amazon'), q);

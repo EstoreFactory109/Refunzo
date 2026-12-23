@@ -8,6 +8,7 @@ import { assertCaseStatus } from '../caseNotification.js';
 import { routeGuid } from '../../http/mvc.js';
 import type { AdminUpdateCaseViewModel } from '../models/viewModels.js';
 import type { AdminDeps } from '../deps.js';
+import { DATE_EXTRA } from '../../grids/dateWindow.js';
 import { gridAction } from '../../grids/paged.js';
 import { reconciliationSpecs } from '../../grids/specs/admin.js';
 import type { Row } from '../../grids/specs/customer.js';
@@ -25,7 +26,7 @@ export function shipmentRoutes(d: AdminDeps): Router {
 
   // a page comes straight from SQL (ADMIN_QUIRKS 27); without `page` the old bare array of every row
   r.get('/grid/view/model', gridAction<Row>({
-    spec: reconciliationSpecs['shipment']!, extra: ['personId', 'personTokenId'],
+    spec: reconciliationSpecs['shipment']!, extra: ['personId', 'personTokenId', ...DATE_EXTRA],
     load: async (ctx) => sh.getGridViewModel(await adminScope(d, ctx.session)),
     sqlPage: async (ctx, q) => sh.getGridPage(q, await adminScope(d, ctx.session)),
   }));

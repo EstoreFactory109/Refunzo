@@ -188,8 +188,9 @@ export function newAdminExpectedRefundsViewModel(init: Partial<AdminExpectedRefu
 export interface AdminDashboardRequestViewModel {
   personId: string | null;
   personTokenId: string | null;
-  startDate: Date;
-  endDate: Date;
+  /** null (with endDate null) = All time */
+  startDate: Date | null;
+  endDate: Date | null;
 }
 export function newAdminDashboardRequestViewModel(init: Partial<AdminDashboardRequestViewModel> = {}): AdminDashboardRequestViewModel {
   return {

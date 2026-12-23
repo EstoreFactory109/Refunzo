@@ -14,8 +14,7 @@ import {
   type CasesGridViewModel, type ClientEmailCasesSummary, type DashboardDataRequestModel, type DashboardDataViewModel, type ReportsGridViewModel,
 } from '../models/viewModels.js';
 import { dbDate, dbNum, rawRows, type RepoDeps } from './support.js';
-import { allTableFigures } from './dashboardFigures.js';
-import { claimInWindow } from './claimDates.js';
+import { allTableFigures, caseWindows, chartMonths, createdWindow, dashboardWindow } from './dashboardFigures.js';
 import { NEW_LINE, splitLines } from './importSupport.js';
 import type { Repositories } from './index.js';
 
@@ -210,11 +209,10 @@ export class ReportsRepository extends CommonRepository<Reports> {
   }
 
   /**
-   * Dashboard. With a MerchantToken everything is limited to that token, otherwise to the person. Windows: ExpectedRefund uses the day each claim
-   * happened, open balances always (claimDates.ts), every other
-   * figure CaseLastSavedOn (rows without a case save time never count). Money is summed in the original table order and cast with
-   * (int)Math.Round (banker's rounding). The chart has one point per calendar month between StartDate and EndDate (a month whose start month is
-   * after the end month in the same year yields nothing).
+   * Dashboard. With a MerchantToken everything is limited to that token, otherwise to the person. StartDate / EndDate left out (null) = All time.
+   * Windows (dashboardFigures.ts): ExpectedRefund uses the day each claim happened, open balances always (claimDates.ts); Total Cases, Total
+   * Reimbursements and the ratio the case's last save, a case never saved always counting; Open Cases every case open now. Money is summed in the
+   * original table order and cast with (int)Math.Round (banker's rounding). The chart has one point per calendar month (chartMonths).
    * The month series counts only saves between StartDate and EndDate (fix #19). `AverageSuccessRatio` = reimbursed ÷ expected in %
    * (fix #19). The per-month series is not rounded.
    */
@@ -225,12 +223,10 @@ export class ReportsRepository extends CommonRepository<Reports> {
     const base = merchant
       ? sql`PersonId = ${pid} AND IsActive = 1 AND PersonTokenId = ${viewModel.merchantToken.toLowerCase()}`
       : sql`PersonId = ${pid} AND IsActive = 1`;
-    const start = toMySqlDateTime(viewModel.startDate);
-    const end = toMySqlDateTime(viewModel.endDate);
+    const w = dashboardWindow(viewModel.startDate, viewModel.endDate);
     // expected refund: the claims that happened inside the window, plus the open balances (claimDates.ts); was the day Refunzo created the row
-    const created = (k: TableKey) => claimInWindow(k, start, end);
-    const saved = sql`CaseLastSavedOn IS NOT NULL AND CaseLastSavedOn >= ${start} AND CaseLastSavedOn <= ${end}`;
-    const f = await allTableFigures(this.deps.db, T, base, created, saved); // every table at once (was 28 + 7 x months queries in a row)
+    const created = (k: TableKey) => createdWindow(k, w);
+    const f = await allTableFigures(this.deps.db, T, base, created, caseWindows(w)); // every table at once (was 28 + 7 x months queries in a row)
     let expectedSum = 0; // unrounded total of the expected amounts, for the success ratio
     const rounded = (k: TableKey) => {
       const v = f[k].expected ?? 0.0;
@@ -259,10 +255,7 @@ export class ReportsRepository extends CommonRepository<Reports> {
       reimbursed = first ? v : reimbursed + v;
       first = false;
     }
-    // the box counts every reimbursement, whatever the window (QUIRKS 19, 2026-12-23); the success ratio below keeps the window
-    let reimbursedAllTime = 0;
-    for (const k of ORDER_MAIN) reimbursedAllTime += f[k].reimbursedAllTime;
-    result.totalReimbursements = truncToInt(roundHalfEven(reimbursedAllTime));
+    result.totalReimbursements = truncToInt(roundHalfEven(reimbursed));
     // fix #19: money recovered / money expected, as a whole percentage (0 when nothing is expected; the original never set it)
     result.averageSuccessRatio = expectedSum > 0 ? truncToInt(roundHalfEven((reimbursed / expectedSum) * 100)) : 0;
 
@@ -270,21 +263,16 @@ export class ReportsRepository extends CommonRepository<Reports> {
     for (const k of ORDER_CASES_AND_MONTHS) result.totalCases += f[k].withCase;
 
     const graph = new Map<string, { y: number; m: number; value: number }>();
-    const sy = viewModel.startDate.getUTCFullYear(), ey = viewModel.endDate.getUTCFullYear();
-    for (let y = sy; y <= ey; y++) {
-      const mStart = y === sy ? viewModel.startDate.getUTCMonth() + 1 : 1;
-      const mEnd = y === ey ? viewModel.endDate.getUTCMonth() + 1 : 12;
-      for (let m = mStart; m <= mEnd; m++) {
-        const key = `${y}-${m}`; // fix #19: within the chosen days too (the month sums only count saves inside the window)
-        let cur = 0;
-        let firstTable = true;
-        for (const k of ORDER_CASES_AND_MONTHS) {
-          const v = f[k].months.get(key) ?? 0;
-          cur = firstTable ? v : cur + v;
-          firstTable = false;
-        }
-        if (!graph.has(key)) graph.set(key, { y, m, value: cur });
+    for (const { y, m } of chartMonths(viewModel.startDate, viewModel.endDate, f, this.nowFn())) {
+      const key = `${y}-${m}`; // fix #19: within the chosen days too (the month sums only count saves inside the window)
+      let cur = 0;
+      let firstTable = true;
+      for (const k of ORDER_CASES_AND_MONTHS) {
+        const v = f[k].months.get(key) ?? 0;
+        cur = firstTable ? v : cur + v;
+        firstTable = false;
       }
+      if (!graph.has(key)) graph.set(key, { y, m, value: cur });
     }
     result.chartLables = [];
     result.chartDataPoints = [];

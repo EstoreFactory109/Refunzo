@@ -1,4 +1,6 @@
 import { DateRangeField } from '../../ui/DateRangeField';
+import { addMonths, tomorrow, ymd } from '../../lib/dates';
+import { useDateRange } from '../../state/dateRange';
 import { useEffect, useRef, useState } from 'react';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { TopProgress } from '../../ui/TopProgress';
@@ -23,16 +25,6 @@ const emptyViewModel = (): AdminDashboardDataViewModel => ({
   openCases: 0, averageSuccessRatio: 0, totalReimbursements: 0, totalCases: 0, chartDataPoints: [], chartLables: [],
 });
 
-const p2 = (n: number) => String(n).padStart(2, '0');
-const ymd = (d: Date) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-/** DateTime.Today.AddDays(1) */
-const tomorrow = (): Date => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1); };
-/** DateTime.AddMonths(-9): the day is clamped to the length of the target month */
-const addMonths = (d: Date, n: number): Date => {
-  const first = new Date(d.getFullYear(), d.getMonth() + n, 1);
-  const last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  return new Date(first.getFullYear(), first.getMonth(), Math.min(d.getDate(), last));
-};
 
 /**
  * Dashboard.razor ("/dashboard", "Client Dashboard"): date range + client + merchant pick the figures of the four cards and the earnings chart.
@@ -43,8 +35,9 @@ export default function Dashboard() {
   useAdminNav('dashboard');
   const pick = useClientMerchant();
   const [viewModel, setViewModel] = useState<AdminDashboardDataViewModel>(emptyViewModel);
-  const [startDate, setStartDate] = useState(() => ymd(addMonths(tomorrow(), -9)));
-  const [endDate, setEndDate] = useState(() => ymd(tomorrow()));
+  // the period every dated page shares (All time until the user picks one)
+  const { range, setRange } = useDateRange();
+  const startDate = range?.start ?? '', endDate = range?.end ?? '';
   const [isLoading, setIsLoading] = useState(false);
   const [tipOpen, setTipOpen] = useState(false);
   const [error, setError] = useState('');
@@ -52,13 +45,16 @@ export default function Dashboard() {
   const [dataReady, setDataReady] = useState(false);
 
   useEffect(() => {
-    if (!pick.ready || startDate === '' || endDate === '') return;
+    if (!pick.ready) return;
     let cancelled = false;
     void (async () => {
       setIsLoading(true);
       setError('');
       try {
-        const r = await send('POST', 'Dashboard/data', { personId: pick.clientId, personTokenId: pick.merchantId, startDate: `${startDate}T00:00:00`, endDate: `${endDate}T00:00:00` });
+        // All time: no dates
+        const r = await send('POST', 'Dashboard/data', {
+          personId: pick.clientId, personTokenId: pick.merchantId, startDate: startDate ? `${startDate}T00:00:00` : null, endDate: endDate ? `${endDate}T00:00:00` : null,
+        });
         if (cancelled) return;
         if (!r.ok) setError(responseError(r, 'Loading the dashboard'));
         else {
@@ -100,7 +96,12 @@ export default function Dashboard() {
       <PageHeader title="Client Dashboard" subtitle="Expected refunds and reimbursements for the selected client, merchant and period." />
 
       <div className="ui-card ui-toolbar">
-        <DateRangeField start={startDate} end={endDate} onStart={setStartDate} onEnd={setEndDate} onRange={(a, b) => { setStartDate(a); setEndDate(b); }} />
+        <DateRangeField
+          start={startDate} end={endDate} onAllTime={() => setRange(null)} onRange={(a, b) => setRange({ start: a, end: b })}
+          // one end typed while on All time: the other end is the old default (9 months back / tomorrow); a cleared input is ignored
+          onStart={(v) => { if (v) setRange({ start: v, end: endDate || ymd(tomorrow()) }); }}
+          onEnd={(v) => { if (v) setRange({ start: startDate || ymd(addMonths(tomorrow(), -9)), end: v }); }}
+        />
         <ClientMerchantSelects pick={pick} />
       </div>
 

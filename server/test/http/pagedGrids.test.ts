@@ -12,7 +12,7 @@ import { EmailCommon, type EmailTransport, type OutgoingEmail } from '../../src/
 import type { LwaClient } from '../../src/integrations/lwa.js';
 import type { StripeApi } from '../../src/integrations/stripeGateway.js';
 import { loadEnv } from '../../src/config/env.js';
-import { newAllShipments, newAmazonRegions, newFeeProtector, newListingItems, newShipmentItems, newTickets } from '../../src/db/schema/entities.js';
+import { newAllShipments, newAmazonRegions, newBackendShipments, newFeeProtector, newListingItems, newShipmentItems, newTickets } from '../../src/db/schema/entities.js';
 import { GridCache, MemoryCacheStore } from '../../src/cache/gridCache.js';
 import { setWriteObserver } from '../../src/cache/writeObserver.js';
 import { TEST_MYSQL_URL } from '../db/testDb.js';
@@ -100,6 +100,43 @@ describe.skipIf(!TEST_MYSQL_URL)('paged list endpoints (real MySQL)', () => {
     const sorted = (await paged(a, 'Shipment/load/grid', 'page=1&pageSize=5&sort=ShipmentId&dir=desc').expect(200)).body;
     expect(sorted.rows.map((r: Row) => r.shipmentId)).toEqual(['S12', 'S11', 'S10', 'S09', 'S08']);
     expect(sorted.unfiltered).toBe(12);
+  });
+
+  it('the shared date range: rows inside it and rows without a date stay; half a range is a 400', async () => {
+    const { a, id } = await customer('dates@x.com');
+    await seedShipments(id, 3); // names without a date: always shown
+    const ship = async (name: string, region: string) => {
+      const sid = `D-${name.length}-${region}`;
+      await k.repos.allShipments.insert(newAllShipments({ id: uid(), personId: id, region, personTokenId: T1, shipmentId: sid, shipmentName: name, shipmentStatus: 'CLOSED', fromAddressCity: 'A', fromAddressState: 'B', destinationCentreId: 'DC' }), id);
+      await k.repos.shipmentItems.insert(newShipmentItems({ id: uid(), personId: id, region, personTokenId: T1, shipmentId: sid, sellerSKU: 'k', fulfillmentNetworkSKU: 'f', quantityShipped: 1, quantityReceived: 1 }), id);
+    };
+    await ship('FBA STA (03/10/2026 12:00)-A', 'USA'); // 10 March 2026
+    await ship('FBA STA (01/05/2025 12:00)-AB', 'USA'); // 5 January 2025
+    const all = (await paged(a, 'Shipment/load/grid', 'page=1&pageSize=25').expect(200)).body;
+    expect(all.total).toBe(5);
+    const march = (await paged(a, 'Shipment/load/grid', 'page=1&pageSize=25&from=2026-03-01&to=2026-03-31').expect(200)).body;
+    expect(march).toMatchObject({ total: 4, unfiltered: 4 });
+    expect(march.rows.map((r: Row) => r.shipmentName)).not.toContain('FBA STA (01/05/2025 12:00)-AB');
+
+    // cases: the day the case was last saved; a case never saved stays
+    const caseRow = (caseId: string, saved: string | null) => newBackendShipments({ id: uid(), personId: id, personTokenId: T1, region: 'USA', shipmentId: caseId, caseId, caseStatus: 'Open', caseLastSavedOn: saved ? new Date(saved) : null });
+    for (const r of [caseRow('C-MAR', '2026-03-05T10:00:00Z'), caseRow('C-JAN', '2026-01-05T10:00:00Z'), caseRow('C-NONE', null)]) await k.repos.backendShipments.insert(r, id);
+    const cases = (await paged(a, 'Reports/grid/cases', 'page=1&pageSize=25&from=2026-03-01&to=2026-03-31').expect(200)).body;
+    expect(cases.rows.map((r: { caseId: string }) => r.caseId).sort()).toEqual(['C-MAR', 'C-NONE']);
+    expect((await paged(a, 'Reports/grid/cases', 'page=1&pageSize=25').expect(200)).body.total).toBe(3);
+
+    // tickets: the day they were created
+    for (const [n, day] of [['T-FEB', '2026-02-10'], ['T-MAR', '2026-03-10']] as const) {
+      k.clock.now = new Date(`${day}T10:00:00Z`);
+      await k.repos.tickets.insert(newTickets({ id: uid(), personId: id, ticketSubject: n, status: 'OPEN', isArchivedByUser: false, isArchivedByAdmin: false, createdOn: new Date(`${day}T10:00:00Z`) }), id);
+    }
+    const tickets = (await paged(a, 'Ticket/my/active', 'page=1&pageSize=25&from=2026-03-01&to=2026-03-31').expect(200)).body;
+    expect(tickets.rows.map((r: { ticketSubject: string }) => r.ticketSubject)).toEqual(['T-MAR']);
+
+    for (const qs of ['from=2026-03-01', 'to=2026-03-01', 'from=2026-02-30&to=2026-03-01', 'from=2026-03-02&to=2026-03-01']) {
+      await paged(a, 'Shipment/load/grid', `page=1&${qs}`).expect(400);
+      await paged(a, 'Reports/grid/cases', `page=1&${qs}`).expect(400);
+    }
   });
 
   it('bad query parameters are refused with 400 (nothing is guessed)', async () => {

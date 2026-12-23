@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { SharedDateRangeField } from '../ui/SharedDateRangeField';
+import { rangeParams, useDateRange } from '../state/dateRange';
 import { api } from '../api/client';
 import { DataGrid, type Column } from '../components/DataGrid';
 import { LogOff } from '../components/LogOff';
@@ -65,7 +67,8 @@ export default function Shipments() {
 
   // The server searches, filters, sorts and pages the list (4,000+ shipments for a big seller): only the shown page travels. The seller select is a pre-filter it applies;
   // the grid's own search / filters / sort / page ride along. The seller list and the first page are asked for at once.
-  const grid = useServerGrid<AllShipmentGridViewModel>({ path: 'shipment/load/grid', get: api.get, params: { token: currentToken === ZERO ? undefined : currentToken }, enabled: gate, what: 'Loading the shipments' });
+  const { range } = useDateRange();
+  const grid = useServerGrid<AllShipmentGridViewModel>({ path: 'shipment/load/grid', get: api.get, params: { token: currentToken === ZERO ? undefined : currentToken, ...rangeParams(range) }, enabled: gate, what: 'Loading the shipments' });
   /** the current page is asked for again (after the Adjust dialog, an adjustment, a refused colour change) */
   const loadMainGrid = () => { grid.reload(); };
 
@@ -304,7 +307,7 @@ export default function Shipments() {
       <ErrorBanner message={error || grid.error} />
       <TopProgress active={grid.loading} />
       <DataGrid columns={columns} data={grid.rows} rowKey={(r) => r.allShipmentId} rowTone={(r) => highlightTone(r.highlightColor)}
-        toolbar={<TokenSelect tokens={personTokens} value={currentToken} onChange={setCurrentToken} loading={grid.loading && personTokens.length === 0} />}
+        toolbar={<><SharedDateRangeField undated /><TokenSelect tokens={personTokens} value={currentToken} onChange={setCurrentToken} loading={grid.loading && personTokens.length === 0} /></>}
         loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
 
       <Modal open={modalOpen} size="xl" title="Adjust shipment" onClose={() => void close()}>

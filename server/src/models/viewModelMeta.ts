@@ -122,8 +122,8 @@ export const modelMeta: Record<string, readonly MetaProp[]> = {
   ],
   DashboardDataRequestModel: [
     { key: "merchantToken", cs: "MerchantToken", type: "guid", nullable: false },
-    { key: "startDate", cs: "StartDate", type: "datetime", nullable: false },
-    { key: "endDate", cs: "EndDate", type: "datetime", nullable: false },
+    { key: "startDate", cs: "StartDate", type: "datetime", nullable: true },
+    { key: "endDate", cs: "EndDate", type: "datetime", nullable: true },
   ],
   DashboardDataViewModel: [
     { key: "expectedRefund", cs: "ExpectedRefund", type: { model: "ExpectedRefundsViewModel" }, nullable: false },

@@ -66,8 +66,9 @@ describe('Dashboard', () => {
     ]);
     const post = calls[2]!.body;
     expect(post.merchantToken).toBe('00000000-0000-0000-0000-000000000000');
-    expect(post.startDate).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00$/);
-    expect(post.endDate).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00$/);
+    // All time until a period is picked: no dates
+    expect(post.startDate).toBeNull();
+    expect(post.endDate).toBeNull();
     expect(screen.getByText('Expected Refund').closest('.ui-stat'))
       .toHaveTextContent('$28'); // ALL + exactly one token -> its currency
     expect(screen.getByText('Total Reimbursements').closest('.ui-stat'))

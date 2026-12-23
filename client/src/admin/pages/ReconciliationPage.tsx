@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { SharedDateRangeField } from '../../ui/SharedDateRangeField';
+import { rangeParams, useDateRange } from '../../state/dateRange';
 import { DataGrid, type Column } from '../../components/DataGrid';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { ActionMenu } from '../../ui/ActionMenu';
@@ -91,9 +93,12 @@ export default function ReconciliationPage({ config }: { config: ReconConfig }) 
 
   // The server searches, filters, sorts and pages the rows of every client the user may see. The client / merchant selects are pre-filters it applies (OnReadData: client + merchant,
   // else client, else everybody - a merchant alone is ignored); the grid's own search / filters / sort / page ride along.
+  // the shared period: the day each claim happened; lost inventory and fees have no day, so no picker there
+  const { range } = useDateRange();
+  const dated = config.nav !== 'lost' && config.nav !== 'fees';
   const grid = useServerGrid<ReconRow>({
     path: `${config.controller}/grid/view/model`, get, what: 'Loading the grid', enabled: pick.ready, // one request, with the final client / merchant
-    params: { personId: guidEq(pick.clientId, ZERO_GUID) ? undefined : pick.clientId, personTokenId: guidEq(pick.merchantId, ZERO_GUID) ? undefined : pick.merchantId },
+    params: { personId: guidEq(pick.clientId, ZERO_GUID) ? undefined : pick.clientId, personTokenId: guidEq(pick.merchantId, ZERO_GUID) ? undefined : pick.merchantId, ...(dated ? rangeParams(range) : {}) },
   });
   const load = () => grid.reload();
   /** a grid sorted / filtered by the colour column asks again after an accepted colour change, so the row moves as it always did */
@@ -219,7 +224,7 @@ export default function ReconciliationPage({ config }: { config: ReconConfig }) 
       <ErrorBanner message={error || grid.error || pick.error} onClose={() => { setError(''); grid.setError(''); }} />
       <TopProgress active={isLoading || grid.loading || !pick.loaded} />
       <DataGrid columns={columns} data={grid.rows} rowKey={keyOf} rowImportantStyle={(r) => ROW_COLORS[r.highlightColor]}
-        toolbar={<ClientMerchantSelects pick={pick} />}
+        toolbar={<>{dated && <SharedDateRangeField undated />}<ClientMerchantSelects pick={pick} /></>}
         loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
       <Modal open={deleteRow !== null} title="Confirmation" size="sm" onClose={() => setDeleteRow(null)}
         footer={(

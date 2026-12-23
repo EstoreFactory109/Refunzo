@@ -54,8 +54,8 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
   it('one client + one merchant', async () => {
     const d = await ask({ personId: A, personTokenId: A1 });
     expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 0, disposed: 0, missing: 0, underpaid: 0, fee: 7, total: 19 }); // 10.5 -> 10, 2.5 -> 2 (banker's rounding)
-    expect(d).toMatchObject({ openCases: 2, totalReimbursements: 784, totalCases: 3, averageSuccessRatio: 0 }); // open: C1 and X2 (saved after the range, still open);
-    // totals are all-time (QUIRKS 19, 2026-12-23): 2.5 + 4 + 777 (X2) = 783.5 -> 784, cases C1, C2, X2
+    expect(d).toMatchObject({ openCases: 2, totalReimbursements: 6, totalCases: 2, averageSuccessRatio: 0 }); // 2.5 + 4 = 6.5 -> 6 (X2 was saved after the range);
+    // open: C1 and X2 (still open, whatever the range: QUIRKS 19, 2026-12-23)
     expect(d.chartLables).toEqual(['Mar, 2026', 'Apr, 2026']);
     expect(d.chartDataPoints).toEqual([2.5, 4]);
   });
@@ -63,7 +63,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
   it('one client, all merchants', async () => {
     const d = await ask({ personId: A, personTokenId: null });
     expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 0, disposed: 0, missing: 0, underpaid: 4, fee: 7, total: 23 }); // 3.5 -> 4
-    expect(d).toMatchObject({ openCases: 3, totalReimbursements: 784, totalCases: 4 }); // 784.5 -> 784 (half to even); open: C1, X2, C3
+    expect(d).toMatchObject({ openCases: 3, totalReimbursements: 8, totalCases: 3 }); // 7.5 -> 8; open: C1, X2, C3
     expect(d.chartDataPoints).toEqual([3.5, 4]);
   });
 
@@ -71,7 +71,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
     for (const body of [{ personId: '00000000-0000-0000-0000-000000000000', personTokenId: A1 }, { personId: null, personTokenId: A1 }]) {
       const d = await ask(body);
       expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 0, disposed: 0, missing: 0, underpaid: 0, fee: 7, total: 19 });
-      expect(d).toMatchObject({ openCases: 2, totalReimbursements: 784, totalCases: 3 });
+      expect(d).toMatchObject({ openCases: 2, totalReimbursements: 6, totalCases: 2 });
     }
     expect(await ask({ personId: null, personTokenId: '99999999-0000-4000-8000-000000000000' })).toMatchObject({ expectedRefund: { total: 0 }, openCases: 0 }); // unknown merchant
   });
@@ -80,7 +80,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
     for (const body of [{ personId: null, personTokenId: null }, { personId: '00000000-0000-0000-0000-000000000000', personTokenId: '00000000-0000-0000-0000-000000000000' }]) {
       const d = await ask(body);
       expect(d.expectedRefund).toEqual({ shipments: 10, lost: 2, damaged: 100, disposed: 0, missing: 0, underpaid: 4, fee: 7, total: 123 });
-      expect(d).toMatchObject({ openCases: 5, totalReimbursements: 834, totalCases: 5 }); // status "open" counts; blank case id does not count as a case; X2 counts whatever the range (QUIRKS 19, 2026-12-23); 834.5 -> 834
+      expect(d).toMatchObject({ openCases: 5, totalReimbursements: 58, totalCases: 4 }); // status "open" counts; blank case id is no case; X2 is open whatever the range (QUIRKS 19, 2026-12-23); 57.5 -> 58
       expect(d.chartLables).toEqual(['Mar, 2026', 'Apr, 2026']);
       expect(d.chartDataPoints).toEqual([53.5, 4]);
     }
@@ -90,18 +90,40 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
     expect(await ask({ personId: B, personTokenId: B1 })).toMatchObject({ expectedRefund: { damaged: 100, total: 100 }, openCases: 2, totalReimbursements: 50, totalCases: 1 });
     expect(await ask({ personId: B, personTokenId: A1 })).toMatchObject({ expectedRefund: { total: 0 }, openCases: 0, totalReimbursements: 0, totalCases: 0 });
     // a range where nothing happened: no cases, and only the open balances (lost inventory and fees have no day, so they count in every window);
-    // open cases, total cases and total reimbursements ignore the range (QUIRKS 19, 2026-12-23)
+    // open cases are the ones open now, whatever the range (QUIRKS 19, 2026-12-23)
     const none = await ask({ personId: A, personTokenId: A1, startDate: '2030-01-01T00:00:00', endDate: '2030-01-31T00:00:00' });
-    expect(none).toMatchObject({ expectedRefund: { shipments: 0, lost: 2, fee: 7, total: 9 }, openCases: 2, totalReimbursements: 784, totalCases: 3, chartLables: ['Jan, 2030'], chartDataPoints: [0] });
+    expect(none).toMatchObject({ expectedRefund: { shipments: 0, lost: 2, fee: 7, total: 9 }, openCases: 2, totalReimbursements: 0, totalCases: 0, chartLables: ['Jan, 2030'], chartDataPoints: [0] });
   });
 
   it('date edges are inclusive and the chart counts only saves inside the chosen days', async () => {
     const d = await ask({ personId: A, personTokenId: A1, startDate: '2026-03-12T10:00:00', endDate: '2026-04-02T10:00:00' });
-    expect(d).toMatchObject({ openCases: 2, totalReimbursements: 784, totalCases: 3 }); // the three boxes ignore the range (QUIRKS 19, 2026-12-23)
+    expect(d).toMatchObject({ openCases: 2, totalReimbursements: 6, totalCases: 2 }); // both saves sit exactly on the edges; open cases ignore the range
     expect(d.chartDataPoints).toEqual([2.5, 4]); // both saves sit exactly on the edges and count
     expect(d.expectedRefund).toMatchObject({ shipments: 0, lost: 2, fee: 7, total: 9 }); // the shipment happened 2026-03-10, before this range; lost and fees always count
     const narrow = await ask({ personId: A, personTokenId: A1, startDate: '2026-03-12T10:01:00', endDate: '2026-04-02T09:59:00' });
-    expect(narrow).toMatchObject({ openCases: 2, totalReimbursements: 784, totalCases: 3, chartDataPoints: [0, 0] }); // the chart still counts only saves inside the range
+    expect(narrow).toMatchObject({ openCases: 2, totalReimbursements: 0, totalCases: 0, chartDataPoints: [0, 0] });
+  });
+
+  it('All time (no dates): every case and reimbursement; the chart runs from the first month with a save', async () => {
+    const d = await ask({ personId: A, personTokenId: A1, startDate: null, endDate: null });
+    // 2.5 + 4 + 777 = 783.5 -> 784 (half to even); cases C1, C2, X2; every claim counts (888 + 10.5 shipments; -5 is never counted)
+    expect(d).toMatchObject({ openCases: 2, totalReimbursements: 784, totalCases: 3 });
+    expect(d.expectedRefund).toMatchObject({ shipments: 898, lost: 2, fee: 7, total: 907 });
+    // first save March, last save May (after the clock's March): March to May
+    expect(d.chartLables).toEqual(['Mar, 2026', 'Apr, 2026', 'May, 2026']);
+    expect(d.chartDataPoints).toEqual([2.5, 4, 777]);
+    // nobody's rows: just the current month
+    const none = await ask({ personId: uid(), personTokenId: null, startDate: null, endDate: null });
+    expect(none).toMatchObject({ openCases: 0, totalReimbursements: 0, totalCases: 0, chartLables: ['Mar, 2026'], chartDataPoints: [0] });
+  });
+
+  it('a case that was never saved counts in every range, but has no month on the chart', async () => {
+    await put('backendShipments', (o) => E.newBackendShipments(o), A, A1, { reimbursed: 30, caseId: 'U1', status: 'Resolved' });
+    const d = await ask({ personId: A, personTokenId: A1 });
+    expect(d).toMatchObject({ totalReimbursements: 36, totalCases: 3 }); // 2.5 + 4 + 30 = 36.5 -> 36; C1, C2, U1
+    expect(d.chartDataPoints).toEqual([2.5, 4]);
+    const later = await ask({ personId: A, personTokenId: A1, startDate: '2030-01-01T00:00:00', endDate: '2030-01-31T00:00:00' });
+    expect(later).toMatchObject({ totalReimbursements: 30, totalCases: 1 });
   });
 
   it('a range over a year boundary lists every month once', async () => {
@@ -116,7 +138,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: dashboard (real MySQL, hand-compute
     await put('backendShipments', (o) => E.newBackendShipments(o), C, C1, { expected: 500, reimbursed: 400, caseId: 'D1', status: 'Open', saved: '2026-03-12T10:00:00Z' });
     const all = await ask({ personId: null, personTokenId: null });
     expect(all.expectedRefund).toMatchObject({ shipments: 10, total: 123 });
-    expect(all).toMatchObject({ openCases: 5, totalReimbursements: 834, totalCases: 5 });
+    expect(all).toMatchObject({ openCases: 5, totalReimbursements: 58, totalCases: 4 });
     expect(await ask({ personId: C, personTokenId: C1 })).toMatchObject({ expectedRefund: { total: 0 }, openCases: 0, totalReimbursements: 0, totalCases: 0 });
   });
 

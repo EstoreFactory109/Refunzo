@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { clearSharedRange } from '../../state/dateRange';
 import { ADMIN_UNAUTHORIZED_EVENT, send } from '../api';
 import type { ApiResponse } from '../../api/client';
 import { takeBootSession } from '../../lib/bootSession';
@@ -39,7 +40,7 @@ export function AdminSessionProvider({ children, initial, restore = false }: { c
     if (patch.isUserLoggedIn !== undefined) setSignedInHint('admin', patch.isUserLoggedIn);
     setS((p) => ({ ...p, ...patch }));
   }, []);
-  const reset = useCallback(() => { setSignedInHint('admin', false); setS(EMPTY); }, []);
+  const reset = useCallback(() => { setSignedInHint('admin', false); clearSharedRange('admin'); setS(EMPTY); }, []);
   const restoring = useRef(false);
 
   useEffect(() => {

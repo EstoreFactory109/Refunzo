@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { SharedDateRangeField } from '../ui/SharedDateRangeField';
+import { rangeParams, useDateRange } from '../state/dateRange';
 import { api } from '../api/client';
 import { useActiveNav } from '../components/AuthLayout';
 import { LogOff } from '../components/LogOff';
@@ -24,7 +26,8 @@ export default function Notifications() {
   const gated = session.isUserLoggedIn === true && session.isUserAmazonConnected === true;
 
   // the server searches, filters, sorts and pages (real-time table: always read live, never cached)
-  const grid = useServerGrid<NotificationGridViewModel>({ path: 'Notification/grid/data', get: api.get, enabled: gated, what: 'Loading the notifications' });
+  const { range } = useDateRange();
+  const grid = useServerGrid<NotificationGridViewModel>({ path: 'Notification/grid/data', get: api.get, params: rangeParams(range), enabled: gated, what: 'Loading the notifications' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -86,7 +89,8 @@ export default function Notifications() {
       <PageHeader title="Notifications" subtitle="Messages from our team about your cases." />
       <ErrorBanner message={error || grid.error} />
       <TopProgress active={grid.loading || busy} />
-      <DataGrid columns={columns} data={grid.rows} rowKey={(r) => r.id} rowTone={(r) => highlightTone(r.highlightColor)} loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
+      <DataGrid columns={columns} data={grid.rows} rowKey={(r) => r.id} rowTone={(r) => highlightTone(r.highlightColor)} loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }}
+        toolbar={<SharedDateRangeField />} />
     </>
   );
 }

@@ -299,8 +299,9 @@ export function newCreateReportViewModel(init: Partial<CreateReportViewModel> = 
 
 export interface DashboardDataRequestModel {
   merchantToken: string;
-  startDate: Date;
-  endDate: Date;
+  /** null (with endDate null) = All time */
+  startDate: Date | null;
+  endDate: Date | null;
 }
 export function newDashboardDataRequestModel(init: Partial<DashboardDataRequestModel> = {}): DashboardDataRequestModel {
   return {

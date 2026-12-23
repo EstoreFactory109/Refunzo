@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { clearSharedRange } from './dateRange';
 import { UNAUTHORIZED_EVENT, send, type ApiResponse } from '../api/client';
 import { takeBootSession } from '../lib/bootSession';
 import { setSignedInHint } from '../lib/signedInHint';
@@ -50,7 +51,7 @@ export function SessionProvider({ children, initial, restore = false }: { childr
     if (patch.isUserLoggedIn !== undefined) setSignedInHint('app', patch.isUserLoggedIn);
     setS((p) => ({ ...p, ...patch }));
   }, []);
-  const reset = useCallback(() => { setSignedInHint('app', false); setS(EMPTY); }, []);
+  const reset = useCallback(() => { setSignedInHint('app', false); clearSharedRange('app'); setS(EMPTY); }, []);
   const restoring = useRef(false);
   const [esfLogin, setEsfLogin] = useState<SessionApi['esfLogin']>(null);
 

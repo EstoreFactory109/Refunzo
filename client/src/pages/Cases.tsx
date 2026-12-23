@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { SharedDateRangeField } from '../ui/SharedDateRangeField';
+import { rangeParams, useDateRange } from '../state/dateRange';
 import { api } from '../api/client';
 import { LogOff } from '../components/LogOff';
 import { TopProgress } from '../ui/TopProgress';
@@ -51,7 +53,8 @@ export default function Cases() {
   const [tokensLoading, setTokensLoading] = useState(gated);
   const [tokenError, setTokenError] = useState('');
   // the seller select is a pre-filter the server applies; the grid's own search / filters / sort / page ride along
-  const grid = useServerGrid<CasesGridViewModel>({ path: 'Reports/grid/cases', get: api.get, params: { token: currentToken === ZERO_GUID ? undefined : currentToken }, enabled: gated, what: 'Loading the cases' });
+  const { range } = useDateRange();
+  const grid = useServerGrid<CasesGridViewModel>({ path: 'Reports/grid/cases', get: api.get, params: { token: currentToken === ZERO_GUID ? undefined : currentToken, ...rangeParams(range) }, enabled: gated, what: 'Loading the cases' });
 
   useEffect(() => {
     // nothing is requested before the session gate passes
@@ -72,7 +75,7 @@ export default function Cases() {
       <ErrorBanner message={tokenError || grid.error} />
       <TopProgress active={grid.loading || tokensLoading} />
       <DataGrid columns={columns} data={grid.rows} rowKey={(r) => r.id} loading={grid.loading && grid.data === null}
-        toolbar={<TokenSelect tokens={personTokens} value={currentToken} onChange={setCurrentToken} loading={tokensLoading && personTokens.length === 0} />} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
+        toolbar={<><SharedDateRangeField undated /><TokenSelect tokens={personTokens} value={currentToken} onChange={setCurrentToken} loading={tokensLoading && personTokens.length === 0} /></>} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
     </>
   );
 }

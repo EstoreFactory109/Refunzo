@@ -1,4 +1,6 @@
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { dayWindow } from '../../grids/dateWindow.js';
+import { claimInWindow } from '../../repositories/claimDates.js';
 import { roundAwayFromZero } from '../../common/dotnetMath.js';
 import { guidEq } from '../../common/guid.js';
 import { newNotifications, type BackendShipments } from '../../db/schema/entities.js';
@@ -56,10 +58,13 @@ export class AdminShipmentsRepository {
   /** One page of the grid from SQL (grids/sqlPaged.ts): the rows getGridViewModel() lists, pre-filtered by the page's client / merchant; files and URLs only for that page. */
   async getGridPage(q: GridQuery, scope: AdminScope = SCOPE_ALL): Promise<PagedResult<Row>> {
     const pick = byClientMerchantSql(q, backendShipments.personId, backendShipments.personTokenId);
+    // the shared date picker: the date in the shipment's name (claimDates.ts); a shipment without one always stays
+    const w = dayWindow(q);
     const base = and(
       eq(backendShipments.isActive, true), scopeSql(scope, backendShipments.personId, backendShipments.personTokenId),
       inScopeSql(scope, backendShipments.personId, backendShipments.personTokenId), pick,
       notDataOnlySql(backendShipments.personId), // hidden data-only accounts, as getGridViewModel()
+      w ? claimInWindow('shipments', `${w.from} 00:00:00`, `${w.to} 00:00:00`) : undefined,
     ) as SQL;
     return sqlPage<BackendShipments, Row>({
       db: this.deps.db, table: backendShipments, id: backendShipments.id, base, spec: reconciliationSpecs['shipment']!, columns: SHIPMENT_COLUMNS, query: q,

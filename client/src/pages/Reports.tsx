@@ -1,4 +1,6 @@
 import { api } from '../api/client';
+import { SharedDateRangeField } from '../ui/SharedDateRangeField';
+import { rangeParams, useDateRange } from '../state/dateRange';
 import { LogOff } from '../components/LogOff';
 import { TopProgress } from '../ui/TopProgress';
 import { ErrorBanner } from '../components/ErrorBanner';
@@ -43,7 +45,8 @@ export default function Reports() {
   const gated = session.isUserLoggedIn === true && session.isUserAmazonConnected === true;
 
   // the server searches, filters, sorts and pages
-  const grid = useServerGrid<ReportsGridViewModel>({ path: 'Reports/grid', get: api.get, enabled: gated, what: 'Loading the reports' });
+  const { range } = useDateRange();
+  const grid = useServerGrid<ReportsGridViewModel>({ path: 'Reports/grid', get: api.get, params: rangeParams(range), enabled: gated, what: 'Loading the reports' });
 
   if (!gated) return <LogOff />;
 
@@ -52,7 +55,8 @@ export default function Reports() {
       <PageHeader title="Reports" subtitle="Your monthly reimbursement reports, ready to download." />
       <ErrorBanner message={grid.error} />
       <TopProgress active={grid.loading} />
-      <DataGrid columns={columns} data={grid.rows} rowKey={(r) => r.reportsId} loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
+      <DataGrid columns={columns} data={grid.rows} rowKey={(r) => r.reportsId} loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }}
+        toolbar={<SharedDateRangeField />} />
     </>
   );
 }

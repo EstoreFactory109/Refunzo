@@ -2,8 +2,9 @@ import { Suspense, lazy, type ReactNode } from 'react';
 import { BrowserRouter } from 'react-router-dom';
 import { App as AntdApp, ConfigProvider } from 'antd';
 import { BootFallback } from './ui/BootFallback';
-import { SessionProvider } from './state/session';
-import { AdminSessionProvider } from './admin/state/session';
+import { SessionProvider, useSession } from './state/session';
+import { AdminSessionProvider, useAdminSession } from './admin/state/session';
+import { DateRangeProvider } from './state/dateRange';
 import { antdTheme } from './app/theme/antdTheme';
 import { GlobalStyle } from './app/theme/GlobalStyle';
 import { AppStyle } from './app/theme/AppStyle';
@@ -29,6 +30,14 @@ export function Themed({ children }: { children: ReactNode }) {
   );
 }
 
+/** The period every dated page shares, per signed-in user (state/dateRange.tsx). */
+function AppDateRange({ children }: { children: ReactNode }) {
+  return <DateRangeProvider side="app" userId={useSession().userId}>{children}</DateRangeProvider>;
+}
+function AdminDateRange({ children }: { children: ReactNode }) {
+  return <DateRangeProvider side="admin" userId={useAdminSession().userId}>{children}</DateRangeProvider>;
+}
+
 export function Root({ pathname }: { pathname: string }) {
   if (isAdminPath(pathname)) {
     return (
@@ -36,7 +45,7 @@ export function Root({ pathname }: { pathname: string }) {
         <BrowserRouter basename="/admin">
           <MobileGate exempt={[]}>
             <AdminSessionProvider restore>
-              <Suspense fallback={<BootFallback side="admin" />}><AdminApp /></Suspense>
+              <AdminDateRange><Suspense fallback={<BootFallback side="admin" />}><AdminApp /></Suspense></AdminDateRange>
             </AdminSessionProvider>
           </MobileGate>
         </BrowserRouter>
@@ -48,7 +57,7 @@ export function Root({ pathname }: { pathname: string }) {
       <BrowserRouter basename="/app">
         <MobileGate>
           <SessionProvider restore>
-            <Suspense fallback={<BootFallback side="app" />}><App /></Suspense>
+            <AppDateRange><Suspense fallback={<BootFallback side="app" />}><App /></Suspense></AppDateRange>
           </SessionProvider>
         </MobileGate>
       </BrowserRouter>

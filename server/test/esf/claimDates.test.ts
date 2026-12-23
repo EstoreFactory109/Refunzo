@@ -21,7 +21,7 @@ describe('claimDates', () => {
 
   it('a claim counts when it happened inside the window, or has no day', () => {
     const q = render(claimInWindow('damaged', '2026-11-21 00:00:00', '2026-12-22 00:00:00'));
-    expect(q.sql).toBe('((DATE(DateAndTime)) IS NULL OR ((DATE(DateAndTime)) >= DATE(?) AND (DATE(DateAndTime)) <= DATE(?)))');
+    expect(q.sql).toBe('COALESCE((DATE(DateAndTime)) BETWEEN DATE(?) AND DATE(?), TRUE)');
     expect(q.params).toEqual(['2026-11-21 00:00:00', '2026-12-22 00:00:00']);
     expect(render(claimInWindow('lost', 'a', 'b')).sql).toBe('1 = 1');
   });
