@@ -1,11 +1,11 @@
-import { AU_2026 } from './au.js';
-import { US_2026, US_2027 } from './us.js';
+import { AU_2026, AU_2027_FEB } from './au.js';
+import { US_2026, US_2027, US_2027_FEB } from './us.js';
 import type { AuCard, AuFees, Band, Rate, RateCard, UsCard, UsFees, UsOversizeTier } from './types.js';
 
 export type { RateCard } from './types.js';
 
 /** Every card, oldest first per marketplace. Add a card here when Amazon publishes a new schedule. */
-export const RATE_CARDS: readonly RateCard[] = [US_2026, US_2027, AU_2026];
+export const RATE_CARDS: readonly RateCard[] = [US_2026, US_2027, US_2027_FEB, AU_2026, AU_2027_FEB];
 
 /** The card in force on `day` (YYYY-MM-DD) for a marketplace; before the first card, the first one. */
 export function cardFor(region: string, day: string): RateCard | null {

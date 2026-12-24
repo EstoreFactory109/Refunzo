@@ -86,6 +86,15 @@ describe('US tiers and bands (2026 card, before the 17 Apr 2026 surcharge)', () 
     expect(fulfillmentFee({ ...small, day: '2027-02-01', productGroup: null })!.fee).toBe(fuel(2.64));
   });
 
+  it('2027 oversize as Amazon\'s page gives it: large oversize $0.72 per lb above 71 lb; small and medium oversize change on 17 Feb 2027', () => {
+    const fuel = (n: number) => Math.round(n * 1.035 * 100) / 100;
+    const large = us({ day: '2027-02-01', longest: 90, median: 10, shortest: 8, weight: 80 }); // 90 in: past small/medium oversize, length + girth 126 in
+    expect(fulfillmentFee(large)!).toMatchObject({ tier: 'Large oversize', fee: fuel(38.74 + 9 * 0.72) });
+    const small = us({ longest: 70, median: 8, shortest: 8, weight: 40 }); // heavier than its dimensional weight (32.2 lb)
+    expect(fulfillmentFee({ ...small, day: '2027-02-16' })!).toMatchObject({ tier: 'Small oversize', card: 'US 2027', fee: fuel(14.22 + 39 * 0.28) });
+    expect(fulfillmentFee({ ...small, day: '2027-02-17' })!).toMatchObject({ tier: 'Small oversize', card: 'US 2027 (17 Feb)', fee: fuel(30.75 + 39 * 0.05) });
+  });
+
   it('converts centimetres and kilograms', () => {
     const inches = fulfillmentFee(us({ longest: 12, median: 10, shortest: 4, weight: 2 }))!;
     const metric = fulfillmentFee(us({ longest: 12 * 2.54, median: 10 * 2.54, shortest: 4 * 2.54, dimensionUnits: 'cm', weight: 2 * 0.45359237, weightUnits: 'kg' }))!;
@@ -106,6 +115,19 @@ describe('AU tiers, columns and per-kg rates', () => {
   it('the 2.2% fuel and logistics surcharge applies from 1 Jan 2027', () => {
     const before = fulfillmentFee(au({ day: '2026-12-31' }))!.fee;
     expect(fulfillmentFee(au({ day: '2027-01-01' }))!.fee).toBe(Math.round(before * 1.022 * 100) / 100);
+  });
+
+  it('from 1 Feb 2027: changed bands, Extra Large in four weight bands, and an item of exactly 35 kg is Extra Large', () => {
+    const fuel = (n: number) => Math.round(n * 1.022 * 100) / 100;
+    const day = '2027-02-01';
+    // a 9.5 kg parcel, $25: 12.96 from 1 Feb (was 11.27)
+    expect(fulfillmentFee(au({ day: '2027-01-31', longest: 40, median: 30, shortest: 15, weight: 9500 }))!.fee).toBe(fuel(11.27));
+    expect(fulfillmentFee(au({ day, longest: 40, median: 30, shortest: 15, weight: 9500 }))!).toMatchObject({ card: 'AU Feb 2027', fee: fuel(12.96) });
+    const big = (g: number) => fulfillmentFee(au({ day, longest: 110, median: 50, shortest: 20, weight: g }))!; // dimensional weight 27.5 kg: priced on unit weight
+    expect(big(35000)).toMatchObject({ tier: 'Extra large', fee: fuel(78) });
+    expect(big(34999).tier).toBe('Large oversize');
+    expect(big(60000).fee).toBe(fuel(104.5));
+    expect(big(80000).fee).toBe(fuel(138 + 5 * 0.2));
   });
 
   it('envelopes use unit weight; parcels the greater of unit and dimensional weight (cm / 4000)', () => {

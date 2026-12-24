@@ -72,10 +72,20 @@ export const US_2027: UsCard = {
     tier('Extra-large bulky', 59, 33, 33, 130, 50, [{ upTo: 50, fees: r(two(9.31, 10.09), 0.39, 1) }]),
     tier('Small oversize', 72, null, null, 130, 50, [{ upTo: 50, fees: r(two(13.44, 14.22), 0.28, 1) }]),
     tier('Medium oversize', 78, null, null, 130, 70, [{ upTo: 70, fees: r(two(27.36, 28.15), 0.56, 51) }]),
-    tier('Large oversize', 96, null, null, 130, 150, [{ upTo: 150, fees: r(two(37.97, 38.75), 0.68, 51) }]),
+    tier('Large oversize', 96, null, null, 130, 150, [{ upTo: 150, fees: r(two(37.96, 38.74), 0.72, 71) }]), // Amazon's page: $0.72 per lb above 71 lb
     tier('Long oversize', 108, null, null, 165, 150, [{ upTo: 150, fees: r(two(62.97, 63.75), 0.30, 1) }]),
     tier('Special oversize light', null, null, null, null, 150, [{ upTo: 150, fees: r(two(71.09, 71.87), 0.30, 1) }]),
   ],
   heavyAbove: 150,
   heavy: tier('Special oversize heavy', null, null, null, null, null, [{ upTo: Infinity, fees: r(two(190.50, 191.28), 0.19, 151) }]),
+};
+
+/**
+ * US FBA, 17 Feb 2027: Amazon's updated small and medium oversize fees take effect (until then the rates announced on 5 Nov 2026, the
+ * 2027 card above). Everything else as the 2027 card (Seller Central GABBX6GZPA8MSZGW, read 24 Dec 2026).
+ */
+export const US_2027_FEB: UsCard = {
+  ...US_2027, name: 'US 2027 (17 Feb)', effective: '2027-02-17',
+  oversize: US_2027.oversize.map((t) => t.tier === 'Small oversize' ? { ...t, bands: [{ upTo: 50, fees: r(two(29.97, 30.75), 0.05, 1) }] }
+    : t.tier === 'Medium oversize' ? { ...t, bands: [{ upTo: 70, fees: r(two(32.44, 33.21), 0.29, 51) }] } : t),
 };

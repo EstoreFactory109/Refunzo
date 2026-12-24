@@ -40,3 +40,28 @@ const TIERS: AuTier[] = [
 const FUEL_2027 = { from: '2027-01-01', rate: 0.022 };
 
 export const AU_2026: AuCard = { name: 'AU Jun 2026', region: 'AUS', effective: '2026-06-10', verified: false, surcharge: FUEL_2027, tiers: TIERS };
+
+/** Replaces the fees of the bands ending at the given weights (g) of one tier. */
+const patch = (tiers: AuTier[], tier: string, fees: Record<number, AuFees>, over?: AuTier['over']): AuTier[] =>
+  tiers.map((t) => t.tier !== tier ? t : { ...t, bands: t.bands.map((x) => (fees[x.upTo] ? b(x.upTo, fees[x.upTo]!) : x)), ...(over ? { over } : {}) });
+
+/**
+ * Amazon.com.au FBA from 1 Feb 2027 (Seller Central G4UU2ZQNHJNKAG5Y, read 24 Dec 2026): changed rates for some weight bands, an item of
+ * exactly 35 kg moves from Large Oversize to Extra Large, and Extra Large's single fee becomes four weight bands. The page's fifth column
+ * ($20 and above) equals the fourth in every row, so the four columns stay.
+ */
+let FEB_2027 = patch(TIERS, 'Small envelope', { 75: [3.20, 3.64, 4.55, 5.01] });
+FEB_2027 = patch(FEB_2027, 'Standard envelope', { 75: [3.30, 3.67, 4.58, 5.08], 225: [3.44, 4.35, 4.60, 5.61] });
+FEB_2027 = patch(FEB_2027, 'Parcel', { 6000: ac(10.35, 11.26), 10000: ac(12.05, 12.96), 11000: ac(14.69, 15.60), 12000: ac(14.69, 15.60) });
+FEB_2027 = patch(FEB_2027, 'Standard oversize', { 6000: ac(13.61, 14.52), 7000: ac(13.61, 14.52), 8000: ac(13.61, 14.52), 15000: ac(17.32, 18.23), 20000: ac(17.97, 18.88),
+  22000: ac(17.97, 18.88) }, { base: ac(21.39, 22.30), perKg: 0.01, aboveG: 22000 });
+FEB_2027 = patch(FEB_2027, 'Large oversize', { 15000: ac(22.72, 23.63), 20000: ac(22.72, 23.63), 25000: ac(22.74, 23.65) });
+FEB_2027 = FEB_2027.map((t) => {
+  if (t.tier === 'Large oversize') return { ...t, maxWeight: 34999, bands: t.bands.map((x) => (x.upTo === 35000 ? b(34999, x.fees) : x)) };
+  if (t.tier === 'Extra large') {
+    return { ...t, bands: [b(45000, ac(77.09, 78.00)), b(55000, ac(89.09, 90.00)), b(75000, ac(103.59, 104.50))], over: { base: ac(137.09, 138.00), perKg: 0.20, aboveG: 75000 } };
+  }
+  return t;
+});
+
+export const AU_2027_FEB: AuCard = { name: 'AU Feb 2027', region: 'AUS', effective: '2027-02-01', verified: false, surcharge: FUEL_2027, tiers: FEB_2027 };
