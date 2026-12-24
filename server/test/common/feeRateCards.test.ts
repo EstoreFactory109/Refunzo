@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { auColumn, cardFor, fulfillmentFee, type FeeInput } from '../../src/common/feeRateCards/index.js';
+import { correctFulfillmentFee, moneyLostOf } from '../../src/repositories/feeProtectorRepository.js';
+import { newFeeProtector, type FeeProtector } from '../../src/db/schema/entities.js';
 
 const us = (over: Partial<FeeInput>): FeeInput => ({
   region: 'USA', longest: 10, median: 8, shortest: 4, dimensionUnits: 'inches', weight: 1, weightUnits: 'pounds', price: 25, apparel: false, productGroup: null,
@@ -106,5 +108,28 @@ describe('AU tiers, columns and per-kg rates', () => {
     // 100 x 60 x 60 cm: dim weight 90 kg on a 20 kg item, standard oversize above 22 kg: 19.39 + 68 kg * 0.01
     expect(fulfillmentFee(au({ longest: 100, median: 60, shortest: 60, weight: 20000 }))).toMatchObject({ tier: 'Standard oversize', fee: Math.round((19.39 + 68 * 0.01) * 100) / 100 });
     expect(fulfillmentFee(au({ longest: 120, median: 60, shortest: 60, weight: 40, weightUnits: 'kg' }))).toMatchObject({ tier: 'Extra large' });
+  });
+});
+
+describe('real charges and the holiday peak (BAR-U-EAT, a small US grocery seller, Sep-Dec 2026)', () => {
+  // Grocery, $39.95, large standard; Amazon's own measurements from its fees report
+  const amazonRow = (weight: number, charged: number) => newFeeProtector({
+    feeProtectorType: 'Amazon', category: 'Other', longest: 6.18, median: 6.14, shortest: 2.44, dimensionUnits: 'inches', weight, weightUnits: 'pounds',
+    fulfillmentFee: charged, salesPrice: 39.95, productGroup: 'Grocery', unitsSold: 100,
+  });
+  const sellerRow = (amazon: FeeProtector, weight: number) => newFeeProtector({ ...amazon, feeProtectorType: 'Actual', weight, fulfillmentFee: null });
+
+  it('the US 2026 card matches what Amazon charged before the peak (15 Oct), fuel surcharge included', () => {
+    expect(fulfillmentFee(us({ longest: 6.14, median: 6.14, shortest: 2.4, weight: 1.48, price: 39.95, day: '2026-10-01' }))!.fee).toBe(5.61);
+    expect(fulfillmentFee(us({ longest: 6.18, median: 6.14, shortest: 2.44, weight: 1.52, price: 39.95, day: '2026-10-01' }))!.fee).toBe(5.76);
+  });
+
+  it('a peak fee Amazon adds to the charged fee cancels out: only the measurement difference is claimed', () => {
+    // in peak Amazon charged 6.10 at 1.52 lb (card: 5.76) and 5.93 at 1.25-1.5 lb (card: 5.61)
+    const amazon = amazonRow(1.52, 6.1);
+    expect(correctFulfillmentFee(sellerRow(amazon, 1.52), amazon, 'USA', '2026-12-24')).toBe(6.1); // same measurements: no claim
+    const lighter = correctFulfillmentFee(sellerRow(amazon, 1.45), amazon, 'USA', '2026-12-24')!;
+    expect(lighter).toBe(5.95); // 6.10 - (5.76 - 5.61)
+    expect(moneyLostOf(amazon, lighter)).toBe(15); // 0.15 x 100 units; Amazon's own peak difference was 0.17, so never more than owed here
   });
 });
