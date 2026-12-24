@@ -4,13 +4,15 @@
  *
  * Sources:
  * - US 2026 and 2027: the non-peak rate cards as copied by GOAT Consulting (9 Nov 2026) and AMZ Prep (26 Nov 2026). Read on Amazon's own
- *   page on 24 Dec 2026 (Seller Central GABBX6GZPA8MSZGW): every standard-size non-apparel row of both years and the over-3-lb rate match,
- *   and so do the 3.5% fuel and logistics surcharge (from 17 Apr 2026) and the 2027 Low-Price exceptions (GMUTB89XM7AATPR3). The apparel,
- *   bulky and oversize rows were not read there, so the cards stay `verified: false`.
- * - AU: sell.amazon.com.au/pricing (fetched 23 Dec 2026), the four price/category columns, after the 10 Jun 2026 reduction. Spot rows match
- *   Seller Central G201112670 (24 Dec 2026); the 2.2% fuel and logistics surcharge from 1 Jan 2027 is from G4UU2ZQNHJNKAG5Y.
+ *   page on 24 Dec 2026 (Seller Central GABBX6GZPA8MSZGW): every standard-size, apparel, bulky and extra-large / oversize row of both
+ *   years matches, except 2027 large oversize (fixed: $37.96 / $38.74 + $0.72 per lb above 71 lb); so do the 3.5% fuel surcharge (from
+ *   17 Apr 2026) and the 2027 Low-Price exceptions (GMUTB89XM7AATPR3). The 17 Feb 2027 small and medium oversize rates are their own
+ *   card. The size limits are not on that page (it points to "Product size tiers"), so the cards stay `verified: false`.
+ * - AU: sell.amazon.com.au/pricing (fetched 23 Dec 2026), after the 10 Jun 2026 reduction. Every row that changes on 1 Feb 2027 was read
+ *   with its old value on Seller Central G4UU2ZQNHJNKAG5Y, and all match; its column headings confirm auColumn (the fifth column, $20 and
+ *   above, equals the fourth in every row). The 1 Feb 2027 rows are their own card; the 2.2% surcharge from 1 Jan 2027 is from that page.
  * Not modelled: holiday peak rates (15 Oct - 14 Jan: a peak fee cancels out of the fee claim, both sides being priced on the same card),
- * dangerous goods, the 2027 flat-product and overhang handling fees, the 2026 overmax surcharge, the AU weight-band changes of 1 Feb 2027.
+ * dangerous goods (the fees report has no hazmat flag), the 2027 flat-product and overhang handling fees, the 2026 overmax surcharge.
  */
 
 /** A weight band: up to `upTo` (inclusive), in the card's weight unit (lb for the US, g for AU). */
