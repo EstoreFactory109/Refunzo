@@ -250,6 +250,18 @@ describe.skipIf(!TEST_MYSQL_URL)('Backend importers (real MySQL)', () => {
       expect((await raw('SELECT ReasonCode r FROM BackendDamagedInventory WHERE IsActive = 1')).map((r) => r.r)).toEqual(['K']); // the case stays
     });
 
+    it('a misplaced / damaged row an earlier import stored goes once Amazon reconciles its line (found or paid), unless it has a case', async () => {
+      await seedItem();
+      await k.repos.backendDamagedInventory.storeTabularData(tsv(hdr, row({ r: 'M', u: '1', ref: 'm1' }), row({ r: 'M', u: '1', ref: 'm2' }), row({ r: 'M', u: '2', ref: 'm3' }),
+        row({ r: 'E', u: '2', ref: 'e1', disp: 'SELLABLE' }), row({ r: 'E', u: '1', ref: 'e2', disp: 'SELLABLE' })), token());
+      await raw("UPDATE BackendMissingInventory SET CaseId = 'CASE-2' WHERE ReferenceId = 'm2'");
+      // a day later: Amazon paid m1, m2 and e1 (reconciled 0 left), found units cancel m3; e2 is still open
+      await k.repos.backendDamagedInventory.storeTabularData(tsv(hdr, row({ r: 'M', u: '0', ref: 'm1' }), row({ r: 'M', u: '0', ref: 'm2' }), row({ r: 'M', u: '2', ref: 'm3' }),
+        row({ r: 'F', u: '2', ref: 'found' }), row({ r: 'E', u: '0', ref: 'e1', disp: 'SELLABLE' }), row({ r: 'E', u: '1', ref: 'e2', disp: 'SELLABLE' })), token());
+      expect((await raw('SELECT ReferenceId r FROM BackendMissingInventory WHERE IsActive = 1')).map((x) => x.r)).toEqual(['m2']); // the case stays
+      expect((await raw('SELECT ReferenceId r FROM BackendDamagedInventory WHERE IsActive = 1')).map((x) => x.r)).toEqual(['e2']);
+    });
+
     it('Receipts lines date the inbound shipments: each shipment\'s EventDate is its first receipt', async () => {
       await k.repos.backendShipments.insert(newBackendShipments({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, shipmentId: 'FBA1' }), P);
       const hdrE = [...hdr, q('Event Type')];
@@ -501,19 +513,50 @@ describe.skipIf(!TEST_MYSQL_URL)('Backend importers (real MySQL)', () => {
   });
 
   describe('BackendShipments: what Amazon already paid', () => {
-    it('Lost_Inbound / Damaged_Inbound payments (less reversals) matched by shipment id come off the claim, never below 0', async () => {
+    const ship = (shipmentId: string, over = {}) => newAllShipments({ id: uid(), personId: P, personTokenId: TOK, region: 'USA', shipmentId, shipmentName: 'N-' + shipmentId, ...over });
+    const sitem = (shipmentId: string, fn: string, shipped: number, received: number) => newShipmentItems({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, shipmentId, sellerSKU: 'sku-' + fn, fulfillmentNetworkSKU: fn, quantityShipped: shipped, quantityReceived: received });
+    const claim = (shipmentId: string, eventDate: string | null, over = {}) => newBackendShipments({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, shipmentId,
+      eventDate: eventDate ? new Date(eventDate) : null, ...over });
+    const h = ['approval-date', 'reimbursement-id', 'case-id', 'amazon-order-id', 'reason', 'fnsku', 'quantity-reimbursed-total', 'amount-total', 'currency-unit', 'original-reimbursement-type'];
+
+    it('paid units come off the claim: matched by shipment id, else case id, else product to the latest earlier shipment short of it', async () => {
+      await k.repos.allShipments.insertRange([ship('S1'), ship('S2'), ship('S3'), ship('S4')], P);
+      await k.repos.shipmentItems.insertRange([sitem('S1', 'f1', 12, 0), sitem('S1', 'f2', 36, 37), sitem('S2', 'f1', 10, 6), sitem('S3', 'f3', 5, 0), sitem('S4', 'f4', 4, 0)], P);
+      await k.repos.backendShipmentItems.insertRange([item({ fnSKU: 'f1', asin: 'A1' }), item({ fnSKU: 'f3', asin: 'A3' }), item({ fnSKU: 'f4', asin: 'A4' })], P);
+      await cost(15, { sku: 'sku-f1', fnSku: 'f1', asin: 'A1' });
+      await cost(10, { sku: 'sku-f3', fnSku: 'f3', asin: 'A3' });
       await k.repos.backendShipments.insertRange([
-        newBackendShipments({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, shipmentId: 'FBA1', grossAmount: 100, expectedAmount: 100 }),
-        newBackendShipments({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, shipmentId: 'FBA2', grossAmount: 30, expectedAmount: 30 }),
-        newBackendShipments({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, shipmentId: 'FBA3', grossAmount: null, expectedAmount: null }),
+        claim('S1', '2026-05-07', { grossAmount: 180, expectedAmount: 180 }), claim('S2', '2026-02-01', { grossAmount: 60, expectedAmount: 60 }),
+        claim('S3', '2026-03-01', { grossAmount: 50, expectedAmount: 50, caseId: 'C-3' }), claim('S4', '2026-03-01', { grossAmount: null, expectedAmount: null }),
       ], P);
-      const h = ['reason', 'amazon-order-id', 'amount-total', 'currency-unit', 'original-reimbursement-type'];
+      // as in Amazon's real report: no shipment id on Lost_Inbound rows (12 x f1 on 19 June is S1's shortage, not the older S2's)
       const n = await k.repos.backendShipments.storeInboundReimbursements(tsv(h,
-        ['Lost_Inbound', 'FBA1', '40', 'USD', ''], ['Damaged_Inbound', 'FBA1', '10', 'USD', ''], ['Reimbursement_Reversal', 'FBA1', '-5', 'USD', 'Lost_Inbound'],
-        ['Lost_Inbound', 'FBA2', '50', 'USD', ''], ['Lost_Inbound', 'FBA3', '5', 'USD', ''], ['Lost_Warehouse', 'FBA2', '99', 'USD', ''], ['Lost_Inbound', 'FBA1', '99', 'EUR', '']), token());
+        ['2026-06-19T00:00:00+00:00', 'r1', 'C-9', '', 'Lost_Inbound', 'f1', '12', '178.68', 'USD', ''],
+        ['2026-04-01T00:00:00+00:00', 'r2', 'C-3', '', 'Damaged_Inbound', 'f3', '2', '18', 'USD', ''], // by case id
+        ['2026-04-02T00:00:00+00:00', 'r3', '', 'S4', 'Lost_Inbound', 'f4', '4', '40', 'USD', ''], // by shipment id
+        ['2026-04-03T00:00:00+00:00', 'r4', '', '', 'Reimbursement_Reversal', 'f4', '-1', '-10', 'USD', 'Lost_Inbound'],
+        ['2026-01-10T00:00:00+00:00', 'r5', '', '', 'Lost_Inbound', 'f1', '1', '15', 'USD', ''], // before every shipment of f1: matches none
+        ['2026-06-20T00:00:00+00:00', 'r6', '', '', 'Lost_Warehouse', 'f1', '3', '45', 'USD', ''], ['2026-06-21T00:00:00+00:00', 'r7', '', '', 'Lost_Inbound', 'f1', '3', '45', 'EUR', '']), token());
       expect(n).toBe(3);
-      expect(await raw('SELECT ShipmentId s, AmazonPaidAmount p, ExpectedAmount e FROM BackendShipments ORDER BY ShipmentId')).toEqual([
-        { s: 'FBA1', p: 45, e: 55 }, { s: 'FBA2', p: 50, e: 0 }, { s: 'FBA3', p: 5, e: null }]);
+      expect(await raw('SELECT ShipmentId s, AmazonPaidUnits u, AmazonPaidAmount p, ExpectedAmount e FROM BackendShipments ORDER BY ShipmentId')).toEqual([
+        { s: 'S1', u: 12, p: 178.68, e: 0 }, // fully paid: nothing left to claim (the $0.42 a unit below cost is the underpaid claim's business)
+        { s: 'S2', u: null, p: null, e: 60 }, // untouched
+        { s: 'S3', u: 2, p: 18, e: 30 }, // 3 of 5 units left at cost 10
+        { s: 'S4', u: 3, p: 30, e: null }, // 1 unit left, no cost: Amazon's estimate
+      ]);
+    });
+
+    it('the import keeps a paid shipment\'s netted value, and a shipment with nothing paid keeps its full value', async () => {
+      await k.repos.allShipments.insertRange([ship('S1')], P);
+      await k.repos.shipmentItems.insertRange([sitem('S1', 'f1', 12, 0)], P);
+      await k.repos.backendShipmentItems.insert(item({ fnSKU: 'f1' }), P);
+      await cost(15, { sku: 'sku-f1', fnSku: 'f1', asin: 'ASIN-A' });
+      await k.repos.backendShipments.processBackendShipmentsOnImport(token());
+      expect((await raw('SELECT ExpectedAmount e FROM BackendShipments'))[0].e).toBe(180);
+      await k.repos.backendShipments.storeInboundReimbursements(tsv(h, ['2026-06-19T00:00:00+00:00', 'r1', '', '', 'Lost_Inbound', 'f1', '4', '60', 'USD', '']), token());
+      expect((await raw('SELECT ExpectedAmount e FROM BackendShipments'))[0].e).toBe(120);
+      await k.repos.backendShipments.processBackendShipmentsOnImport(token());
+      expect(await raw('SELECT GrossAmount g, ExpectedAmount e, AmazonPaidUnits u FROM BackendShipments')).toEqual([{ g: 180, e: 120, u: 4 }]);
     });
   });
 

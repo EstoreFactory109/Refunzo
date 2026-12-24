@@ -5,8 +5,9 @@
 --     disposals that match one of the seller's own removal or disposal orders, read from GET_FBA_FULFILLMENT_REMOVAL_ORDER_DETAIL_DATA.
 --     The same rows feed the removal-order claims (units requested, never shipped, cancelled or disposed).
 --   * An inbound claim must subtract what Amazon already reimbursed for that shipment (Lost_Inbound / Damaged_Inbound rows of the
---     reimbursements report, matched by shipment id). GrossAmount is the value of the missing units before that; ExpectedAmount is
---     GrossAmount - AmazonPaidAmount (never below 0).
+--     reimbursements report). Amazon leaves the shipment id out of those rows, so a payment is matched by shipment id, else by case id,
+--     else by product (FNSKU) to the latest shipment short of it. GrossAmount is the value of the missing units before that;
+--     AmazonPaidUnits / AmazonPaidAmount are the units and money Amazon paid; ExpectedAmount values the units still unpaid.
 --
 -- How to run: once, by hand, on the production database, BEFORE deploying the code that uses it (the same way as 016, 017):
 --   docker run --rm -i --env-file .env.production mysql:8.0 sh -c 'MYSQL_PWD="$DB_PASSWORD" exec mysql -h"$DB_HOST" -P"${DB_PORT:-3306}" -u"$DB_USER" "$DB_NAME"' < 018_removal_orders_inbound_paid.sql
@@ -45,4 +46,5 @@ PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
 
 ALTER TABLE `BackendShipments`
   ADD COLUMN `GrossAmount` DOUBLE NULL,
-  ADD COLUMN `AmazonPaidAmount` DOUBLE NULL;
+  ADD COLUMN `AmazonPaidAmount` DOUBLE NULL,
+  ADD COLUMN `AmazonPaidUnits` DOUBLE NULL;

@@ -31,6 +31,7 @@ export class BackendMissingInventoryRepository extends CommonRepository<BackendM
   getEntities(where: (e: BackendMissingInventory) => boolean, prefilter?: SQL) { return this.get(where, prefilter); }
   updateEntities(entities: BackendMissingInventory[], personId: string) { return this.updateRange(entities, personId); }
   insertEntities(entities: BackendMissingInventory[], personId: string) { return this.insertRange(entities, personId); }
+  deleteEntity(entity: BackendMissingInventory, personId: string) { return this.delete(entity, personId); }
   activeByPersonAsins(personId: string, asins: string[]): Promise<BackendMissingInventory[]> {
     return this.get((a) => a.isActive === true && guidEq(a.personId, personId), and(eq(backendMissingInventory.personId, personId.toLowerCase()), inArray(backendMissingInventory.asin, asins)));
   }

@@ -4,7 +4,7 @@ import { dotnetTrim, isNullOrWhiteSpace, listAt, splitString } from '../common/d
 import { reportCountryToCurrency } from '../common/countryCurrency.js';
 import { dateTimeOffsetParseKeepWallClock, tryParseInt } from '../common/dotnetParse.js';
 import { CommonRepository } from '../db/commonRepository.js';
-import { backendDamagedInventory, backendDisposedInventory } from '../db/schema/tables.js';
+import { backendDamagedInventory, backendDisposedInventory, backendMissingInventory } from '../db/schema/tables.js';
 import { tableMeta } from '../db/schema/meta.js';
 import {
   newBackendDamagedInventory, newBackendDisposedInventory, newBackendMissingInventory,
@@ -34,7 +34,9 @@ export class BackendDamagedInventoryRepository extends CommonRepository<BackendD
    * Every claim is valued at the seller's cost (claims/valuation.ts); 6, 7 and U at a reduced share of it. EventDate is the line's date.
    * Receipts lines date the inbound shipments: a shipment's EventDate is its first receipt (the inbound claim window counts from it).
    * A line hitting a row already updated by an earlier line of the same file is skipped (first line wins) in all three tables (fix #8).
-   * Rows an earlier import stored that the rules above no longer claim (H / K, unsellable disposals, the seller's own disposals) are removed
+   * Misplaced / damaged rows an earlier import stored whose line Amazon has since reconciled (found or paid), or whose misplaced units found units
+ * cancelled, are removed when they have no case (removeSettled).
+ * Rows an earlier import stored that the rules above no longer claim (H / K, unsellable disposals, the seller's own disposals) are removed
    * when they have no case.
    * PARITY-QUIRK(48): see stripQuoted for the cell clean-up. An unknown Country throws and aborts the whole import (no partial writes).
    */
@@ -58,6 +60,8 @@ export class BackendDamagedInventoryRepository extends CommonRepository<BackendD
     type Line = { kind: 'disposed' | 'missing' | 'damaged'; asin: string; fnSku: string; reference: string; date: Date; reason: string; disposition: string; qty: number; currency: string };
     const byAsin = new Map<string, Line[]>(); // in file order per ASIN; a row only ever matches lines of its own ASIN
     const foundByFnSku = new Map<string, number>(); // unreconciled found units (F, N) per FNSKU
+    // misplaced / damaged lines Amazon has reconciled (found, or reimbursed): a row an earlier import stored for one of them is settled
+    const settled = { missing: new Set<string>(), damaged: new Set<string>() };
     const firstReceipt = new Map<string, Date>(); // shipment id -> its first Receipts line
     for (let count = 1; count < tabLines.length; count++) {
       const tabData = splitString(tabLines[count]!, '\t');
@@ -87,6 +91,14 @@ export class BackendDamagedInventoryRepository extends CommonRepository<BackendD
         if (quantity < 0) quantity = quantity * -1;
         if (sellerOrder(fnSku, reference, date)) continue; // the seller's own disposal: not claimable
         kind = 'disposed';
+      } else if ((reason === 'M' || reason === '5') && unrecQuant <= 0) {
+        const key = keyOf(fnSku, asin, reference);
+        if (key && reportCountryToCurrency(country) === tokCurrency) settled.missing.add(key);
+        continue;
+      } else if (isDamageCode(reason) && unrecQuant <= 0) {
+        const key = keyOf(fnSku, asin, reference);
+        if (key && reportCountryToCurrency(country) === tokCurrency) settled.damaged.add(key);
+        continue;
       } else if ((reason === 'M' || reason === '5') && unrecQuant > 0) {
         kind = 'missing';
         quantity = unrecQuant;
@@ -140,6 +152,10 @@ export class BackendDamagedInventoryRepository extends CommonRepository<BackendD
 
       for (const asin of batch) for (const l of byAsin.get(asin)!) {
         const existing = existingBy[l.kind].get(keyOf(l.fnSku, l.asin, l.reference)!);
+        if (existing && l.kind === 'missing' && l.qty <= 0) { // found units cancelled it: settled like a reconciled line
+          settled.missing.add(keyOf(l.fnSku, l.asin, l.reference)!);
+          continue;
+        }
         if (existing) {
           const id = `${l.kind}:${existing.id.toLowerCase()}`;
           if (updated.has(id)) continue;
@@ -171,8 +187,28 @@ export class BackendDamagedInventoryRepository extends CommonRepository<BackendD
       await this.repos.backendMissingInventory.updateEntities(updates.missing, token.personId);
     }
 
+    await this.removeSettled(token, settled);
     await this.removeNoLongerClaimable(token, sellerOrder);
     await this.repos.backendShipments.setFirstReceipts(token, firstReceipt);
+  }
+
+  /**
+   * Soft-deletes the token's misplaced / damaged rows without a case whose ledger line Amazon has since reconciled (found the units or paid for
+   * them). The import only reads unreconciled lines, so before this such a row stayed an open claim with the value it was first given (BAR-U-EAT,
+   * Dec 2026: 5 misplaced units Amazon had paid for on 11 and 13 December were still claimed). A row with a case stays: it is being worked on.
+   */
+  private async removeSettled(token: PersonTokens, settled: { missing: Set<string>; damaged: Set<string> }): Promise<void> {
+    const tokenId = token.id.toLowerCase();
+    const hit = (a: { fnSKU: string | null; asin: string | null; referenceId: string | null; caseId: string | null }, keys: Set<string>) =>
+      isNullOrWhiteSpace(a.caseId) && keys.has(keyOf(a.fnSKU, a.asin, a.referenceId) ?? '');
+    if (settled.damaged.size > 0) {
+      for (const row of await this.get((a) => a.isActive === true && guidEq(a.personTokenId, token.id) && hit(a, settled.damaged),
+        and(eq(backendDamagedInventory.personTokenId, tokenId), eq(backendDamagedInventory.isActive, true)))) await this.delete(row, token.personId);
+    }
+    if (settled.missing.size > 0) {
+      for (const row of await this.repos.backendMissingInventory.getEntities((a) => a.isActive === true && guidEq(a.personTokenId, token.id) && hit(a, settled.missing),
+        and(eq(backendMissingInventory.personTokenId, tokenId), eq(backendMissingInventory.isActive, true)))) await this.repos.backendMissingInventory.deleteEntity(row, token.personId);
+    }
   }
 
   /** Soft-deletes the token's rows without a case that the current rules do not claim: damaged H / K, disposals that are not sellable or are the seller's own. */

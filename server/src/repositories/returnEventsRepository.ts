@@ -190,6 +190,30 @@ export function parseOrderReimbursements(text: string): ReturnEvent[] {
   return out;
 }
 
+/**
+ * Gives an order's returned and reimbursed units to its refunded SKUs: same SKU first, then what is left to the other SKUs (in the given order),
+ * never more than a SKU's refunded units in all. A reversal (negative quantity) only lowers what there is to give.
+ */
+export function allocateSettled(lines: OrderReturnTotals[], events: { type: 'return' | 'reimbursement'; sku: string; qty: number }[]): void {
+  const room = (l: OrderReturnTotals) => Math.max(0, l.refunded - l.returned - l.reimbursed);
+  const give = (l: OrderReturnTotals, type: 'return' | 'reimbursement', qty: number) => {
+    const n = Math.min(qty, room(l));
+    if (type === 'return') l.returned += n; else l.reimbursed += n;
+    return qty - n;
+  };
+  const left = { return: 0, reimbursement: 0 };
+  for (const type of ['return', 'reimbursement'] as const) {
+    const bySku = new Map<string, number>();
+    for (const e of events) if (e.type === type) bySku.set(e.sku, (bySku.get(e.sku) ?? 0) + e.qty);
+    for (const [sku, qty] of bySku) {
+      if (qty <= 0) continue;
+      const own = lines.find((l) => l.sku === sku);
+      left[type] += own ? give(own, type, qty) : qty;
+    }
+  }
+  for (const type of ['return', 'reimbursement'] as const) for (const l of lines) if (left[type] > 0) left[type] = give(l, type, left[type]);
+}
+
 /** Per customer order and SKU, the totals the returns claim compares. */
 export interface OrderReturnTotals {
   orderId: string; sku: string; fnSku: string | null; asin: string | null;
@@ -240,27 +264,54 @@ export class ReturnEventsRepository {
     return new Map(rows.map((r) => [String(r.SKU), round2(dbNum(r.Credited))]));
   }
 
-  /** The totals per order and SKU for the orders refunded between `from` and `to` (first refund day). */
+  /**
+   * The totals per order and SKU for the orders refunded between `from` and `to` (first refund day).
+   * Returns and reimbursements are matched to the refund by ORDER: Amazon's reports often name another SKU for the same product than the
+   * refund does (BAR-U-EAT, Dec 2026: refund "BUE-1018 FBA", reimbursement "BUE-1018"; one reimbursement even "2B-3KII-5VV4"), so a match on
+   * order and SKU missed payments Amazon had made and claimed them again. Units of the same SKU are given to that SKU first; what is left of
+   * the order's returns and reimbursements then goes to its other refunded SKUs, in SKU order, never more than a SKU's refunded units.
+   */
   async refundedOrders(personTokenId: string, from: Date, to: Date): Promise<OrderReturnTotals[]> {
     const tok = personTokenId.toLowerCase();
-    const rows = await rawRows<Record<string, unknown>>(this.deps.db, sql`
-      SELECT e.OrderId, e.SKU, MAX(e.FnSKU) AS FnSKU, MAX(e.ASIN) AS ASIN,
-        SUM(CASE WHEN e.EventType = 'refund' THEN e.Quantity ELSE 0 END) AS Refunded,
-        SUM(CASE WHEN e.EventType = 'refund' THEN COALESCE(e.Amount, 0) ELSE 0 END) AS RefundAmount,
-        MAX(CASE WHEN e.EventType = 'refund' THEN e.Currency END) AS Currency,
-        MIN(CASE WHEN e.EventType = 'refund' THEN e.EventDate END) AS FirstRefund,
-        SUM(CASE WHEN e.EventType = 'return' THEN e.Quantity ELSE 0 END) AS Returned,
-        SUM(CASE WHEN e.EventType = 'reimbursement' THEN e.Quantity ELSE 0 END) AS Reimbursed
+    const refunds = await rawRows<Record<string, unknown>>(this.deps.db, sql`
+      SELECT e.OrderId, e.SKU, MAX(e.FnSKU) AS FnSKU, MAX(e.ASIN) AS ASIN, SUM(e.Quantity) AS Refunded, SUM(COALESCE(e.Amount, 0)) AS RefundAmount,
+        MAX(e.Currency) AS Currency, MIN(e.EventDate) AS FirstRefund
       FROM ReturnEvents e
-      WHERE e.PersonTokenId = ${tok} AND (e.OrderId, e.SKU) IN (
-        SELECT r.OrderId, r.SKU FROM ReturnEvents r WHERE r.PersonTokenId = ${tok} AND r.EventType = 'refund' GROUP BY r.OrderId, r.SKU
-        HAVING MIN(r.EventDate) >= ${from} AND MIN(r.EventDate) < ${to})
+      WHERE e.PersonTokenId = ${tok} AND e.EventType = 'refund'
       GROUP BY e.OrderId, e.SKU
+      HAVING MIN(e.EventDate) >= ${from} AND MIN(e.EventDate) < ${to}
       ORDER BY e.OrderId, e.SKU`);
-    return rows.map((r) => ({
+    if (refunds.length === 0) return [];
+    const orders = [...new Set(refunds.map((r) => String(r.OrderId)))];
+    const settled = new Map<string, { type: 'return' | 'reimbursement'; sku: string; qty: number; fnSku: string | null; asin: string | null }[]>();
+    for (let i = 0; i < orders.length; i += 500) {
+      const ids = sql.join(orders.slice(i, i + 500).map((o) => sql`${o}`), sql`, `);
+      for (const r of await rawRows<Record<string, unknown>>(this.deps.db, sql`
+        SELECT e.OrderId, e.EventType, e.SKU, SUM(e.Quantity) AS Qty, MAX(e.FnSKU) AS FnSKU, MAX(e.ASIN) AS ASIN FROM ReturnEvents e
+        WHERE e.PersonTokenId = ${tok} AND e.EventType IN ('return', 'reimbursement') AND e.OrderId IN (${ids})
+        GROUP BY e.OrderId, e.EventType, e.SKU`)) {
+        const list = settled.get(String(r.OrderId)) ?? settled.set(String(r.OrderId), []).get(String(r.OrderId))!;
+        list.push({ type: r.EventType as 'return' | 'reimbursement', sku: String(r.SKU ?? ''), qty: dbNum(r.Qty),
+          fnSku: r.FnSKU === null ? null : String(r.FnSKU), asin: r.ASIN === null ? null : String(r.ASIN) });
+      }
+    }
+    const out: OrderReturnTotals[] = refunds.map((r) => ({
       orderId: String(r.OrderId), sku: String(r.SKU), fnSku: r.FnSKU === null ? null : String(r.FnSKU), asin: r.ASIN === null ? null : String(r.ASIN),
       refunded: dbNum(r.Refunded), refundAmount: dbNum(r.RefundAmount), currency: r.Currency === null ? null : String(r.Currency),
-      firstRefund: r.FirstRefund === null ? null : dbDate(r.FirstRefund), returned: dbNum(r.Returned), reimbursed: dbNum(r.Reimbursed),
+      firstRefund: r.FirstRefund === null ? null : dbDate(r.FirstRefund), returned: 0, reimbursed: 0,
     }));
+    for (const order of orders) {
+      const lines = out.filter((o) => o.orderId === order);
+      const events = settled.get(order) ?? [];
+      allocateSettled(lines, events);
+      // the refund carries no FNSKU / ASIN: take them from the order's returns and reimbursements (same SKU, else the order's only SKU)
+      for (const l of lines) {
+        const from = events.find((e) => e.sku === l.sku && e.fnSku) ?? (lines.length === 1 ? events.find((e) => e.fnSku) : undefined);
+        if (l.fnSku === null && from) l.fnSku = from.fnSku;
+        if (l.asin === null && from) l.asin = from.asin;
+      }
+    }
+    return out;
   }
+
 }

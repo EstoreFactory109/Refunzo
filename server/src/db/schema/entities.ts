@@ -618,6 +618,7 @@ export interface BackendShipments {
   unitValue: number | null;
   grossAmount: number | null;
   amazonPaidAmount: number | null;
+  amazonPaidUnits: number | null;
 }
 /** new BackendShipments() with the C# property initialisers / default(T) values. */
 export function newBackendShipments(init: Partial<BackendShipments> = {}): BackendShipments {
@@ -652,6 +653,7 @@ export function newBackendShipments(init: Partial<BackendShipments> = {}): Backe
     unitValue: null,
     grossAmount: null,
     amazonPaidAmount: null,
+    amazonPaidUnits: null,
     ...init,
   };
 }

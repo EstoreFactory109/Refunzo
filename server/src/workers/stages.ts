@@ -314,7 +314,9 @@ export function dependenciesMet(task: FetchTask, sellerTasks: FetchTask[]): bool
   // the totals go into FeeProtector rows, which the FEES import creates; shadow compares with what the per-product step stored, so after it
   if (s === 'salesTotals') return allFinished(sellerTasks, ['salesSync', 'requestReport:ORDERS', 'collectReport:ORDERS', 'sharedOrders', 'requestReport:FEES', 'collectReport:FEES', 'unitsSold']);
   // lost / underpaid / damaged imports value units with BackendShipmentItems.ReimbursementPerUnit, which the FEES import writes (the old pipeline ran fees first)
-  if (s === 'collectReport:LEDGER_SUMMARY' || s === 'collectReport:FBA_REIMB') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES']);
+  if (s === 'collectReport:LEDGER_SUMMARY') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES']);
+  // ...and inbound payments are matched to shipments by date, which the ledger detail's first receipts give (QUIRKS #62)
+  if (s === 'collectReport:FBA_REIMB') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES', 'requestReport:LEDGER_DETAIL', 'collectReport:LEDGER_DETAIL']);
   // ...and the ledger detail also needs the seller's removal orders (its own disposals are not claimed); REMOVAL_ORDERS was requested first
   if (s === 'collectReport:LEDGER_DETAIL') return allFinished(sellerTasks, ['requestReport:FEES', 'collectReport:FEES', 'requestReport:REMOVAL_ORDERS', 'collectReport:REMOVAL_ORDERS']);
   if (s === 'lostCleanup') return allFinished(sellerTasks, ['requestReport:LEDGER_SUMMARY', 'collectReport:LEDGER_SUMMARY', 'requestReport:FBA_REIMB', 'collectReport:FBA_REIMB']);

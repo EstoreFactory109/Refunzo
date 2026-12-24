@@ -303,6 +303,7 @@ export const backendShipments = mysqlTable("BackendShipments", {
   unitValue: double("UnitValue"),
   grossAmount: double("GrossAmount"),
   amazonPaidAmount: double("AmazonPaidAmount"),
+  amazonPaidUnits: double("AmazonPaidUnits"),
 });
 
 export const backendUnderpaid = mysqlTable("BackendUnderpaid", {

@@ -129,6 +129,20 @@ describe.skipIf(!TEST_MYSQL_URL)('BackendOtherClaims detectors (real MySQL)', ()
     expect((await claims()).filter((c) => c.a === 1).map((c) => [c.o, c.c])).toEqual([['o-4', 'C-9']]);
   });
 
+  it('returns: a return or reimbursement under another SKU of the same order still settles the refund (Amazon\'s reports name other SKUs)', async () => {
+    await k.repos.returnEvents.store([
+      { ...ev('refund', 'o-1', '2025-12-20', 1, 28), sku: 'BUE-1018 FBA' }, { ...ev('reimbursement', 'o-1', '2026-01-05', 1), sku: 'BUE-1018' }, // paid under another SKU
+      { ...ev('refund', 'o-2', '2025-12-20', 1, 28), sku: 'BUE-1016 FBA' }, { ...ev('reimbursement', 'o-2', '2026-01-05', 1), sku: '2B-3KII-5VV4' },
+      { ...ev('refund', 'o-3', '2025-12-20', 1, 10), sku: 'a' }, { ...ev('refund', 'o-3', '2025-12-20', 1, 20), sku: 'b' }, { ...ev('return', 'o-3', '2026-01-02', 1), sku: 'b' },
+      { ...ev('refund', 'o-4', '2025-12-20', 2, 40), sku: 'c' }, { ...ev('reimbursement', 'o-4', '2026-01-05', 1), sku: 'other' }, // 1 of 2 paid
+    ], token());
+    await k.repos.backendOtherClaims.detectReturns(token());
+    expect(await raw('SELECT OrderId o, SKU s, Units u FROM BackendOtherClaims WHERE IsActive = 1 ORDER BY OrderId, SKU')).toEqual([
+      { o: 'o-3', s: 'a', u: 1 }, // the return was of SKU b: a is still owed
+      { o: 'o-4', s: 'c', u: 1 },
+    ]);
+  });
+
   it('returns: valued as Amazon pays them, the refund less referral (in the refund amount) less the fulfillment fee from the fees report', async () => {
     await k.repos.feeProtector.insertRange([newFeeProtector({ id: uid(), personId: P, personTokenId: TOK, region: 'USA', sku: 'sku-a', fnSKU: 'FN1', asin: 'A1', feeProtectorType: 'Amazon', category: 'Other', longest: 6, median: 6, shortest: 2, dimensionUnits: 'inches', weight: 1.5, weightUnits: 'pounds', fees: 11.6, feesCurrency: 'USD', fulfillmentFee: 5.61, unitsSold: 0, moneyLost: 0 })], P);
     await k.repos.returnEvents.store([ev('refund', 'o-1', '2025-12-20', 1, 33.96), { ...ev('refund', 'o-2', '2025-12-20', 2, 40), sku: 'sku-b' }], token());
