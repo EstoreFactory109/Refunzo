@@ -155,7 +155,7 @@ export default function ProductCosts() {
 
   return (
     <>
-      <PageHeader title="Product costs" subtitle="What each product costs you to make or buy. Amazon pays lost and damaged units at this cost." />
+      <PageHeader title="Product costs" subtitle="Your sourcing cost per unit. Amazon pays lost and damaged units at this cost." />
       <SegmentedTabs idPrefix="costs" ariaLabel="Product costs sections" value={tab} onChange={(k) => setTab(k as 'costs' | 'bulk-upload')}
         tabs={[{ key: 'costs', label: 'Product costs' }, { key: 'bulk-upload', label: 'Bulk Upload' }]} />
       <ErrorBanner message={error} />
@@ -164,10 +164,16 @@ export default function ProductCosts() {
       <TabPanel idPrefix="costs" tab="costs" value={tab} keepMounted>
         <Notice tone="info" static className="ui-fee-help">
           Since 31 March 2025 Amazon reimburses units lost or damaged in its warehouses, in inbound shipments, disposed in error or missing at your
-          <b> manufacturing cost</b>, not the sale price. Enter the cost per unit of each product so your claims show the right amount. A product
-          without a cost is claimed at <b>Amazon&apos;s estimate</b>, which Refunzo cannot know, so it shows no amount.
+          <b> sourcing cost</b> (what the unit cost you, without shipping, handling or customs), not the sale price. Enter it for each product so
+          your claims show the right amount. It is the same number as Amazon&apos;s <b>Manage Your Sourcing Cost</b> page in Seller Central.
           {rows.length > 0 && <> You have entered a cost for <b>{withCost}</b> of <b>{rows.length}</b> products.</>}
         </Notice>
+        {rows.length > withCost && (
+          <Notice tone="warning" static className="mb-2">
+            <b>{rows.length - withCost}</b> product{rows.length - withCost === 1 ? ' has' : 's have'} no sourcing cost. Amazon pays its own estimate for
+            {rows.length - withCost === 1 ? ' it' : ' them'}, so the expected payout of {rows.length - withCost === 1 ? 'its' : 'their'} claims is unknown and shows no amount.
+          </Notice>
+        )}
         {saved && <Notice tone="success" className="mb-2">{saved}</Notice>}
         <DataGrid columns={columns} data={rows} rowKey={keyOf} defaultPageSize={25}
           toolbar={(

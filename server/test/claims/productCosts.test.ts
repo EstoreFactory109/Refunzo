@@ -21,7 +21,7 @@ describe('what a unit of a claim is worth (pure)', () => {
     expect(claimAmount(null, preOrderValue(5))).toBeNull();
     const row = applyValuation(newBackendLostInventory(), 4, preOrderValue(2.5));
     expect([row.unitValue, row.valuationBasis, row.expectedAmount]).toEqual([2.5, 'cost', 10]);
-    expect(valuationLabel('amazon_estimate')).toBe("Amazon's estimate");
+    expect(valuationLabel('amazon_estimate')).toBe("No sourcing cost: Amazon's estimate");
     expect(valuationLabel(null)).toBe('');
   });
   it('a typed cost: a number of 0 or more (currency sign and thousands commas allowed); blank is no cost; anything else is refused', () => {

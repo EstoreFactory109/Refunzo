@@ -24,6 +24,7 @@ describe('Product costs page', () => {
     expect(screen.getByLabelText('Cost of sku-1')).toHaveValue(4.5);
     expect(screen.getByLabelText('Cost of sku-2')).toHaveAttribute('placeholder', "Amazon's estimate");
     expect(screen.getByText(/You have entered a cost for/)).toHaveTextContent('1 of 2 products');
+    expect(screen.getByText(/has no sourcing cost/)).toHaveTextContent('1 product has no sourcing cost. Amazon pays its own estimate for it');
     fireEvent.change(screen.getByLabelText('Cost of sku-2'), { target: { value: '3.2' } });
     fireEvent.click(screen.getByRole('button', { name: /Save 1 change/ }));
     await waitFor(() => expect(calls.some((c) => c.url === 'costs/save')).toBe(true));

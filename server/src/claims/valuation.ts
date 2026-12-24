@@ -4,7 +4,7 @@ import { sql, type SQL } from 'drizzle-orm';
  * What one unit of a claim is worth.
  *
  * Since 31 March 2025 Amazon pays units lost or damaged BEFORE a customer order (inbound, warehouse lost / damaged / missing, disposed in
- * error, removal orders) at the seller's manufacturing cost, which the seller enters on the Product costs page (ProductCostsRepository).
+ * error, removal orders) at the seller's sourcing cost (Amazon's word since 2025, was "manufacturing cost"), which the seller enters on the Product costs page (ProductCostsRepository).
  * Without a cost Amazon uses its own estimate, which Refunzo cannot know: such a claim carries no amount (basis 'amazon_estimate').
  * Units lost AFTER a customer order (customer returns) are still paid at the sale price minus fees.
  * Units that were already unsellable when Amazon damaged them are paid a reduced value (UNSELLABLE_FACTOR).
@@ -66,7 +66,7 @@ export function applyValuation<T extends { unitValue: number | null; valuationBa
 
 /** The words the lists show for a basis. */
 export const VALUATION_LABEL: Record<ValuationBasis, string> = {
-  cost: 'Your cost', partial_cost: 'Your cost (some products have none)', reduced_cost: 'Reduced cost (unsellable)', amazon_estimate: "Amazon's estimate", sale_price: 'Sale price - fees', refund: 'Refund amount',
+  cost: 'Your cost', partial_cost: 'Your cost (some products have none)', reduced_cost: 'Reduced cost (unsellable)', amazon_estimate: "No sourcing cost: Amazon's estimate", sale_price: 'Sale price - fees', refund: 'Refund amount',
   fee: 'Fee charged in excess',
 };
 export const valuationLabel = (b: string | null | undefined): string => (b && Object.hasOwn(VALUATION_LABEL, b) ? VALUATION_LABEL[b as ValuationBasis] : '');
