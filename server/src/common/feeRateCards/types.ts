@@ -2,11 +2,15 @@
  * FBA fulfillment fee rate cards (Phase 4 of the 2026 reimbursement review). Each card is one Amazon fee schedule with the day it took effect;
  * fulfillmentFee() (index.ts) picks the card in force on a day and prices one item from its packaged sides and weight.
  *
- * Sources (no Seller Central page could be opened, so every card is `verified: false` until checked there):
- * - US 2026 and 2027: the non-peak rate cards as copied by GOAT Consulting (9 Nov 2026) and AMZ Prep (26 Nov 2026), which agree on every value.
- * - AU: sell.amazon.com.au/pricing (fetched 23 Dec 2026), the four price/category columns, after the 10 Jun 2026 reduction.
- * Not modelled: holiday peak rates (15 Oct - 14 Jan, no per-tier numbers found), dangerous goods, the 2027 flat-product and overhang
- * handling fees, the 2026 overmax surcharge, the 2027 Low-Price exceptions for five categories.
+ * Sources:
+ * - US 2026 and 2027: the non-peak rate cards as copied by GOAT Consulting (9 Nov 2026) and AMZ Prep (26 Nov 2026). Read on Amazon's own
+ *   page on 24 Dec 2026 (Seller Central GABBX6GZPA8MSZGW): every standard-size non-apparel row of both years and the over-3-lb rate match,
+ *   and so do the 3.5% fuel and logistics surcharge (from 17 Apr 2026) and the 2027 Low-Price exceptions (GMUTB89XM7AATPR3). The apparel,
+ *   bulky and oversize rows were not read there, so the cards stay `verified: false`.
+ * - AU: sell.amazon.com.au/pricing (fetched 23 Dec 2026), the four price/category columns, after the 10 Jun 2026 reduction. Spot rows match
+ *   Seller Central G201112670 (24 Dec 2026); the 2.2% fuel and logistics surcharge from 1 Jan 2027 is from G4UU2ZQNHJNKAG5Y.
+ * Not modelled: holiday peak rates (15 Oct - 14 Jan: a peak fee cancels out of the fee claim, both sides being priced on the same card),
+ * dangerous goods, the 2027 flat-product and overhang handling fees, the 2026 overmax surcharge, the AU weight-band changes of 1 Feb 2027.
  */
 
 /** A weight band: up to `upTo` (inclusive), in the card's weight unit (lb for the US, g for AU). */
@@ -40,6 +44,8 @@ export interface UsCard {
   verified: boolean;
   /** fuel and logistics surcharge, a share of the fee, from a day */
   surcharge: { from: string; rate: number } | null;
+  /** product groups (Amazon's fees report) that pay the $10-$50 rate even under $10 (the Low-Price FBA exceptions) */
+  lowPriceExcluded?: RegExp;
   smallStandard: { nonApparel: Array<Band<UsFees>>; apparel: Array<Band<UsFees>> };
   largeStandard: { nonApparel: Array<Band<UsFees>>; apparel: Array<Band<UsFees>>; over3: { nonApparel: Rate<UsFees>; apparel: Rate<UsFees> } };
   /** bulky / extra-large / oversize tiers, tried in order; items heavier than `heavyAbove` lb (unit weight) take `heavy` */
@@ -67,6 +73,8 @@ export interface AuCard {
   region: 'AUS';
   effective: string;
   verified: boolean;
+  /** fuel and logistics surcharge, a share of the fee, from a day */
+  surcharge: { from: string; rate: number } | null;
   tiers: AuTier[];
 }
 

@@ -60,13 +60,17 @@ function toWeight(v: number, units: string | null, region: string): number {
 }
 
 const fits = (v: number, max: number | null) => max === null || v <= max + EPS;
+/** 1 + the card's fuel and logistics surcharge in force on `day`, else 1 */
+const surcharged = (card: RateCard, day: string) => (card.surcharge && day >= card.surcharge.from ? 1 + card.surcharge.rate : 1);
 const band = <F>(bands: Array<Band<F>>, w: number): Band<F> | undefined => bands.find((b) => w <= b.upTo + EPS);
 const steps = (w: number, above: number, step: number) => Math.max(0, Math.ceil((w - above) / step - EPS));
 const rated = (r: Rate<UsFees>, w: number, col: number) => r.base[col]! + steps(w, r.above, r.step) * r.perUnit;
 
-function usColumn(price: number | null): number {
+/** US columns: under $10, $10 to $50, over $50. A product group the card excludes from Low-Price FBA pays the $10-$50 rate under $10. */
+function usColumn(card: UsCard, price: number | null, productGroup: string | null): number {
   if (price === null || !(price > 0)) return 1;
-  return price < 10 ? 0 : price <= 50 ? 1 : 2;
+  if (price < 10) return card.lowPriceExcluded && productGroup && card.lowPriceExcluded.test(productGroup) ? 1 : 0;
+  return price <= 50 ? 1 : 2;
 }
 
 /**
@@ -82,8 +86,8 @@ export function auColumn(price: number | null, productGroup: string | null): num
   return 3;
 }
 
-function usFee(card: UsCard, l: number, m: number, s: number, unit: number, price: number | null, apparel: boolean): FeeResult {
-  const col = usColumn(price);
+function usFee(card: UsCard, l: number, m: number, s: number, unit: number, price: number | null, apparel: boolean, productGroup: string | null): FeeResult {
+  const col = usColumn(card, price, productGroup);
   const dim = (l * m * s) / 139;
   const ship = Math.max(unit, dim);
   const out = (fee: number, tier: string, w: number) => ({ fee, tier, card: card.name, shippingWeight: w });
@@ -134,10 +138,9 @@ export function fulfillmentFee(input: FeeInput): FeeResult | null {
   const [l, m, s] = raw.map((v) => toLength(v!, input.dimensionUnits, card.region)).sort((a, b) => b - a) as [number, number, number];
   const w = toWeight(input.weight, input.weightUnits, card.region);
   if (card.region === 'USA') {
-    const r = usFee(card, l, m, s, w, input.price, input.apparel);
-    const sur = card.surcharge && input.day >= card.surcharge.from ? 1 + card.surcharge.rate : 1;
-    return { ...r, fee: round2(r.fee * sur) };
+    const r = usFee(card, l, m, s, w, input.price, input.apparel, input.productGroup);
+    return { ...r, fee: round2(r.fee * surcharged(card, input.day)) };
   }
   const r = auFee(card, l, m, s, w, input.price, input.productGroup);
-  return { ...r, fee: round2(r.fee) };
+  return { ...r, fee: round2(r.fee * surcharged(card, input.day)) };
 }

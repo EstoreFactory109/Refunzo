@@ -42,7 +42,8 @@ describe('claim windows (pure)', () => {
     expect(w('underpaid')).toEqual(['2026-10-01', '2026-12-30']); // 90 days
     expect(w('shipments')).toEqual(['2026-10-15', '2027-03-30']); // 6 months (180 days)
     expect(w('damaged')).toEqual(['2026-10-01', '2026-11-30']); // 60 days
-    expect(ruleFor('fee', 'AUS')).toMatchObject({ status: 'open', verified: false }); // no Australian source yet
+    expect(ruleFor('fee', 'AUS')).toMatchObject({ status: 'confirmed', verified: true, untilDays: 90 }); // AU Seller Central GGL7U4JFSDXUTQAJ
+    expect(ruleFor('storage', 'AUS')).toMatchObject({ status: 'open', verified: false }); // no Australian source for storage fees
     expect(ruleFor('returns', ' aus ').untilDays).toBe(105);
   });
   it('other marketplaces get the US numbers, marked unconfirmed', () => {
@@ -145,7 +146,7 @@ describe('what the lists show: rule status and days left', () => {
     expect(ruleOfRow('damaged', 'USA')).toEqual({ rule: 'Confirmed', ruleNote: '' });
     expect(ruleOfRow('disposed', 'USA')).toEqual({ rule: 'Secondary', ruleNote: "Likely denied: confirm it was Amazon's error" });
     expect(ruleOfRow('other', 'USA', 'returns').rule).toBe('Confirmed');
-    expect(ruleOfRow('other', 'AUS', 'storage').rule).toBe('Unconfirmed'); // AU fee windows are open
+    expect(ruleOfRow('other', 'AUS', 'storage').rule).toBe('Unconfirmed'); // the AU storage fee window is open
     expect(ruleOfRow('underpaid', 'AUS').rule).toBe('Confirmed');
     expect(ruleOfRow('damaged', 'GBR').rule).toBe('Unconfirmed');
   });

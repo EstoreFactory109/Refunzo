@@ -83,7 +83,7 @@ const AU: RuleSet = {
   // 90 days from the initial claim: Refunzo does not know when that claim was filed, so it counts from Amazon's payment (later, so it can
   // only end early)
   underpaid: { fromDays: 0, untilDays: 90, status: 'confirmed', source: `${AU_NOTICE}: re-evaluation 90 days from the initial claim, counted from the payment` },
-  fee: { fromDays: 0, untilDays: 90, status: 'open', source: 'no Australian source: the US 90 days' },
+  fee: { fromDays: 0, untilDays: 90, status: 'confirmed', source: 'AU Seller Central GGL7U4JFSDXUTQAJ: fulfilment fee overcharges, 90 days from the charge' },
   other: { fromDays: 0, untilDays: 90, status: 'open', source: 'fallback for an unknown ClaimType' },
   returns: { fromDays: 45, untilDays: 105, status: 'confirmed', source: `${AU_NOTICE} and the AU policy page: 45-105 days after the refund or replacement` },
   removals: { fromDays: 15, untilDays: 135, status: 'confirmed', source: `${AU_NOTICE}: removal lost, 15-135 days from shipment creation` },

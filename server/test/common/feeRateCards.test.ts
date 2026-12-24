@@ -75,6 +75,17 @@ describe('US tiers and bands (2026 card, before the 17 Apr 2026 surcharge)', () 
     expect(fulfillmentFee(us({ day, longest: 12, median: 9, shortest: 0.5, weight: 1, weightUnits: 'oz' }))!.fee).toBe(Math.round(3.75 * 1.035 * 100) / 100);
   });
 
+  it('Low-Price FBA: under $10 every product in 2026; from 15 Jan 2027 Automotive, Appliances, Instruments, Media and Computers pay the $10-$50 rate', () => {
+    const small = us({ longest: 12, median: 9, shortest: 0.5, weight: 1, weightUnits: 'oz', price: 8 });
+    const fuel = (n: number) => Math.round(n * 1.035 * 100) / 100;
+    expect(fulfillmentFee({ ...small, productGroup: 'Book' })!.fee).toBe(2.43); // 2026: Low-Price for all
+    expect(fulfillmentFee({ ...small, day: '2027-02-01', productGroup: 'Book' })!.fee).toBe(fuel(3.75));
+    expect(fulfillmentFee({ ...small, day: '2027-02-01', productGroup: 'Automotive Parts and Accessories' })!.fee).toBe(fuel(3.75));
+    expect(fulfillmentFee({ ...small, day: '2027-02-01', productGroup: 'Kitchen' })!.fee).toBe(fuel(2.64));
+    expect(fulfillmentFee({ ...small, day: '2027-02-01', productGroup: 'Video Games' })!.fee).toBe(fuel(2.64)); // not in Amazon's list
+    expect(fulfillmentFee({ ...small, day: '2027-02-01', productGroup: null })!.fee).toBe(fuel(2.64));
+  });
+
   it('converts centimetres and kilograms', () => {
     const inches = fulfillmentFee(us({ longest: 12, median: 10, shortest: 4, weight: 2 }))!;
     const metric = fulfillmentFee(us({ longest: 12 * 2.54, median: 10 * 2.54, shortest: 4 * 2.54, dimensionUnits: 'cm', weight: 2 * 0.45359237, weightUnits: 'kg' }))!;
@@ -90,6 +101,11 @@ describe('AU tiers, columns and per-kg rates', () => {
     expect(auColumn(15, 'Toys')).toBe(3);
     expect(auColumn(25, 'Kitchen')).toBe(3);
     expect(auColumn(null, 'Kitchen')).toBe(3);
+  });
+
+  it('the 2.2% fuel and logistics surcharge applies from 1 Jan 2027', () => {
+    const before = fulfillmentFee(au({ day: '2026-12-31' }))!.fee;
+    expect(fulfillmentFee(au({ day: '2027-01-01' }))!.fee).toBe(Math.round(before * 1.022 * 100) / 100);
   });
 
   it('envelopes use unit weight; parcels the greater of unit and dimensional weight (cm / 4000)', () => {

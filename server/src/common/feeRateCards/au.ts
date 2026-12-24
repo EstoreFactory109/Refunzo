@@ -36,4 +36,7 @@ const TIERS: AuTier[] = [
     bands: [b(35000, ac(89.09, 90.00))], over: { base: ac(89.09, 90.00), perKg: 0.10, aboveG: 35000 } },
 ];
 
-export const AU_2026: AuCard = { name: 'AU Jun 2026', region: 'AUS', effective: '2026-06-10', verified: false, tiers: TIERS };
+/** 2.2% of the fulfillment fee from 1 Jan 2027, FBA and MCF in Australia (Seller Central G4UU2ZQNHJNKAG5Y). */
+const FUEL_2027 = { from: '2027-01-01', rate: 0.022 };
+
+export const AU_2026: AuCard = { name: 'AU Jun 2026', region: 'AUS', effective: '2026-06-10', verified: false, surcharge: FUEL_2027, tiers: TIERS };

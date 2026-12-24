@@ -12,7 +12,7 @@ const SMALL_BANDS = [2, 4, 6, 8, 10, 12, 14, 16].map(oz);
 const LARGE_BANDS = [oz(4), oz(8), oz(12), oz(16), 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
 const bands = (limits: number[], rows: UsFees[]): Array<Band<UsFees>> => limits.map((upTo, i) => b(upTo, rows[i]!));
 
-/** 3.5% of the fulfillment fee from 17 Apr 2026 (US and Canada FBA); not in the rate cards themselves. */
+/** 3.5% of the fulfillment fee from 17 Apr 2026 (US and Canada FBA; Seller Central GABBX6GZPA8MSZGW); not in the rate cards themselves. */
 const FUEL_2026 = { from: '2026-04-17', rate: 0.035 };
 
 /** US FBA, 15 Jan 2026 (non-peak). Bulky limits are the 2024 ones (37x28x20 and 59x33x33 in), which the 2027 split confirms. */
@@ -48,6 +48,9 @@ export const US_2026: UsCard = {
 /** US FBA, 15 Jan 2027 (non-peak): standard limits unchanged, bulky split in four, the extra-large tiers become six oversize tiers. */
 export const US_2027: UsCard = {
   name: 'US 2027', region: 'USA', effective: '2027-01-15', verified: false, surcharge: FUEL_2026,
+  // Low-Price FBA from 15 Jan 2027 (GMUTB89XM7AATPR3): under $10 in these groups pays the $10-$50 rate. Automotive and Powersports,
+  // Compact Appliances, Musical Instruments and AV Production, Media (books, DVD, music, software, video) and Computers
+  lowPriceExcluded: /automotive|powersports|appliance|musical|^\s*(books?|dvd|music|software|video|video dvd|pc|computers?|personal computers?)\s*$/i,
   smallStandard: {
     nonApparel: bands(SMALL_BANDS, [[2.64, 3.75, 4.31], [2.72, 3.78, 4.34], [2.80, 3.92, 4.47], [2.83, 3.97, 4.53], [2.87, 4.06, 4.62], [2.92, 4.16, 4.73], [2.96, 4.30, 4.85], [2.99, 4.32, 4.88]]),
     apparel: bands(SMALL_BANDS, [[2.83, 3.92, 4.54], [2.85, 3.95, 4.57], [2.90, 4.01, 4.62], [3.03, 4.11, 4.72], [3.17, 4.25, 4.74], [3.27, 4.43, 4.92], [3.38, 4.55, 5.03], [3.48, 4.60, 5.08]]),
