@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { claimStatusLabel, daysLeft, ruleFor, ruleOfRow, stampClaim, statusAt, windowFor } from '../../src/claims/claimRules.js';
-import { MAX_UNIT_VALUE, capUnitValue, postOrderValue, preOrderValue } from '../../src/claims/valuation.js';
+import { MAX_UNIT_VALUE, capUnitValue, groupBasis, maxUnitValue, postOrderValue, preOrderValue } from '../../src/claims/valuation.js';
 import {
   newBackendDamagedInventory, newBackendFees, newBackendLostInventory, newBackendShipments,
 } from '../../src/db/schema/entities.js';
@@ -23,7 +23,8 @@ describe('claim windows (pure)', () => {
     expect([ymd(r.claimableFrom), ymd(r.claimVerifyAfter), ymd(r.claimableUntil)]).toEqual(['2026-11-30', null, '2027-01-29']);
     const m = windowFor('removals', 'USA', day('2026-10-01'))!;
     expect([ymd(m.claimableFrom), ymd(m.claimVerifyAfter), ymd(m.claimableUntil)]).toEqual(['2026-10-16', null, '2026-12-15']);
-    for (const k of ['shipments', 'lost', 'damaged', 'missing', 'returns', 'removals', 'fee', 'storage'] as const) expect(ruleFor(k, 'USA').verified).toBe(true);
+    for (const k of ['shipments', 'lost', 'damaged', 'missing', 'returns', 'removals', 'fee'] as const) expect(ruleFor(k, 'USA').verified).toBe(true);
+    expect(ruleFor('storage', 'USA').status).toBe('open'); // the 90-day fee policy does not cover storage fees
     expect(ruleFor('underpaid', 'USA').status).toBe('secondary'); // Amazon states 60 days for customer-return payments, applied to all
     expect(ruleFor('disposed', 'USA')).toMatchObject({ status: 'secondary', confidence: expect.stringContaining('Likely denied') });
   });
@@ -80,6 +81,14 @@ describe('the $5,000 cap per unit (policy G200213130)', () => {
     expect(preOrderValue(15.31)).toEqual({ unitValue: 15.31, basis: 'cost' });
     expect(postOrderValue({ salesPrice: 9000, estimatedFeesTotal: 1000 })).toEqual({ unitValue: 5000, basis: 'sale_price' });
     expect([capUnitValue(null), capUnitValue(27.86)]).toEqual([null, 27.86]);
+  });
+  it('Australia: AUD 6,500 per unit (AU policy G200213130); other marketplaces the US number', () => {
+    expect([maxUnitValue('AUS'), maxUnitValue('USA'), maxUnitValue('GBR'), maxUnitValue(null)]).toEqual([6500, 5000, 5000, 5000]);
+    expect(preOrderValue(7200, 1, { region: 'AUS' })).toEqual({ unitValue: 6500, basis: 'cost' });
+    expect(preOrderValue(7200, 1, { kind: 'proceeds', region: 'AUS' })).toEqual({ unitValue: 6500, basis: 'proceeds' });
+    expect(postOrderValue({ salesPrice: 9000, estimatedFeesTotal: 1000 }, 'AUS').unitValue).toBe(6500);
+    expect([groupBasis(2, 0), groupBasis(2, 1), groupBasis(0, 3), groupBasis(2, 0, 'proceeds'), groupBasis(1, 1, 'proceeds')])
+      .toEqual(['cost', 'partial_cost', 'amazon_estimate', 'proceeds', 'partial_proceeds']);
   });
 });
 

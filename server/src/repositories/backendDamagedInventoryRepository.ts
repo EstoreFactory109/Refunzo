@@ -128,8 +128,8 @@ export class BackendDamagedInventoryRepository extends CommonRepository<BackendD
       }
     }
 
-    const costs = await this.repos.productCosts.costIndex(token.id);
-    const valueOf = (l: Line) => preOrderValue(costs.find(l.asin, l.fnSku), l.kind === 'damaged' ? DAMAGE_CODE_FACTOR[l.reason]! : 1);
+    const costs = await this.repos.productCosts.costIndex(token.id, token.region);
+    const valueOf = (l: Line) => preOrderValue(costs.find(l.asin, l.fnSku), l.kind === 'damaged' ? DAMAGE_CODE_FACTOR[l.reason]! : 1, costs);
 
     // Pass 2: ASINs in batches. Each batch loads only its own existing rows (one query per table), stores, and lets them go,
     // so memory stays bounded however many rows a seller has (one query per line took hours).

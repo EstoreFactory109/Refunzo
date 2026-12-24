@@ -7,6 +7,7 @@ import { dbNum, rawRows, type RepoDeps } from './support.js';
 import { NEW_LINE, splitLines } from './importSupport.js';
 import { parseCsvLine } from './feeProtectorRepository.js';
 import type { Repositories } from './index.js';
+import type { CostKind } from '../claims/valuation.js';
 
 /** One product of a seller connection with the cost the seller entered (null: none yet). */
 export interface ProductCostRow {
@@ -24,10 +25,16 @@ export interface ProductCostRow {
 /** A cost the page or the CSV sends: one product, identified by its connection and SKU. A null or blank cost removes the cost. */
 export interface ProductCostEdit { personTokenId: string; sku: string; cost: number | null }
 
-/** The cost of a unit, found by the identifiers a claim row has. */
-export interface CostIndex { find(asin: string | null, fnSku: string | null, sku?: string | null): number | null }
+/**
+ * The value of a unit, found by the identifiers a claim row has: the seller's sourcing cost, or for Australia Amazon's estimated proceeds
+ * (kind 'proceeds'). `region` is the connection's marketplace, for the per-unit cap. Pass the index itself as preOrderValue's context.
+ */
+export interface CostIndex { kind: CostKind; region: string | null; find(asin: string | null, fnSku: string | null, sku?: string | null): number | null }
 
-export const EMPTY_COSTS: CostIndex = { find: () => null };
+export const EMPTY_COSTS: CostIndex = { kind: 'cost', region: null, find: () => null };
+
+/** Marketplaces whose pre-order losses Amazon pays at estimated proceeds (sale price minus referral and fulfilment fees), not at cost. */
+export const PROCEEDS_REGIONS: ReadonlySet<string> = new Set(['AUS']);
 
 const HEADER = 'Region,SKU,FnSKU,ASIN,Title,Cost,Currency';
 
@@ -144,18 +151,24 @@ export class ProductCostsRepository {
   }
 
   /** The costs of one connection, for valuing its claims: by FnSKU + ASIN first, then SKU, then ASIN alone (the identifiers a claim row has). */
-  async costIndex(personTokenId: string): Promise<CostIndex> {
-    const rows = await rawRows<Record<string, unknown>>(this.deps.db, sql`
-      SELECT SKU, FnSKU, ASIN, Cost FROM ProductCosts WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND Cost IS NOT NULL ORDER BY SKU`);
+  async costIndex(personTokenId: string, region: string | null = null): Promise<CostIndex> {
+    const proceeds = region !== null && PROCEEDS_REGIONS.has(region);
+    // Australia: Amazon's own fee report rows (FeeProtector, type Amazon), estimated sale price minus Amazon's estimated fees (referral + fulfilment).
+    const rows = await rawRows<Record<string, unknown>>(this.deps.db, proceeds
+      ? sql`SELECT SKU, FnSKU, ASIN, SalesPrice - Fees AS Cost FROM FeeProtector
+            WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND FeeProtectorType = 'Amazon' AND IsActive = 1 AND SalesPrice > 0 AND Fees IS NOT NULL
+            ORDER BY SKU, ModifiedOn DESC`
+      : sql`SELECT SKU, FnSKU, ASIN, Cost FROM ProductCosts WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND Cost IS NOT NULL ORDER BY SKU`);
     const byPair = new Map<string, number>(), bySku = new Map<string, number>(), byAsin = new Map<string, number>();
     for (const r of rows) {
-      const cost = dbNum(r.Cost);
+      const cost = Math.max(0, dbNum(r.Cost));
       const sku = String(r.SKU), fn = String(r.FnSKU ?? ''), asin = String(r.ASIN ?? '');
       if (fn !== '' && asin !== '' && !byPair.has(`${fn}\t${asin}`)) byPair.set(`${fn}\t${asin}`, cost);
       if (!bySku.has(sku)) bySku.set(sku, cost);
       if (asin !== '' && !byAsin.has(asin)) byAsin.set(asin, cost);
     }
     return {
+      kind: proceeds ? 'proceeds' : 'cost', region,
       find: (asin, fnSku, sku) =>
         (fnSku && asin ? byPair.get(`${fnSku}\t${asin}`) : undefined) ?? (sku ? bySku.get(sku) : undefined) ?? (asin ? byAsin.get(asin) : undefined) ?? null,
     };

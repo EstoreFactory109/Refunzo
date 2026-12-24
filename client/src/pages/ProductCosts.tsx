@@ -132,6 +132,8 @@ export default function ProductCosts() {
   };
 
   const withCost = rows.filter((r) => r.cost !== null).length;
+  // Australian claims are valued at Amazon's estimated proceeds, so a missing cost there changes nothing
+  const missing = rows.filter((r) => r.cost === null && r.region !== 'AUS').length;
   const columns: Column<ProductCostRow>[] = [
     { key: 'title', caption: 'Item', value: (r) => r.title, cellClass: 'grid-cell-class', headerClass: 'grid-cell-class', render: (r) => <span className="ui-item-title" title={r.title}>{r.title || <span className="ui-dim">-</span>}</span> },
     { key: 'sku', caption: 'SKU', value: (r) => r.sku, cellClass: 'grid-cell-class', headerClass: 'grid-cell-class' },
@@ -168,10 +170,16 @@ export default function ProductCosts() {
           your claims show the right amount. It is the same number as Amazon&apos;s <b>Manage Your Sourcing Cost</b> page in Seller Central.
           {rows.length > 0 && <> You have entered a cost for <b>{withCost}</b> of <b>{rows.length}</b> products.</>}
         </Notice>
-        {rows.length > withCost && (
+        {rows.some((r) => r.region === 'AUS') && (
+          <Notice tone="info" static className="mb-2">
+            <b>Australia:</b> Amazon.com.au pays lost and damaged units at <b>estimated proceeds</b> (the sale price minus referral and fulfilment
+            fees), not at your cost. Claims for Australian products use Amazon&apos;s fee report for that, so costs entered for them are not used.
+          </Notice>
+        )}
+        {missing > 0 && (
           <Notice tone="warning" static className="mb-2">
-            <b>{rows.length - withCost}</b> product{rows.length - withCost === 1 ? ' has' : 's have'} no sourcing cost. Amazon pays its own estimate for
-            {rows.length - withCost === 1 ? ' it' : ' them'}, so the expected payout of {rows.length - withCost === 1 ? 'its' : 'their'} claims is unknown and shows no amount.
+            <b>{missing}</b> product{missing === 1 ? ' has' : 's have'} no sourcing cost. Amazon pays its own estimate for
+            {missing === 1 ? ' it' : ' them'}, so the expected payout of {missing === 1 ? 'its' : 'their'} claims is unknown and shows no amount.
           </Notice>
         )}
         {saved && <Notice tone="success" className="mb-2">{saved}</Notice>}

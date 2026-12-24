@@ -8,9 +8,18 @@ import { sql, type SQL } from 'drizzle-orm';
  * Without a cost Amazon uses its own estimate, which Refunzo cannot know: such a claim carries no amount (basis 'amazon_estimate').
  * Units lost AFTER a customer order (customer returns) are still paid at the sale price minus fees.
  * Units that were already unsellable when Amazon damaged them are paid a reduced value (UNSELLABLE_FACTOR).
- * Amazon pays at most $5,000 per unit (MAX_UNIT_VALUE), whatever the cost or price.
+ * Amazon pays at most $5,000 per unit in the US and AUD 6,500 in Australia (maxUnitValue), whatever the cost or price.
+ *
+ * Australia is different (AU FBA inventory reimbursement policy, sellercentral.amazon.com.au G200213130, read 24 Dec 2026): pre-order losses
+ * are paid at "estimated proceeds", the estimated sale price minus referral and fulfilment fees, not at the seller's cost. For AUS connections
+ * the cost index holds those proceeds (kind 'proceeds', from Amazon's fee report rows in FeeProtector) and costs the seller entered are not used.
  */
-export type ValuationBasis = 'cost' | 'partial_cost' | 'reduced_cost' | 'amazon_estimate' | 'sale_price' | 'refund' | 'fee';
+export type ValuationBasis = 'cost' | 'partial_cost' | 'reduced_cost' | 'proceeds' | 'partial_proceeds' | 'reduced_proceeds' | 'amazon_estimate' | 'sale_price' | 'refund' | 'fee';
+
+/** What a cost index's numbers are: the seller's sourcing cost (US and the rest) or Amazon's estimated proceeds (Australia). */
+export type CostKind = 'cost' | 'proceeds';
+/** Where a pre-order value comes from: the kind of number and the connection's marketplace (for the per-unit cap). */
+export interface ValueContext { kind?: CostKind; region?: string | null }
 
 export interface UnitValuation { unitValue: number | null; basis: ValuationBasis }
 
@@ -26,22 +35,38 @@ export const UNSELLABLE_FACTOR_VERIFIED = false;
 export const isDamageCode = (reason: string): boolean => Object.hasOwn(DAMAGE_CODE_FACTOR, reason);
 
 /**
- * The most Amazon pays for one unit: $5,000 (FBA inventory reimbursement policy, G200213130, US). Other marketplaces use the same number in
- * their own currency until checked; for Australia (AUD) that is less than US$5,000, so it can only under-claim.
+ * The most Amazon pays for one unit, in the marketplace's currency: $5,000 in the US (policy G200213130) and AUD 6,500 in Australia (AU policy
+ * G200213130), both read on Amazon's pages 24 Dec 2026. Other marketplaces use the US number in their own currency until checked.
  */
 export const MAX_UNIT_VALUE = 5000;
-/** A unit value capped at MAX_UNIT_VALUE (null stays null). */
-export const capUnitValue = (v: number | null): number | null => (v === null ? null : Math.min(v, MAX_UNIT_VALUE));
+export const MAX_UNIT_VALUE_BY_REGION: Readonly<Record<string, number>> = { AUS: 6500 };
+export const maxUnitValue = (region?: string | null): number => (region && Object.hasOwn(MAX_UNIT_VALUE_BY_REGION, region) ? MAX_UNIT_VALUE_BY_REGION[region]! : MAX_UNIT_VALUE);
+/** A unit value capped at the marketplace's maximum (null stays null). */
+export const capUnitValue = (v: number | null, region?: string | null): number | null => (v === null ? null : Math.min(v, maxUnitValue(region)));
 
-/** A unit lost before a customer order: the seller's cost (times `factor` for units that were unsellable already); no cost: Amazon's estimate. */
-export function preOrderValue(cost: number | null | undefined, factor = 1): UnitValuation {
+/**
+ * A unit lost before a customer order: the seller's cost, or in Australia Amazon's estimated proceeds (times `factor` for units that were
+ * unsellable already); nothing known: Amazon's estimate.
+ */
+export function preOrderValue(cost: number | null | undefined, factor = 1, ctx: ValueContext = {}): UnitValuation {
   if (cost === null || cost === undefined || !Number.isFinite(cost)) return { unitValue: null, basis: 'amazon_estimate' };
-  return { unitValue: capUnitValue(cost * factor), basis: factor === 1 ? 'cost' : 'reduced_cost' };
+  const proceeds = ctx.kind === 'proceeds';
+  return {
+    unitValue: capUnitValue(Math.max(0, cost) * factor, ctx.region),
+    basis: factor === 1 ? (proceeds ? 'proceeds' : 'cost') : (proceeds ? 'reduced_proceeds' : 'reduced_cost'),
+  };
+}
+
+/** The basis of a claim made of several products: all known, some unknown, or none known. */
+export function groupBasis(known: number, unknown: number, kind: CostKind = 'cost'): ValuationBasis {
+  if (known === 0) return 'amazon_estimate';
+  if (kind === 'proceeds') return unknown > 0 ? 'partial_proceeds' : 'proceeds';
+  return unknown > 0 ? 'partial_cost' : 'cost';
 }
 
 /** A unit lost after a customer order (customer returns): sale price minus Amazon's fees. */
-export function postOrderValue(item: { salesPrice: number; estimatedFeesTotal: number } | null | undefined): UnitValuation {
-  return item ? { unitValue: capUnitValue(item.salesPrice - item.estimatedFeesTotal), basis: 'sale_price' } : { unitValue: null, basis: 'amazon_estimate' };
+export function postOrderValue(item: { salesPrice: number; estimatedFeesTotal: number } | null | undefined, region?: string | null): UnitValuation {
+  return item ? { unitValue: capUnitValue(item.salesPrice - item.estimatedFeesTotal, region), basis: 'sale_price' } : { unitValue: null, basis: 'amazon_estimate' };
 }
 
 /**
@@ -66,7 +91,8 @@ export function applyValuation<T extends { unitValue: number | null; valuationBa
 
 /** The words the lists show for a basis. */
 export const VALUATION_LABEL: Record<ValuationBasis, string> = {
-  cost: 'Your cost', partial_cost: 'Your cost (some products have none)', reduced_cost: 'Reduced cost (unsellable)', amazon_estimate: "No sourcing cost: Amazon's estimate", sale_price: 'Sale price - fees', refund: 'Refund amount',
+  cost: 'Your cost', partial_cost: 'Your cost (some products have none)', reduced_cost: 'Reduced cost (unsellable)',
+  proceeds: 'Estimated proceeds (price - fees)', partial_proceeds: 'Estimated proceeds (some products have none)', reduced_proceeds: 'Reduced proceeds (unsellable)', amazon_estimate: "No sourcing cost: Amazon's estimate", sale_price: 'Sale price - fees', refund: 'Refund amount',
   fee: 'Fee charged in excess',
 };
 export const valuationLabel = (b: string | null | undefined): string => (b && Object.hasOwn(VALUATION_LABEL, b) ? VALUATION_LABEL[b as ValuationBasis] : '');

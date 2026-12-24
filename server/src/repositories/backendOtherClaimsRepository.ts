@@ -171,7 +171,7 @@ export class BackendOtherClaimsRepository extends CommonRepository<BackendOtherC
       // the fee Amazon charged on this order (what it takes off when it pays, spec US-3), else today's fee report
       const own = order?.fees.get(o.sku) ?? (order?.fees.size === 1 ? [...order.fees.values()][0]! : null);
       const fee = own ?? fulfillment.get(o.sku) ?? null;
-      const unitValue = net === null ? null : capUnitValue(Math.max(0, net - (fee ?? 0)));
+      const unitValue = net === null ? null : capUnitValue(Math.max(0, net - (fee ?? 0)), token.region);
       found.push({
         claimKey: `${o.orderId}|${o.sku}`, sku: o.sku, fnSKU: o.fnSku ?? '', asin: o.asin ?? '', orderId: o.orderId, units,
         unitValue, basis: net !== null ? 'refund' : 'amazon_estimate', currency: o.currency, eventDate: o.firstRefund,
@@ -192,7 +192,7 @@ export class BackendOtherClaimsRepository extends CommonRepository<BackendOtherC
    * end early, never late), and a claim is only listed from 15 days after the order's last update.
    */
   async detectRemovals(token: PersonTokens) {
-    const costs = await this.repos.productCosts.costIndex(token.id);
+    const costs = await this.repos.productCosts.costIndex(token.id, token.region);
     const found: FoundClaim[] = [];
     const settledBefore = dayOf(this.nowFn()).getTime() - ruleFor('removals', token.region).fromDays * DAY_MS;
     for (const o of await this.repos.removalOrders.forToken(token.id)) {
@@ -204,7 +204,7 @@ export class BackendOtherClaimsRepository extends CommonRepository<BackendOtherC
       const cost = costs.find(null, o.fnSku, o.sku);
       found.push({
         claimKey: `${o.orderId}|${o.fnSku}|${o.disposition}`, sku: o.sku, fnSKU: o.fnSku, asin: '', orderId: o.orderId, units: missing,
-        unitValue: capUnitValue(cost), basis: cost === null ? 'amazon_estimate' : 'cost', currency: o.currency || null, eventDate: o.requestDate ?? o.lastUpdatedDate,
+        unitValue: capUnitValue(cost, token.region), basis: cost === null ? 'amazon_estimate' : costs.kind === 'proceeds' ? 'proceeds' : 'cost', currency: o.currency || null, eventDate: o.requestDate ?? o.lastUpdatedDate,
         details: `${o.disposition || 'removal'}: requested ${o.requested}, cancelled ${o.cancelled}, shipped ${o.shipped}, disposed ${o.disposed}, in process ${o.inProcess}`,
       });
     }

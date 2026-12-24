@@ -176,3 +176,33 @@ describe('real charges and the holiday peak (BAR-U-EAT, a small US grocery selle
     expect(moneyLostOf(amazon, lighter)).toBe(15); // 0.15 x 100 units; Amazon's own peak difference was 0.17, so never more than owed here
   });
 });
+
+describe('US oversize handling fees (Seller Central GGCGMQHGX95C5CB8 and G7BWWPF848CW9DGH, read 24 Dec 2026)', () => {
+  it('2026: the overmax fee on an Extra-large item over 96 in, by shipping weight, none above 150 lb', () => {
+    // 100 x 10 x 10 in, dim weight 71.9 lb: Extra-large 70-150 lb band, longest side over 96 in: $25
+    const r = fulfillmentFee(us({ longest: 100, median: 10, shortest: 10, weight: 20 }))!;
+    expect(r).toMatchObject({ tier: 'Extra-large', handlingFee: 25 });
+    expect(r.fee).toBe(Math.round((51.32 + 1 * 0.75 + 25) * 100) / 100);
+    // 90 x 10 x 10 in: longest under 96 and length + girth exactly 130: not overmax; 95 x 10 x 10 (135 in): overmax, 50-70 lb band
+    expect(fulfillmentFee(us({ longest: 90, median: 10, shortest: 10, weight: 20 }))!.handlingFee).toBeUndefined();
+    expect(fulfillmentFee(us({ longest: 95, median: 10, shortest: 10, weight: 20 }))!.handlingFee).toBe(21);
+    // the flat product fee does not exist yet
+    expect(fulfillmentFee(us({ longest: 60, median: 26, shortest: 3, weight: 20 }))!.handlingFee).toBeUndefined();
+  });
+
+  it('2027: flat product fee (shortest under 4 in, median 25 in or more) and overhang fee (median over 43 in), added after the surcharge', () => {
+    const day = '2027-01-20';
+    // 60 x 26 x 3 in, dim weight 33.7 lb: Small oversize, flat: $8.40 on top of 14.22 + 33 x 0.28 with the 3.5% surcharge
+    const flat = fulfillmentFee(us({ day, longest: 60, median: 26, shortest: 3, weight: 20 }))!;
+    expect(flat).toMatchObject({ tier: 'Small oversize', handlingFee: 8.4 });
+    expect(flat.fee).toBe(Math.round(((14.22 + 33 * 0.28) * 1.035 + 8.4) * 100) / 100);
+    // 100 x 44 x 2 in: length + girth 192, Special oversize light; flat $21.67 and overhang $5.23 both apply
+    const both = fulfillmentFee(us({ day, longest: 100, median: 44, shortest: 2, weight: 20 }))!;
+    expect(both.tier).toBe('Special oversize light');
+    expect(both.handlingFee).toBeCloseTo(26.9, 9);
+    expect(both.fee).toBe(Math.round(((71.87 + 63 * 0.30) * 1.035 + 26.9) * 100) / 100);
+    // the 17 Feb 2027 card keeps them; no overmax fee from 2027
+    expect(fulfillmentFee(us({ day: '2027-03-01', longest: 60, median: 26, shortest: 3, weight: 20 }))!.handlingFee).toBe(8.4);
+    expect(fulfillmentFee(us({ day, longest: 100, median: 10, shortest: 10, weight: 20 }))!.handlingFee).toBeUndefined();
+  });
+});

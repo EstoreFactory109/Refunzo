@@ -30,7 +30,8 @@ export interface FeeInput {
   day: string;
 }
 
-export interface FeeResult { fee: number; tier: string; card: string; shippingWeight: number }
+/** `handlingFee`: the oversize handling fees included in `fee` (US), when any apply. */
+export interface FeeResult { fee: number; tier: string; card: string; shippingWeight: number; handlingFee?: number }
 
 const EPS = 1e-9;
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -104,12 +105,29 @@ function usFee(card: UsCard, l: number, m: number, s: number, unit: number, pric
   const lengthGirth = l + 2 * (m + s);
   // bulky and oversize: dimensional weight assumes a width and height of at least 2 in (Seller Central G53Z9EKF8VVZVH29)
   const bigShip = Math.max(unit, (l * Math.max(m, 2) * Math.max(s, 2)) / 139);
-  const priced = (t: UsOversizeTier, w: number) => out(rated((band(t.bands, w) ?? t.bands[t.bands.length - 1]!).fees, w, col), t.tier, w);
+  const priced = (t: UsOversizeTier, w: number) => {
+    const r = out(rated((band(t.bands, w) ?? t.bands[t.bands.length - 1]!).fees, w, col), t.tier, w);
+    const handlingFee = usHandling(card, t.tier, l, m, s, lengthGirth, w);
+    return handlingFee > 0 ? { ...r, handlingFee } : r;
+  };
   if (unit > card.heavyAbove + EPS) return priced(card.heavy, unit);
   for (const t of card.oversize) {
     if (fits(l, t.maxLongest) && fits(m, t.maxMedian) && fits(s, t.maxShortest) && fits(lengthGirth, t.maxLengthGirth) && fits(bigShip, t.maxWeight)) return priced(t, bigShip);
   }
   return priced(card.heavy, bigShip);
+}
+
+/** The oversize handling fees an item pays on top of its tier's fee (0 for none). */
+function usHandling(card: UsCard, tier: string, l: number, m: number, s: number, lengthGirth: number, w: number): number {
+  const h = card.handling;
+  if (!h) return 0;
+  let fee = 0;
+  if (h.overmax && tier === h.overmax.tier && (l > h.overmax.maxLongest + EPS || lengthGirth > h.overmax.maxLengthGirth + EPS)) {
+    fee += h.overmax.bands.find((b) => w <= b.upTo + EPS)?.fee ?? 0; // "Extra-large (up to 150 lb)": none above
+  }
+  if (h.flat && Object.hasOwn(h.flat, tier) && s < 4 - EPS && m >= 25 - EPS) fee += h.flat[tier]!;
+  if (h.overhang && Object.hasOwn(h.overhang, tier) && m > 43 + EPS) fee += h.overhang[tier]!;
+  return round2(fee);
 }
 
 function auFee(card: AuCard, l: number, m: number, s: number, unitG: number, price: number | null, productGroup: string | null): FeeResult {
@@ -141,7 +159,8 @@ export function fulfillmentFee(input: FeeInput): FeeResult | null {
   const w = toWeight(input.weight, input.weightUnits, card.region);
   if (card.region === 'USA') {
     const r = usFee(card, l, m, s, w, input.price, input.apparel, input.productGroup);
-    return { ...r, fee: round2(r.fee * surcharged(card, input.day)) };
+    // handling fees are added after the fuel surcharge: Amazon names the surcharge on fulfillment fees only, so this can only under-claim
+    return { ...r, fee: round2(r.fee * surcharged(card, input.day) + (r.handlingFee ?? 0)) };
   }
   const r = auFee(card, l, m, s, w, input.price, input.productGroup);
   return { ...r, fee: round2(r.fee * surcharged(card, input.day)) };

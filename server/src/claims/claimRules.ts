@@ -53,7 +53,7 @@ const DISPOSAL_CONFIDENCE = 'Likely denied: confirm it was Amazon\'s error';
 const US: RuleSet = {
   // nine months (270 days, the short end) from the verified delivery; one claim per shipment. Amazon opens a claim when the shipment is
   // "eligible for investigation", which the API does not give: 14 days (Amazon's Sep 2026 post) stand in for it
-  shipments: { fromDays: 14, untilDays: 270, status: 'confirmed', source: 'Shipment to Amazon claims, GEYPWTSQRTXXXMVB (nine months from delivery); the 14-day start is a fallback' },
+  shipments: { fromDays: 14, untilDays: 270, status: 'confirmed', source: 'Shipment to Amazon claims, GEYPWTSQRTXXXMVB (nine months from delivery); Amazon opens a claim when the shipment shows "eligible for investigation", which the API does not give: the 14-day start is a fallback' },
   // Amazon pays most lost units itself: a lost claim waits 7 days for that payment first (Refunzo's wait, not Amazon's)
   lost: { fromDays: 7, untilDays: 60, status: 'confirmed', source: `${FC_US}; the 7-day wait is Refunzo's` },
   damaged: { fromDays: 0, untilDays: 60, status: 'confirmed', source: FC_US },
@@ -63,31 +63,31 @@ const US: RuleSet = {
   // 60 days after the reimbursement: Amazon states it for customer-return payments, applied to every reason as the safe reading
   underpaid: { fromDays: 0, untilDays: 60, status: 'secondary', source: 'policy G200213130: 60 days after a customer-return reimbursement, applied to all' },
   // weight / dimension fee errors: 90 days from each charge
-  fee: { fromDays: 0, untilDays: 90, status: 'confirmed', source: 'weight and dimension fee policy: 90 days from the charge' },
+  fee: { fromDays: 0, untilDays: 90, status: 'confirmed', source: 'FBA fees reimbursement policy, weight and dimensions, GGL7U4JFSDXUTQAJ: 90 days from the charge' },
   other: { fromDays: 0, untilDays: 90, status: 'open', source: 'fallback for an unknown ClaimType' },
   returns: { fromDays: 60, untilDays: 120, status: 'confirmed', source: 'Customer return claims, G9N934L7Y4SFWPJ4 (60-120 days after the refund or replacement)' },
   // removal units lost in transit: within 75 days of the removal shipment's creation (counted from the order's request date, which can only
   // end early); detectRemovals lists a claim only 15 days after the order's last update ("after the last confirmed movement")
   removals: { fromDays: 15, untilDays: 75, status: 'confirmed', source: 'Removal claims, G9ZB3H4DP4H72U6R (15 days after last movement, 75 days from shipment creation)' },
-  storage: { fromDays: 0, untilDays: 90, status: 'confirmed', source: 'weight and dimension fee policy: 90 days from the storage fee charge' },
+  // GGL7U4JFSDXUTQAJ's 90 days covers FBA fees and says it "does not apply to other fee reimbursements": nothing on Amazon's pages names storage
+  storage: { fromDays: 0, untilDays: 90, status: 'open', source: 'no storage-specific deadline on Amazon\'s pages: the 90 days of the FBA fee policy (GGL7U4JFSDXUTQAJ)' },
 };
 
 const AU_NOTICE = 'Amazon.com.au claim windows announcement (effective 15 Oct 2025)';
 /** The Australian rules (spec section 4). Never filled in from the US set: a kind without an Australian source is 'open'. */
 const AU: RuleSet = {
-  shipments: { fromDays: 14, untilDays: 180, status: 'confirmed', source: 'AU Shipments to Amazon page: 6 months from verified delivery; the 14-day start is unverified' },
+  shipments: { fromDays: 14, untilDays: 180, status: 'confirmed', source: 'AU Shipments to Amazon, GEYPWTSQRTXXXMVB: 6 months from verified delivery; opens at "eligible for investigation" (not in the API): the 14-day start is a fallback' },
   lost: { fromDays: 7, untilDays: 60, status: 'confirmed', source: `${AU_NOTICE}: 60 days from the reported date; the 7-day wait is Refunzo's` },
   damaged: { fromDays: 0, untilDays: 60, status: 'confirmed', source: `${AU_NOTICE}: 60 days from the reported date` },
   disposed: { fromDays: 0, untilDays: 60, status: 'secondary', confidence: DISPOSAL_CONFIDENCE, source: `${AU_NOTICE}: 60 days; eligibility from policy summaries` },
   missing: { fromDays: 0, untilDays: 60, status: 'confirmed', source: `${AU_NOTICE}: 60 days from the reported date` },
-  // 90 days from the initial claim: Refunzo does not know when that claim was filed, so it counts from Amazon's payment (later, so it can
-  // only end early)
-  underpaid: { fromDays: 0, untilDays: 90, status: 'confirmed', source: `${AU_NOTICE}: re-evaluation 90 days from the initial claim, counted from the payment` },
+  // 90 days from the original reimbursement, which is the payment Refunzo counts from
+  underpaid: { fromDays: 0, untilDays: 90, status: 'confirmed', source: 'AU FBA inventory reimbursement policy, G200213130: re-evaluation within 90 days of the original reimbursement' },
   fee: { fromDays: 0, untilDays: 90, status: 'confirmed', source: 'AU Seller Central GGL7U4JFSDXUTQAJ: fulfilment fee overcharges, 90 days from the charge' },
   other: { fromDays: 0, untilDays: 90, status: 'open', source: 'fallback for an unknown ClaimType' },
   returns: { fromDays: 45, untilDays: 105, status: 'confirmed', source: `${AU_NOTICE} and the AU policy page: 45-105 days after the refund or replacement` },
   removals: { fromDays: 15, untilDays: 135, status: 'confirmed', source: `${AU_NOTICE}: removal lost, 15-135 days from shipment creation` },
-  storage: { fromDays: 0, untilDays: 90, status: 'open', source: 'no Australian source: the US 90 days' },
+  storage: { fromDays: 0, untilDays: 90, status: 'open', source: 'no storage-specific deadline on Amazon\'s AU pages: the 90 days of the fee policy (GGL7U4JFSDXUTQAJ)' },
 };
 
 /** The marketplaces with their own rules (Region as stored on the rows). */

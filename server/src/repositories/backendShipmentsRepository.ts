@@ -9,7 +9,7 @@ import { newBackendShipmentProcessViewModel, type BackendShipmentProcessViewMode
 import { dbDate, dbNum, rawRows, type RepoDeps } from './support.js';
 import type { Repositories } from './index.js';
 import { EMPTY_COSTS } from './productCostsRepository.js';
-import type { ValuationBasis } from '../claims/valuation.js';
+import { capUnitValue, groupBasis, type ValuationBasis } from '../claims/valuation.js';
 import { listAt, splitString } from '../common/dotnetString.js';
 import { tryParseDouble } from '../common/dotnetParse.js';
 import { splitLines, tokenCurrency } from './importSupport.js';
@@ -80,7 +80,7 @@ export class BackendShipmentsRepository extends CommonRepository<BackendShipment
       (b) => b.isActive === true && guidEq(b.personId, token.personId),
       and(eq(this.repos.backendShipmentItems.personIdColumn, personId), eq(this.repos.backendShipmentItems.isActiveColumn, true)),
     );
-    const costs = uniqueList.length === 0 ? EMPTY_COSTS : await this.repos.productCosts.costIndex(token.id);
+    const costs = uniqueList.length === 0 ? EMPTY_COSTS : await this.repos.productCosts.costIndex(token.id, token.region);
     for (const item of uniqueList) {
       const existing = existingByShipmentId.get(item);
       const group = list.filter((l) => l.shipmentId === item);
@@ -109,9 +109,9 @@ export class BackendShipmentsRepository extends CommonRepository<BackendShipment
           discrepancy += units;
           const item = shipItems.find((it) => it.fnSKU === g.fnSKU);
           const cost = costs.find(item?.asin ?? null, g.fnSKU, g.sku);
-          if (cost === null) unknown++; else { known++; gross += units * cost; }
+          if (cost === null) unknown++; else { known++; gross += units * capUnitValue(cost, costs.region)!; }
         }
-        const basis: ValuationBasis = known === 0 ? 'amazon_estimate' : unknown > 0 ? 'partial_cost' : 'cost';
+        const basis: ValuationBasis = groupBasis(known, unknown, costs.kind);
         return { shipmentId: group[0]!.shipmentId, shipmentName: group[0]!.shipmentName, shippedQuantity: shipped, locatedQuantity: located, discrepancyQuantity: discrepancy,
           grossAmount: known === 0 ? (discrepancy > 0 ? null : 0) : gross, basis };
       })();
@@ -227,7 +227,7 @@ export class BackendShipmentsRepository extends CommonRepository<BackendShipment
       }
     }
 
-    const costs = await this.repos.productCosts.costIndex(token.id);
+    const costs = await this.repos.productCosts.costIndex(token.id, token.region);
     const asinOf = new Map((await this.repos.backendShipmentItems.getEntities((b) => b.isActive === true && guidEq(b.personId, token.personId),
       and(eq(this.repos.backendShipmentItems.personIdColumn, token.personId.toLowerCase()), eq(this.repos.backendShipmentItems.isActiveColumn, true))))
       .map((b) => [b.fnSKU, b.asin]));
@@ -241,7 +241,7 @@ export class BackendShipmentsRepository extends CommonRepository<BackendShipment
         paidUnits.set(k(row.shipmentId, l.fnSku), Math.max(0, (paidUnits.get(k(row.shipmentId, l.fnSku)) ?? 0) - l.units)); // a line takes its share once
         if (leftUnits === 0) continue;
         const cost = costs.find(asinOf.get(l.fnSku) ?? null, l.fnSku, l.sku);
-        if (cost === null) unknown += leftUnits; else { known += leftUnits; gross += leftUnits * cost; }
+        if (cost === null) unknown += leftUnits; else { known += leftUnits; gross += leftUnits * capUnitValue(cost, costs.region)!; }
       }
       row.amazonPaidUnits = Math.max(0, units);
       row.amazonPaidAmount = Math.max(0, Math.round((paidMoney.get(row.shipmentId) ?? 0) * 100) / 100);

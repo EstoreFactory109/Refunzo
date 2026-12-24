@@ -57,6 +57,19 @@ export interface UsCard {
   oversize: UsOversizeTier[];
   heavyAbove: number;
   heavy: UsOversizeTier;
+  /** handling fees added to some oversize items (per unit, no price columns) */
+  handling?: UsHandling;
+}
+
+/**
+ * Oversize handling fees (Seller Central, read 24 Dec 2026). Through 14 Jan 2027 the overmax fee (GGCGMQHGX95C5CB8): an Extra-large item up
+ * to 150 lb over 96 in longest side or 130 in length + girth, by shipping weight. From 15 Jan 2027 (G7BWWPF848CW9DGH) the flat product fee
+ * (shortest side under 4 in and median 25 in or more) and the overhang fee (median over 43 in), per tier; one item can pay both.
+ */
+export interface UsHandling {
+  overmax?: { tier: string; maxLongest: number; maxLengthGirth: number; bands: Array<{ upTo: number; fee: number }> };
+  flat?: Readonly<Record<string, number>>;
+  overhang?: Readonly<Record<string, number>>;
 }
 
 export interface AuTier {

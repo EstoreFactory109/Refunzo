@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { newFeeProtector, type FeeProtector } from '../../src/db/schema/entities.js';
 import { applyValuation, claimAmount, postOrderValue, preOrderValue, valuationLabel } from '../../src/claims/valuation.js';
 import { parseCost } from '../../src/repositories/productCostsRepository.js';
 import { newBackendLostInventory, newBackendShipmentItems, newListingItems, newPersonTokens } from '../../src/db/schema/entities.js';
@@ -99,5 +100,22 @@ describe.skipIf(!TEST_MYSQL_URL)('Product costs (real MySQL)', () => {
     expect(us.find('A1', 'other')).toBe(4); // falls back to the ASIN
     expect(us.find('A2', 'FN2', 'sku-2')).toBeNull();
     expect((await k.repos.productCosts.costIndex(TOK_AU)).find('A1', 'FNAU')).toBe(9);
+    expect((await k.repos.productCosts.costIndex(TOK, 'USA')).kind).toBe('cost');
+  });
+
+  it('Australia: the index holds Amazon\'s estimated proceeds (sale price minus estimated fees, fee report rows), never the cost entered', async () => {
+    await seed();
+    await k.repos.productCosts.save(P, [{ personTokenId: TOK_AU, sku: 'sku-1', cost: 9 }]);
+    const fp = (over: Partial<FeeProtector>) => newFeeProtector({ id: uid(), personId: P, region: 'AUS', personTokenId: TOK_AU, sku: 'sku-1', fnSKU: 'FNAU', asin: 'A1',
+      highlightColor: 0, feeProtectorType: 'Amazon', longest: 1, median: 1, shortest: 1, weight: 1, fees: 11.5, salesPrice: 39.95, isActive: true, ...over });
+    await k.repos.feeProtector.insertRange([fp({}), fp({ id: uid(), sku: 'sku-2', fnSKU: 'FN2', asin: 'A2', feeProtectorType: 'Actual', fees: 1 }),
+      fp({ id: uid(), sku: 'sku-3', fnSKU: 'FN3', asin: 'A3', salesPrice: null })], P);
+    const au = await k.repos.productCosts.costIndex(TOK_AU, 'AUS');
+    expect([au.kind, au.region]).toEqual(['proceeds', 'AUS']);
+    expect(au.find('A1', 'FNAU')).toBeCloseTo(28.45, 9);
+    expect(au.find('A2', 'FN2', 'sku-2')).toBeNull(); // the seller's own measurements row is not Amazon's report
+    expect(au.find('A3', 'FN3', 'sku-3')).toBeNull(); // no sale price: no estimate
+    expect(preOrderValue(au.find('A1', 'FNAU'), 1, au)).toEqual({ unitValue: expect.closeTo(28.45, 9), basis: 'proceeds' });
+    expect(preOrderValue(au.find('A1', 'FNAU'), 0.5, au).basis).toBe('reduced_proceeds');
   });
 });

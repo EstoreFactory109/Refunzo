@@ -43,6 +43,8 @@ export const US_2026: UsCard = {
   ],
   heavyAbove: 150,
   heavy: tier('Extra-large 150+ lb', null, null, null, null, null, [{ upTo: Infinity, fees: r(two(194.18, 194.95), 0.19, 151) }]),
+  // overmax handling fee, through 14 Jan 2027 (GGCGMQHGX95C5CB8)
+  handling: { overmax: { tier: 'Extra-large', maxLongest: 96, maxLengthGirth: 130, bands: [{ upTo: 50, fee: 17 }, { upTo: 70, fee: 21 }, { upTo: 150, fee: 25 }] } },
 };
 
 /** US FBA, 15 Jan 2027 (non-peak): standard limits unchanged, bulky split in four, the extra-large tiers become six oversize tiers. */
@@ -78,6 +80,11 @@ export const US_2027: UsCard = {
   ],
   heavyAbove: 150,
   heavy: tier('Special oversize heavy', null, null, null, null, null, [{ upTo: Infinity, fees: r(two(190.50, 191.28), 0.19, 151) }]),
+  // from 15 Jan 2027 the overmax fee is gone; flat product and overhang handling fees per tier (G7BWWPF848CW9DGH)
+  handling: {
+    flat: { 'Small oversize': 8.40, 'Medium oversize': 8.65, 'Large oversize': 9.42, 'Long oversize': 10.48, 'Special oversize light': 21.67, 'Special oversize heavy': 29.53 },
+    overhang: { 'Long oversize': 3.45, 'Special oversize light': 5.23, 'Special oversize heavy': 10.45 },
+  },
 };
 
 /**

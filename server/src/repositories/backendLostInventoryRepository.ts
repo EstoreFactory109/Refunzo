@@ -58,8 +58,8 @@ export class BackendLostInventoryRepository extends CommonRepository<BackendLost
     // and the rest were then hard-deleted with ExpectedAmount 0)
     // QUIRKS #57: valued at the seller's cost (was sale price - fees); no cost: no amount ("Amazon's estimate")
     const tokCurrency = tokenCurrency(token.region);
-    const costs = await this.repos.productCosts.costIndex(token.id);
-    const value = (asin: string, fnSku: string, sku: string) => preOrderValue(costs.find(asin, fnSku, sku));
+    const costs = await this.repos.productCosts.costIndex(token.id, token.region);
+    const value = (asin: string, fnSku: string, sku: string) => preOrderValue(costs.find(asin, fnSku, sku), 1, costs);
 
     for (const [asin, fnSku] of asinFnSKU) {
       const exist = existing.find((a) => a.asin === asin && a.fnSKU === fnSku);
@@ -125,7 +125,7 @@ export class BackendLostInventoryRepository extends CommonRepository<BackendLost
     const updateEntities: BackendLostInventory[] = [];
     const insertEntities: BackendLostInventory[] = [];
     const tokCurrency = tokenCurrency(token.region);
-    const costs = await this.repos.productCosts.costIndex(token.id);
+    const costs = await this.repos.productCosts.costIndex(token.id, token.region);
     const existing = await this.activeForPerson(token.personId);
 
     for (const [asin, fnSku] of asinFnSKU) {
@@ -141,7 +141,7 @@ export class BackendLostInventoryRepository extends CommonRepository<BackendLost
           exist.sku = asinSKU.get(asin)!;
           exist.reimbursedUnits = asinReimb.get(asin)!;
           exist.discrepancyUnits = nSub(nSub(exist.lostUnits, exist.foundUnits), exist.reimbursedUnits);
-          applyValuation(exist, exist.discrepancyUnits, preOrderValue(costs.find(asin, fnSku, exist.sku)));
+          applyValuation(exist, exist.discrepancyUnits, preOrderValue(costs.find(asin, fnSku, exist.sku), 1, costs));
           exist.currency = asinCurr.get(asin)!;
           updateEntities.push(exist);
         }

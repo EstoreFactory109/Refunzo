@@ -53,7 +53,7 @@ export class BackendUnderpaidRepository extends CommonRepository<BackendUnderpai
     const originalIdIndex = headers.indexOf('original-reimbursement-id');
 
     const shipByKey = firstBy(await this.repos.backendShipmentItems.getActiveForPerson(token.personId), (a) => keyOf(a.asin, a.fnSKU, a.currency));
-    const costs = await this.repos.productCosts.costIndex(token.id);
+    const costs = await this.repos.productCosts.costIndex(token.id, token.region);
 
     // Pass 1: parse every line (a bad line throws before any write); reversals first name the payments they cancel
     type Hit = { approvalDate: Date; reimburseId: string; reason: string; sku: string; fnsku: string; asin: string; currency: string; amount: number; quantity: number; owed: UnitValuation };
@@ -81,8 +81,8 @@ export class BackendUnderpaidRepository extends CommonRepository<BackendUnderpai
       if (r.currency !== tokCurrency || reversed.has(r.reimburseId) || /unsellable/i.test(r.condition)) continue;
       const reason = r.reason.toLowerCase();
       let owed: UnitValuation;
-      if (PRE_ORDER_REASONS.has(reason)) owed = preOrderValue(costs.find(r.asin, r.fnsku, r.sku));
-      else if (POST_ORDER_REASONS.has(reason)) owed = postOrderValue(shipByKey.get(keyOf(r.asin, r.fnsku, r.currency)!));
+      if (PRE_ORDER_REASONS.has(reason)) owed = preOrderValue(costs.find(r.asin, r.fnsku, r.sku), 1, costs);
+      else if (POST_ORDER_REASONS.has(reason)) owed = postOrderValue(shipByKey.get(keyOf(r.asin, r.fnsku, r.currency)!), token.region);
       else continue;
       if (owed.unitValue === null) continue; // nothing to compare with
       judged.add(r.reimburseId);
