@@ -346,6 +346,24 @@ describe.skipIf(!TEST_MYSQL_URL)('FeeProtector + BackendFees (real MySQL)', () =
       expect(await raw('SELECT * FROM BackendFees')).toHaveLength(0);
     });
 
+    it('what Amazon refunded itself after re-measuring is taken off: credits of the window\'s orders, shared out by units, never below 0', async () => {
+      await k.repos.feeProtector.insertRange([fee({ fees: 10, fulfillmentFee: 6, unitsSold: 3 }), fee(seller)], P); // 1.5 x 3 = 4.5 overcharged
+      const at = (d: string) => new Date(`${d}T12:00:00Z`);
+      const e = (eventType: 'sale' | 'fee_credit', orderId: string, sku: string, key: string, day: string, quantity: number, amount: number) =>
+        ({ eventType, orderId, sku, eventKey: key, fnSku: null, asin: null, eventDate: at(day), quantity, amount, currency: 'USD', detail: null });
+      await k.repos.returnEvents.store([
+        e('sale', 'o-1', 's1', 'i1', '2026-02-01', 1, 6), e('sale', 'o-1', 'other', 'i2', '2026-02-01', 1, 6), e('fee_credit', 'o-1', '', 'c1', '2026-02-10', 0, 1), // half is s1's
+        e('sale', 'o-2', 's1', 'i3', '2026-02-02', 2, 12), e('fee_credit', 'o-2', '', 'c2', '2026-02-10', 0, 0.8),
+        e('sale', 'o-3', 's1', 'i4', '2025-11-01', 1, 6), e('fee_credit', 'o-3', '', 'c3', '2026-02-10', 0, 5), // sold before the 90 days
+        e('fee_credit', 'o-4', '', 'c4', '2026-02-10', 0, 9), // no line kept for the order
+      ], token());
+      await k.repos.backendFees.fetchAndStoreData(token());
+      expect((await raw('SELECT * FROM BackendFees'))[0]).toMatchObject({ DifferenceInFees: 1.5, Quantity: 3, CreditedAmount: 1.3, ExpectedAmount: 3.2 });
+      await k.repos.returnEvents.store([e('fee_credit', 'o-2', '', 'c5', '2026-02-20', 0, 10)], token());
+      await k.repos.backendFees.fetchAndStoreData(token());
+      expect((await raw('SELECT * FROM BackendFees'))[0]).toMatchObject({ CreditedAmount: 11.3, ExpectedAmount: 0 });
+    });
+
     it('a NULL UnitsSold gives Quantity 0 and nothing to claim', async () => {
       await k.repos.feeProtector.insertRange([fee({ fees: 10, fulfillmentFee: 6, unitsSold: null }), fee(seller)], P);
       await k.repos.backendFees.fetchAndStoreData(token());

@@ -6,14 +6,21 @@ import { dbDate, dbNum, rawRows, type RepoDeps } from './support.js';
 import { splitLines } from './importSupport.js';
 
 /**
- * What the customer-returns claim (BackendOtherClaims, ClaimType 'returns') is worked out from: one row per event of a customer order.
- *   refund         a refund Amazon gave the customer (Finances API RefundEventList), its principal amount
+ * Events of customer orders, one row each, that the customer-returns claim (BackendOtherClaims, ClaimType 'returns') and the fee
+ * overcharge claim (BackendFees) are worked out from:
+ *   refund         a refund Amazon gave the customer (Finances API RefundEventList). Amount is the refunded principal less the referral fee
+ *                  Amazon gave back with it (the Commission line of the refund): what Amazon pays the seller for a unit never returned is
+ *                  that, less the fulfillment fee (QUIRKS #60)
  *   return         a unit the customer sent back (GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA)
  *   reimbursement  Amazon paid the seller for the order (CustomerReturn / CustomerServiceIssue rows of the reimbursements report; a reversal
  *                  of one counts its units back)
+ *   sale           an FBA order line (Finances API ShipmentEventList) of an order with a product the seller gave measurements for; Amount is
+ *                  the fulfillment fee charged on it. Only kept to tell which product a fee_credit belongs to
+ *   fee_credit     fulfillment fee Amazon refunded on an order after re-measuring a product (ServiceFeeEventList, FeeReason
+ *                  WeightDimensionChange; positive = refunded to the seller). SKU is '' (Amazon names only the order)
  * EventKey makes re-reading the same event an update, so the daily reads can overlap.
  */
-export type ReturnEventType = 'refund' | 'return' | 'reimbursement';
+export type ReturnEventType = 'refund' | 'return' | 'reimbursement' | 'sale' | 'fee_credit';
 export interface ReturnEvent {
   eventType: ReturnEventType;
   orderId: string;
@@ -56,7 +63,14 @@ function table(text: string): Record<string, string>[] {
   return out;
 }
 
-/** The refunds in one Finances API listFinancialEvents payload (`payload` of the answer). */
+type Money = { CurrencyCode?: unknown; CurrencyAmount?: unknown };
+const moneyOf = (m: Money | undefined): number => Number(m?.CurrencyAmount ?? 0) || 0;
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+/**
+ * The refunds in one Finances API listFinancialEvents payload (`payload` of the answer). Amount is the refunded principal less the referral
+ * fee refunded with it (Commission in ItemFeeAdjustmentList): Amazon reimburses a unit that never came back at that, less the fulfillment fee.
+ */
 export function parseRefundEvents(payload: unknown): { events: ReturnEvent[]; nextToken: string | null } {
   const p = (payload ?? {}) as { FinancialEvents?: { RefundEventList?: unknown[] }; NextToken?: unknown };
   const events: ReturnEvent[] = [];
@@ -66,25 +80,87 @@ export function parseRefundEvents(payload: unknown): { events: ReturnEvent[]; ne
     if (orderId === '') continue;
     const posted = date(str(e.PostedDate));
     for (const rawItem of e.ShipmentItemAdjustmentList ?? []) {
-      const it = rawItem as { SellerSKU?: unknown; OrderAdjustmentItemId?: unknown; QuantityShipped?: unknown; ItemChargeAdjustmentList?: unknown[] };
+      const it = rawItem as { SellerSKU?: unknown; OrderAdjustmentItemId?: unknown; QuantityShipped?: unknown; ItemChargeAdjustmentList?: unknown[]; ItemFeeAdjustmentList?: unknown[] };
       const sku = str(it.SellerSKU);
       if (sku === '') continue;
-      let amount = 0, currency: string | null = null;
+      let principal = 0, referral = 0, currency: string | null = null;
       for (const rawCharge of it.ItemChargeAdjustmentList ?? []) {
-        const c = rawCharge as { ChargeType?: unknown; ChargeAmount?: { CurrencyCode?: unknown; CurrencyAmount?: unknown } };
+        const c = rawCharge as { ChargeType?: unknown; ChargeAmount?: Money };
         if (str(c.ChargeType) !== 'Principal') continue;
-        amount += Number(c.ChargeAmount?.CurrencyAmount ?? 0) || 0;
+        principal += moneyOf(c.ChargeAmount);
         currency = str(c.ChargeAmount?.CurrencyCode) || currency;
       }
+      for (const rawFee of it.ItemFeeAdjustmentList ?? []) {
+        const f = rawFee as { FeeType?: unknown; FeeAmount?: Money };
+        if (str(f.FeeType) === 'Commission') referral += moneyOf(f.FeeAmount);
+      }
       const qty = Number(it.QuantityShipped ?? 0);
+      const gross = round2(Math.abs(principal)), fee = round2(Math.abs(referral));
       events.push({
         eventType: 'refund', orderId, sku, eventKey: str(it.OrderAdjustmentItemId) || (posted?.toISOString() ?? ''), fnSku: null, asin: null, eventDate: posted,
-        quantity: Number.isFinite(qty) && qty > 0 ? qty : 1, amount: Math.round(Math.abs(amount) * 100) / 100, currency, detail: null,
+        quantity: Number.isFinite(qty) && qty > 0 ? qty : 1, amount: round2(Math.max(0, gross - fee)), currency,
+        detail: fee > 0 ? `principal ${gross}, referral ${fee}` : null,
       });
     }
   }
   const next = str(p.NextToken);
   return { events, nextToken: next === '' ? null : next };
+}
+
+/**
+ * The re-measurement fee credits in one listFinancialEvents payload, and the FBA order lines that say which product each belongs to.
+ * Credits (ServiceFeeEventList, FeeReason WeightDimensionChange) name only the order, so the FBA lines (those charged a fulfillment fee) of
+ * every order with a product in `tracked` (SKUs the seller gave measurements for) are kept as sale events. Amazon gives a credit no date or
+ * id: it is keyed by `windowStart` (the PostedAfter of the read) and its place among the order's credits in the window (`seen`, shared by the
+ * window's pages), so re-reading the same window updates it. Credits of 0 are skipped.
+ */
+export function parseFeeEvents(payload: unknown, tracked: ReadonlySet<string>, windowStart: Date, seen: Map<string, number> = new Map()): { sales: ReturnEvent[]; credits: ReturnEvent[] } {
+  const p = (payload ?? {}) as { FinancialEvents?: { ShipmentEventList?: unknown[]; ServiceFeeEventList?: unknown[] } };
+  const sales: ReturnEvent[] = [], credits: ReturnEvent[] = [];
+  for (const raw of p.FinancialEvents?.ShipmentEventList ?? []) {
+    const e = raw as { AmazonOrderId?: unknown; PostedDate?: unknown; ShipmentItemList?: unknown[] };
+    const orderId = str(e.AmazonOrderId);
+    if (orderId === '') continue;
+    const lines: ReturnEvent[] = [];
+    for (const rawItem of e.ShipmentItemList ?? []) {
+      const it = rawItem as { SellerSKU?: unknown; OrderItemId?: unknown; QuantityShipped?: unknown; ItemFeeList?: unknown[] };
+      const sku = str(it.SellerSKU);
+      let fee = 0, currency: string | null = null;
+      for (const rawFee of it.ItemFeeList ?? []) {
+        const f = rawFee as { FeeType?: unknown; FeeAmount?: Money };
+        if (str(f.FeeType) !== 'FBAPerUnitFulfillmentFee') continue;
+        fee += moneyOf(f.FeeAmount);
+        currency = str(f.FeeAmount?.CurrencyCode) || currency;
+      }
+      if (sku === '' || fee === 0) continue; // not fulfilled by Amazon
+      const qty = Number(it.QuantityShipped ?? 0);
+      lines.push({
+        eventType: 'sale', orderId, sku, eventKey: str(it.OrderItemId) || `${lines.length}`, fnSku: null, asin: null, eventDate: date(str(e.PostedDate)),
+        quantity: Number.isFinite(qty) && qty > 0 ? qty : 1, amount: round2(Math.abs(fee)), currency, detail: null,
+      });
+    }
+    if (lines.some((l) => tracked.has(l.sku))) sales.push(...lines);
+  }
+  for (const raw of p.FinancialEvents?.ServiceFeeEventList ?? []) {
+    const e = raw as { AmazonOrderId?: unknown; FeeReason?: unknown; FeeList?: unknown[] };
+    const orderId = str(e.AmazonOrderId);
+    if (orderId === '' || str(e.FeeReason) !== 'WeightDimensionChange') continue;
+    let amount = 0, currency: string | null = null;
+    for (const rawFee of e.FeeList ?? []) {
+      const f = rawFee as { FeeAmount?: Money };
+      amount += moneyOf(f.FeeAmount);
+      currency = str(f.FeeAmount?.CurrencyCode) || currency;
+    }
+    amount = round2(amount);
+    if (amount === 0) continue;
+    const n = seen.get(orderId) ?? 0;
+    seen.set(orderId, n + 1);
+    credits.push({
+      eventType: 'fee_credit', orderId, sku: '', eventKey: `wdc:${windowStart.toISOString()}:${n}`, fnSku: null, asin: null, eventDate: windowStart,
+      quantity: 0, amount, currency, detail: 'WeightDimensionChange',
+    });
+  }
+  return { sales, credits };
 }
 
 /** The units customers sent back (GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA). */
@@ -145,6 +221,23 @@ export class ReturnEventsRepository {
   /** Drops events older than `before` (the returns claim never looks that far back). */
   async deleteBefore(personTokenId: string, before: Date): Promise<void> {
     await this.deps.db.execute(sql`DELETE FROM ReturnEvents WHERE PersonTokenId = ${personTokenId.toLowerCase()} AND EventDate < ${before}`);
+  }
+
+  /**
+   * Per SKU, the fulfillment fee Amazon refunded itself (fee_credit events) on orders posted since `since`. A credit of an order with several
+   * FBA lines is shared out by units. Credits of orders with no sale line kept (no product with measurements in them) are not counted.
+   */
+  async feeCreditsBySku(personTokenId: string, since: Date): Promise<Map<string, number>> {
+    const tok = personTokenId.toLowerCase();
+    const rows = await rawRows<Record<string, unknown>>(this.deps.db, sql`
+      SELECT s.SKU, SUM(c.Amount * s.Quantity / o.Units) AS Credited
+      FROM (SELECT OrderId, SUM(Amount) AS Amount FROM ReturnEvents WHERE PersonTokenId = ${tok} AND EventType = 'fee_credit' GROUP BY OrderId) c
+      JOIN (SELECT OrderId, SUM(Quantity) AS Units, MIN(EventDate) AS Posted FROM ReturnEvents WHERE PersonTokenId = ${tok} AND EventType = 'sale' GROUP BY OrderId) o
+        ON o.OrderId = c.OrderId
+      JOIN ReturnEvents s ON s.PersonTokenId = ${tok} AND s.EventType = 'sale' AND s.OrderId = c.OrderId
+      WHERE o.Units > 0 AND o.Posted >= ${since}
+      GROUP BY s.SKU`);
+    return new Map(rows.map((r) => [String(r.SKU), round2(dbNum(r.Credited))]));
   }
 
   /** The totals per order and SKU for the orders refunded between `from` and `to` (first refund day). */

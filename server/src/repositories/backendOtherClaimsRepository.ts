@@ -147,20 +147,30 @@ export class BackendOtherClaimsRepository extends CommonRepository<BackendOtherC
 
   /**
    * Customer returns: units refunded (Finances API) but neither sent back (customer returns report) nor paid by Amazon (reimbursements report),
-   * once the refund is old enough to claim (OTHER_RULES.returns.fromDays). Valued at the refunded principal per unit.
+   * once the refund is old enough to claim (OTHER_RULES.returns.fromDays). Valued as Amazon pays it (QUIRKS #60): the refunded principal less
+   * the referral fee refunded with it (both from the refund) and less the fulfillment fee (the Amazon fees report, Fee Protector's Amazon row
+   * for the SKU). Without a fulfillment fee on file the value stays at principal less referral, and Details says so.
    */
   async detectReturns(token: PersonTokens) {
     const today = dayOf(this.nowFn());
     const from = new Date(today.getTime() - RETURNS_LOOKBACK_DAYS * DAY_MS);
     const to = new Date(today.getTime() - (OTHER_RULES.returns.fromDays - 1) * DAY_MS);
+    const fulfillment = new Map<string, number>();
+    for (const f of await this.repos.feeProtector.getAllByPersonId(token.personId)) {
+      if (f.feeProtectorType === 'Amazon' && guidEq(f.personTokenId, token.id) && f.sku && f.fulfillmentFee !== null && f.fulfillmentFee > 0) fulfillment.set(f.sku, f.fulfillmentFee);
+    }
     const found: FoundClaim[] = [];
     for (const o of await this.repos.returnEvents.refundedOrders(token.id, from, to)) {
       const units = o.refunded - Math.max(0, o.returned) - Math.max(0, o.reimbursed);
       if (units <= 0 || o.refunded <= 0) continue;
+      const net = o.refundAmount > 0 ? o.refundAmount / o.refunded : null; // principal less referral, per unit
+      const fee = fulfillment.get(o.sku) ?? null;
+      const unitValue = net === null ? null : Math.max(0, net - (fee ?? 0));
       found.push({
         claimKey: `${o.orderId}|${o.sku}`, sku: o.sku, fnSKU: o.fnSku ?? '', asin: o.asin ?? '', orderId: o.orderId, units,
-        unitValue: o.refundAmount > 0 ? o.refundAmount / o.refunded : null, basis: o.refundAmount > 0 ? 'refund' : 'amazon_estimate', currency: o.currency,
-        eventDate: o.firstRefund, details: `refunded ${o.refunded}, returned ${o.returned}, reimbursed ${o.reimbursed}`,
+        unitValue, basis: net !== null ? 'refund' : 'amazon_estimate', currency: o.currency, eventDate: o.firstRefund,
+        details: `refunded ${o.refunded}, returned ${o.returned}, reimbursed ${o.reimbursed}; `
+          + (net === null ? 'no refund amount' : fee === null ? 'refund less referral fee (fulfillment fee unknown)' : `refund less referral fee and fulfillment fee ${round2(fee)}`),
       });
     }
     await this.repos.returnEvents.deleteBefore(token.id, new Date(today.getTime() - (RETURNS_LOOKBACK_DAYS + 60) * DAY_MS));

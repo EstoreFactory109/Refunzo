@@ -84,7 +84,7 @@ const ADMIN_FIELDS: Record<string, Record<string, string>> = {
   missing: { fnSKU: 'text', asin: 'text', dateAndTime: 'date', referenceId: 'text', reason: 'text', disposition: 'text', discrepancy: 'num', expectedAmount: 'num', currency: 'cur', missingInventoryId: 'id' },
   damaged: { fnSKU: 'text', asin: 'text', dateAndTime: 'date', referenceId: 'text', reason: 'text', disposition: 'text', discrepancy: 'num', expectedAmount: 'num', currency: 'cur', damagedInventoryId: 'id' },
   underpaid: { fnSKU: 'text', reimbursedDate: 'date', reimbursementId: 'text', reason: 'text', amountPerUnit: 'num', amountActual: 'num', reimbursedUnits: 'num', expectedAmount: 'num', currency: 'cur', underpaidId: 'id' },
-  reconFees: { fnSKU: 'text', asin: 'text', quantity: 'num', chargedFee: 'num', actualFee: 'num', differenceInFees: 'num', expectedAmount: 'num', feesId: 'id' },
+  reconFees: { fnSKU: 'text', asin: 'text', quantity: 'num', chargedFee: 'num', actualFee: 'num', differenceInFees: 'num', creditedAmount: 'num', expectedAmount: 'num', feesId: 'id' },
   otherclaims: { claimType: 'text', fnSKU: 'text', sku: 'text', orderId: 'text', eventDate: 'date', units: 'num', unitValue: 'num', details: 'text', expectedAmount: 'num', currency: 'cur', otherClaimId: 'id' },
   reconShipments: { shipmentId: 'text', shippedQuantity: 'num', locatedQuantity: 'num', discrepancyQuantity: 'num', expectedAmount: 'num', currency: 'cur', sellerCentralUrl: 'text' },
 };

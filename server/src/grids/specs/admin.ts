@@ -43,7 +43,7 @@ export const reconciliationSpecs: Record<string, GridSpec<Row>> = {
   damagedinventory: { name: 'admin-damaged', columns: [...inventory, ...tail] },
   underpaid: { name: 'admin-underpaid', columns: [text('fnSKU', 'Fn SKU'), dateCol('reimbursedDate', 'Date'), text('reimbursementId', 'Reimbursement Id'), text('reason', 'Reason'), num('amountPerUnit', 'Amount Per Unit'), num('amountActual', 'Actual'), num('reimbursedUnits', 'Units'), money('expectedAmount', 'Expected Amount'), num('currency', 'Currency'), ...tail] },
   otherclaims: { name: 'admin-other-claims', columns: [text('claimType', 'Type'), text('fnSKU', 'Fn SKU'), text('sku', 'SKU'), text('orderId', 'Order / Month'), dateCol('eventDate', 'Date'), num('units', 'Units'), num('unitValue', 'Per Unit'), text('details', 'Details'), money('expectedAmount', 'Expected Amount'), num('currency', 'Currency'), ...tail] },
-  fees: { name: 'admin-fees', columns: [text('fnSKU', 'Fn SKU'), text('asin', 'ASIN'), num('quantity', 'Quantity'), num('chargedFee', 'Charged Fees'), num('actualFee', 'Fee Preview'), num('differenceInFees', 'Difference'), money('expectedAmount', 'Expected Amount'), ...tail] },
+  fees: { name: 'admin-fees', columns: [text('fnSKU', 'Fn SKU'), text('asin', 'ASIN'), num('quantity', 'Quantity'), num('chargedFee', 'Charged Fees'), num('actualFee', 'Fee Preview'), num('differenceInFees', 'Difference'), money('creditedAmount', 'Credited by Amazon'), money('expectedAmount', 'Expected Amount'), ...tail] },
   shipment: {
     name: 'admin-shipments',
     columns: [

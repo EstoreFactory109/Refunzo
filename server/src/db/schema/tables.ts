@@ -140,6 +140,7 @@ export const backendFees = mysqlTable("BackendFees", {
   claimStatus: varchar("ClaimStatus", { length: 16 }),
   valuationBasis: varchar("ValuationBasis", { length: 16 }),
   unitValue: double("UnitValue"),
+  creditedAmount: double("CreditedAmount"),
 });
 
 export const backendLostInventory = mysqlTable("BackendLostInventory", {

@@ -144,12 +144,12 @@ const SPECS: Spec<CaseRow>[] = [
     updateModel: 'AdminUpdateFeesCaseViewModel', idOf: (m: vm.AdminUpdateFeesCaseViewModel) => m.feesId,
     grid: (e: BackendFees) => vm.newAdminFeesGridViewModel({
       personId: e.personId, personTokenId: e.personTokenId, feesId: e.id, fnSKU: e.fnSKU, asin: e.asin, quantity: e.quantity, chargedFee: r2(e.chargedFee), actualFee: r2(e.actualFee),
-      differenceInFees: r2(e.differenceInFees), expectedAmount: r2(e.expectedAmount), reimbursedAmount: r2(e.reimbursedAmount),
+      differenceInFees: r2(e.differenceInFees), creditedAmount: r2(e.creditedAmount), expectedAmount: r2(e.expectedAmount), reimbursedAmount: r2(e.reimbursedAmount),
       caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
     }),
     columns: (c) => ({
       fnSKU: sqlText(c['fnSKU']!), asin: sqlText(c['asin']!), quantity: sqlNumber(sql`${c['quantity']!}`), chargedFee: money(c['chargedFee']!), actualFee: money(c['actualFee']!),
-      differenceInFees: money(c['differenceInFees']!), expectedAmount: money(c['expectedAmount']!), ...tailSql(c),
+      differenceInFees: money(c['differenceInFees']!), creditedAmount: money(c['creditedAmount']!), expectedAmount: money(c['expectedAmount']!), ...tailSql(c),
     }),
   }),
   spec({ // OtherClaims (BackendOtherClaims: customer returns, removal orders, storage fees; QUIRKS #59)

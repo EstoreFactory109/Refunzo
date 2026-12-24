@@ -142,6 +142,7 @@ export interface AdminFeesGridViewModel {
   chargedFee: number | null;
   actualFee: number | null;
   differenceInFees: number | null;
+  creditedAmount: number | null;
   expectedAmount: number | null;
   reimbursedAmount: number | null;
   caseId: string | null;

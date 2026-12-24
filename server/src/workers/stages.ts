@@ -18,6 +18,7 @@ import type { Redis } from 'ioredis';
 import { addMonths, formatSpApiDate } from '../common/dates.js';
 import { feeUnitsDays } from '../claims/claimRules.js';
 import { dotnetTrim, isNullOrWhiteSpace } from '../common/dotnetString.js';
+import { guidEq } from '../common/guid.js';
 import type { PersonTokens } from '../db/schema/entities.js';
 import type { RawHttp } from '../integrations/rawHttp.js';
 import type { SpApiRequest } from '../integrations/spapi.js';
@@ -28,7 +29,7 @@ import {
 } from '../models/viewModels.js';
 import type { FetchTask, NewTask, TaskStatus } from '../repositories/fetchRepository.js';
 import type { Repositories } from '../repositories/index.js';
-import { parseCustomerReturns, parseOrderReimbursements, parseRefundEvents } from '../repositories/returnEventsRepository.js';
+import { parseCustomerReturns, parseFeeEvents, parseOrderReimbursements, parseRefundEvents } from '../repositories/returnEventsRepository.js';
 import { getSellerUrl, tryDecompressGzip } from './amazonMarketplace.js';
 import { addDaysText, chunkRange, dayStartIn, daysBetween, daysPerReport, fullDaysIn, orderDayZone, parseOrders, planRanges, rangeChunk, salesChannelOf, salesChannelsOf } from './ordersReport.js';
 import type { Pacer } from './pacer.js';
@@ -968,9 +969,11 @@ export const REFUNDS_MAX_PAGES = 300;
 const refundsKey = (tokenId: string) => `refunds:financesFrom:${tokenId.toLowerCase()}`;
 
 /**
- * The customer refunds of the days not read yet (listFinancialEvents, RefundEventList), stored as return events. A window is read to its last
- * page before the next starts, and only a finished window moves the mark, so a run that stops halfway reads that window again next time
- * (the events are upserted). A 403 (the seller did not grant the Finance and Accounting role) is not an error: no returns claims then.
+ * The customer refunds of the days not read yet (listFinancialEvents, RefundEventList), stored as return events, and from the same pages the
+ * fulfillment fee credits Amazon gave after re-measuring a product, with the FBA order lines that tie them to a product with the seller's
+ * measurements (parseFeeEvents; the fee overcharge claim subtracts them, QUIRKS #60). A window is read to its last page before the next
+ * starts, and only a finished window moves the mark, so a run that stops halfway reads that window again next time (the events are
+ * upserted). A 403 (the seller did not grant the Finance and Accounting role) is not an error: no returns claims and no credits then.
  */
 async function refunds(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
   const DAY = 86_400_000;
@@ -978,12 +981,16 @@ async function refunds(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
   const mark = await d.redis.get(refundsKey(ctx.token.id));
   let from = mark ? new Date(mark) : new Date(end.getTime() - REFUNDS_FIRST_DAYS * DAY);
   if (Number.isNaN(from.getTime()) || from.getTime() < end.getTime() - REFUNDS_FIRST_DAYS * DAY) from = new Date(end.getTime() - REFUNDS_FIRST_DAYS * DAY);
-  let pages = 0, stored = 0, windows = 0;
+  let pages = 0, stored = 0, windows = 0, credits = 0;
+  // the products the seller gave measurements for: only their orders can carry a fee overcharge claim
+  const tracked = new Set((await d.repos.feeProtector.getAllByPersonId(ctx.token.personId))
+    .filter((f) => f.feeProtectorType === 'Actual' && guidEq(f.personTokenId, ctx.token.id) && f.sku).map((f) => f.sku));
   while (from < end) {
     const to = new Date(Math.min(from.getTime() + REFUNDS_WINDOW_DAYS * DAY, end.getTime()));
+    const seen = new Map<string, number>();
     let next: string | null = null;
     do {
-      if (pages >= REFUNDS_MAX_PAGES) return { kind: 'done', note: `${stored} refunds from ${windows} windows; page limit reached, the rest next run` };
+      if (pages >= REFUNDS_MAX_PAGES) return { kind: 'done', note: `${stored} refunds, ${credits} fee credits from ${windows} windows; page limit reached, the rest next run` };
       await d.pacer.wait(ctx.token.sellerPartnerId, 'financialEvents');
       const query: [string, string][] = next
         ? [['NextToken', next]]
@@ -994,13 +1001,16 @@ async function refunds(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
       if (status < 200 || status > 299) return { kind: 'failed', error: `listFinancialEvents answered ${status}` };
       const page = parseRefundEvents(data.payload);
       if (page.events.length) stored += await d.repos.returnEvents.store(page.events, ctx.token);
+      const fees = parseFeeEvents(data.payload, tracked, from, seen);
+      if (fees.sales.length) await d.repos.returnEvents.store(fees.sales, ctx.token);
+      if (fees.credits.length) credits += await d.repos.returnEvents.store(fees.credits, ctx.token);
       next = page.nextToken;
     } while (next);
     windows++;
     from = to;
     await d.redis.set(refundsKey(ctx.token.id), from.toISOString());
   }
-  return { kind: 'done', note: `${stored} refunds from ${windows} windows` };
+  return { kind: 'done', note: `${stored} refunds, ${credits} fee credits from ${windows} windows` };
 }
 
 export { ymd as runDateOf };

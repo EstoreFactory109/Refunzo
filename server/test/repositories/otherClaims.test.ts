@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { newFeeProtector, newPersonTokens, type FeeProtector } from '../../src/db/schema/entities.js';
-import { parseCustomerReturns, parseOrderReimbursements, parseRefundEvents, type ReturnEvent } from '../../src/repositories/returnEventsRepository.js';
+import { parseCustomerReturns, parseFeeEvents, parseOrderReimbursements, parseRefundEvents, type ReturnEvent } from '../../src/repositories/returnEventsRepository.js';
 import { parseStorageFees, storageClaims } from '../../src/repositories/backendOtherClaimsRepository.js';
 import { TEST_MYSQL_URL } from '../db/testDb.js';
 import { createKit, U, uid, type Kit } from './kit.js';
@@ -28,6 +28,39 @@ describe('parsers', () => {
     expect(nextToken).toBe('N2');
     expect(events).toEqual([{ eventType: 'refund', orderId: 'o-1', sku: 'sku-a', eventKey: 'adj-1', fnSku: null, asin: null, eventDate: new Date('2025-12-20T12:00:00Z'), quantity: 2, amount: 29.99, currency: 'USD', detail: null }]);
     expect(parseRefundEvents(undefined)).toEqual({ events: [], nextToken: null });
+  });
+
+  it('refunds: the referral fee refunded with the principal is taken off (what Amazon pays for a unit never returned, before the fulfillment fee)', () => {
+    const { events } = parseRefundEvents({ FinancialEvents: { RefundEventList: [
+      { AmazonOrderId: 'o-1', PostedDate: '2026-10-11T00:00:00Z', ShipmentItemAdjustmentList: [
+        { SellerSKU: 'sku-a', OrderAdjustmentItemId: 'adj-1', QuantityShipped: 1,
+          ItemChargeAdjustmentList: [{ ChargeType: 'Principal', ChargeAmount: { CurrencyCode: 'USD', CurrencyAmount: -39.95 } }],
+          ItemFeeAdjustmentList: [{ FeeType: 'Commission', FeeAmount: { CurrencyCode: 'USD', CurrencyAmount: 5.99 } }, { FeeType: 'RefundCommission', FeeAmount: { CurrencyCode: 'USD', CurrencyAmount: -1.2 } }] }] },
+    ] } });
+    expect(events[0]).toMatchObject({ amount: 33.96, detail: 'principal 39.95, referral 5.99' });
+  });
+
+  it('fee events: re-measurement credits by order (0 skipped, keyed by window and place), FBA lines kept only for orders with a measured product', () => {
+    const fba = (sku: string, id: string, qty: number, fee: number) => ({ SellerSKU: sku, OrderItemId: id, QuantityShipped: qty, ItemFeeList: [
+      { FeeType: 'Commission', FeeAmount: { CurrencyCode: 'USD', CurrencyAmount: -5.99 } }, { FeeType: 'FBAPerUnitFulfillmentFee', FeeAmount: { CurrencyCode: 'USD', CurrencyAmount: -fee } }] });
+    const credit = (orderId: string, amount: number) => ({ AmazonOrderId: orderId, FeeReason: 'WeightDimensionChange', FeeList: [
+      { FeeType: 'FBAPerUnitFulfillmentFee', FeeAmount: { CurrencyCode: 'USD', CurrencyAmount: amount } }, { FeeType: 'FBAWeightBasedFee', FeeAmount: { CurrencyCode: 'USD', CurrencyAmount: 0 } }] });
+    const win = new Date('2026-10-01T00:00:00Z');
+    const seen = new Map<string, number>();
+    const payload = { FinancialEvents: {
+      ShipmentEventList: [
+        { AmazonOrderId: 'o-1', PostedDate: '2026-10-05T00:00:00Z', ShipmentItemList: [fba('s1', 'i1', 1, 6.1), fba('s2', 'i2', 2, 11.2)] }, // s1 measured: both lines kept
+        { AmazonOrderId: 'o-2', PostedDate: '2026-10-06T00:00:00Z', ShipmentItemList: [fba('s2', 'i3', 1, 5.6)] }, // no measured product
+        { AmazonOrderId: 'o-3', PostedDate: '2026-10-07T00:00:00Z', ShipmentItemList: [{ SellerSKU: 's1', OrderItemId: 'i4', QuantityShipped: 1, ItemFeeList: [] }] }, // seller-fulfilled
+      ],
+      ServiceFeeEventList: [credit('o-1', 0.17), credit('o-1', 0.15), credit('o-2', 0), { AmazonOrderId: 'o-9', FeeList: [], FeeDescription: 'FBA Inbound Placement Service Fee' }],
+    } };
+    const { sales, credits } = parseFeeEvents(payload, new Set(['s1']), win, seen);
+    expect(sales.map((e) => [e.eventType, e.orderId, e.sku, e.eventKey, e.quantity, e.amount])).toEqual([['sale', 'o-1', 's1', 'i1', 1, 6.1], ['sale', 'o-1', 's2', 'i2', 2, 11.2]]);
+    expect(credits.map((e) => [e.eventType, e.orderId, e.sku, e.eventKey, e.amount, e.eventDate])).toEqual([
+      ['fee_credit', 'o-1', '', 'wdc:2026-10-01T00:00:00.000Z:0', 0.17, win], ['fee_credit', 'o-1', '', 'wdc:2026-10-01T00:00:00.000Z:1', 0.15, win]]);
+    // the next page of the same window carries on counting
+    expect(parseFeeEvents({ FinancialEvents: { ServiceFeeEventList: [credit('o-1', 0.4)] } }, new Set(['s1']), win, seen).credits[0]!.eventKey).toBe('wdc:2026-10-01T00:00:00.000Z:2');
   });
 
   it('customer returns report: one event per returned unit line, keyed by license plate', () => {
@@ -94,6 +127,16 @@ describe.skipIf(!TEST_MYSQL_URL)('BackendOtherClaims detectors (real MySQL)', ()
     await k.repos.returnEvents.store([ev('return', 'o-1', '2026-03-01', 1), ev('return', 'o-4', '2026-03-01', 1)], token());
     expect(await k.repos.backendOtherClaims.detectReturns(token())).toEqual({ inserted: 0, updated: 0, removed: 1 });
     expect((await claims()).filter((c) => c.a === 1).map((c) => [c.o, c.c])).toEqual([['o-4', 'C-9']]);
+  });
+
+  it('returns: valued as Amazon pays them, the refund less referral (in the refund amount) less the fulfillment fee from the fees report', async () => {
+    await k.repos.feeProtector.insertRange([newFeeProtector({ id: uid(), personId: P, personTokenId: TOK, region: 'USA', sku: 'sku-a', fnSKU: 'FN1', asin: 'A1', feeProtectorType: 'Amazon', category: 'Other', longest: 6, median: 6, shortest: 2, dimensionUnits: 'inches', weight: 1.5, weightUnits: 'pounds', fees: 11.6, feesCurrency: 'USD', fulfillmentFee: 5.61, unitsSold: 0, moneyLost: 0 })], P);
+    await k.repos.returnEvents.store([ev('refund', 'o-1', '2025-12-20', 1, 33.96), { ...ev('refund', 'o-2', '2025-12-20', 2, 40), sku: 'sku-b' }], token());
+    await k.repos.backendOtherClaims.detectReturns(token());
+    expect(await raw('SELECT OrderId o, UnitValue v, ExpectedAmount x, Details d FROM BackendOtherClaims ORDER BY OrderId')).toEqual([
+      { o: 'o-1', v: 28.35, x: 28.35, d: 'refunded 1, returned 0, reimbursed 0; refund less referral fee and fulfillment fee 5.61' },
+      { o: 'o-2', v: 20, x: 40, d: 'refunded 2, returned 0, reimbursed 0; refund less referral fee (fulfillment fee unknown)' },
+    ]);
   });
 
   it('removals: units of a completed Return order neither cancelled, shipped, disposed nor in process, valued at the seller\'s cost', async () => {

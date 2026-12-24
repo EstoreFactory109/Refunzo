@@ -37,7 +37,7 @@ export const FEES: ReconConfig = {
   nav: 'fees', title: 'Fees Reconciliation', controller: 'Fees', idKey: 'feesId',
   columns: [
     col.text('fnSKU', 'Fn SKU', '8%'), col.text('asin', 'ASIN', '8%'), col.num('quantity', 'Quantity', '8%'), col.num('chargedFee', 'Charged Fees', '8%'),
-    col.num('actualFee', 'Fee Preview', '8%'), col.num('differenceInFees', 'Difference', '8%'), col.money('expectedAmount', 'Expected Amount', '8%'),
+    col.num('actualFee', 'Fee Preview', '8%'), col.num('differenceInFees', 'Difference', '8%'), col.money('creditedAmount', 'Credited by Amazon', '8%'), col.money('expectedAmount', 'Expected Amount', '8%'),
   ],
 };
 

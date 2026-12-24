@@ -264,6 +264,8 @@ export interface BackendFees {
   claimStatus: string | null;
   valuationBasis: string | null;
   unitValue: number | null;
+  /** Fulfillment fee Amazon already refunded itself on the claim window's orders (re-measurement credits; migration 021). */
+  creditedAmount: number | null;
 }
 /** new BackendFees() with the C# property initialisers / default(T) values. */
 export function newBackendFees(init: Partial<BackendFees> = {}): BackendFees {
@@ -297,6 +299,7 @@ export function newBackendFees(init: Partial<BackendFees> = {}): BackendFees {
     claimStatus: null,
     valuationBasis: null,
     unitValue: null,
+    creditedAmount: null,
     ...init,
   };
 }
