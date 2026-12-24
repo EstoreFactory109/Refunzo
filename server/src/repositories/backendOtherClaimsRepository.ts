@@ -4,7 +4,7 @@ import { CommonRepository } from '../db/commonRepository.js';
 import { backendOtherClaims } from '../db/schema/tables.js';
 import { tableMeta } from '../db/schema/meta.js';
 import { newBackendOtherClaims, type BackendOtherClaims, type FeeProtector, type OtherClaimType, type PersonTokens } from '../db/schema/entities.js';
-import { OTHER_RULES, stampClaim } from '../claims/claimRules.js';
+import { ruleFor, stampClaim } from '../claims/claimRules.js';
 import { capUnitValue, type ValuationBasis } from '../claims/valuation.js';
 import { listAt, splitString } from '../common/dotnetString.js';
 import type { RepoDeps } from './support.js';
@@ -147,14 +147,14 @@ export class BackendOtherClaimsRepository extends CommonRepository<BackendOtherC
 
   /**
    * Customer returns: units refunded (Finances API) but neither sent back (customer returns report) nor paid by Amazon (reimbursements report),
-   * once the refund is old enough to claim (OTHER_RULES.returns.fromDays). Valued as Amazon pays it (QUIRKS #60): the refunded principal less
+   * once the refund is old enough to claim (ruleFor('returns', region).fromDays). Valued as Amazon pays it (QUIRKS #60): the refunded principal less
    * the referral fee refunded with it (both from the refund) and less the fulfillment fee (the Amazon fees report, Fee Protector's Amazon row
    * for the SKU). Without a fulfillment fee on file the value stays at principal less referral, and Details says so.
    */
   async detectReturns(token: PersonTokens) {
     const today = dayOf(this.nowFn());
     const from = new Date(today.getTime() - RETURNS_LOOKBACK_DAYS * DAY_MS);
-    const to = new Date(today.getTime() - (OTHER_RULES.returns.fromDays - 1) * DAY_MS);
+    const to = new Date(today.getTime() - (ruleFor('returns', token.region).fromDays - 1) * DAY_MS);
     const fulfillment = new Map<string, number>();
     for (const f of await this.repos.feeProtector.getAllByPersonId(token.personId)) {
       if (f.feeProtectorType === 'Amazon' && guidEq(f.personTokenId, token.id) && f.sku && f.fulfillmentFee !== null && f.fulfillmentFee > 0) fulfillment.set(f.sku, f.fulfillmentFee);
@@ -187,7 +187,7 @@ export class BackendOtherClaimsRepository extends CommonRepository<BackendOtherC
   async detectRemovals(token: PersonTokens) {
     const costs = await this.repos.productCosts.costIndex(token.id);
     const found: FoundClaim[] = [];
-    const settledBefore = dayOf(this.nowFn()).getTime() - OTHER_RULES.removals.fromDays * DAY_MS;
+    const settledBefore = dayOf(this.nowFn()).getTime() - ruleFor('removals', token.region).fromDays * DAY_MS;
     for (const o of await this.repos.removalOrders.forToken(token.id)) {
       if (o.orderType.toLowerCase() !== 'return' || !['completed', 'cancelled'].includes(o.orderStatus.toLowerCase())) continue;
       const lastMoved = o.lastUpdatedDate ?? o.requestDate;

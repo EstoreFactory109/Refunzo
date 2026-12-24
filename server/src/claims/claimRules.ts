@@ -7,9 +7,9 @@ import type { OtherClaimType } from '../db/schema/entities.js';
  * When Amazon accepts each kind of claim, and the status that gives a claim today.
  *
  * Amazon cut most windows from 18 months to 60 days (23 Oct 2024) and pays warehouse losses itself (1 Nov 2024). Windows count from the
- * claim's day (claimDates.ts, or the row's EventDate when the import knows it better). `verified: true` = checked on Amazon's own Seller
- * Central help pages (24 Dec 2026, pages named in `source`); `verified: false` = Amazon's pages do not say, the research report's safe
- * default is used. A rule may set `verifyAfterDays` where a disputed window's shorter reading ends: a claim past it is still listed but
+ * claim's day (claimDates.ts, or the row's EventDate when the import knows it better). Each marketplace has its own rule set (USA, AUS; the
+ * final rules spec of 24 Dec 2026); every rule carries the spec's status (confirmed / secondary / heuristic / open), and `verified` means
+ * confirmed on an Amazon page. Other marketplaces get the US numbers marked open. A rule may set `verifyAfterDays` where a disputed window's shorter reading ends: a claim past it is still listed but
  * marked 'verify' instead of expired (no rule needs it since the 24 Dec 2026 check).
  *
  * Statuses: not_yet (too early to file), open, verify (past the short reading of a disputed window), expired (not counted in any total),
@@ -18,6 +18,13 @@ import type { OtherClaimType } from '../db/schema/entities.js';
 export type ClaimStatus = 'not_yet' | 'open' | 'verify' | 'expired' | 'case';
 export const CLAIM_STATUSES: readonly ClaimStatus[] = ['not_yet', 'open', 'verify', 'expired', 'case'];
 
+/**
+ * How firm a rule is (the final rules spec, 24 Dec 2026): confirmed = stated on an Amazon help page; secondary = an Amazon announcement,
+ * forum post or policy summary; heuristic = Refunzo's own choice; open = not checked for this marketplace yet.
+ */
+export type RuleStatus = 'confirmed' | 'secondary' | 'heuristic' | 'open';
+export const RULE_STATUS_LABEL: Record<RuleStatus, string> = { confirmed: 'Confirmed', secondary: 'Secondary', heuristic: 'Estimate', open: 'Unconfirmed' };
+
 export interface WindowRule {
   /** first day a claim may be filed, in days after the claim's day */
   fromDays: number;
@@ -25,51 +32,84 @@ export interface WindowRule {
   untilDays: number | null;
   /** past this many days the window is disputed: still claimable by the longer reading, marked 'verify' */
   verifyAfterDays?: number;
-  /** whether the window was confirmed in Seller Central (false = the research report's safe default) */
-  verified: boolean;
+  /** how firm the rule is (the spec's status tag) */
+  status: RuleStatus;
+  /** a warning the lists show next to every claim of this kind (e.g. disposals Amazon often refuses) */
+  confidence?: string;
   /** where the numbers come from */
   source: string;
 }
+/** A rule as callers get it: `verified` = confirmed on an Amazon page. */
+export type MarketRule = WindowRule & { verified: boolean };
 
-/** The US rules, used for every marketplace without its own entry below. */
-const DEFAULT_RULES: Record<ClaimKind, WindowRule> = {
-  // within nine months of the verified delivery to the fulfillment center (270 days, the short end of nine months); one claim per shipment.
-  // The page gives no earliest day: 14 days are kept (Amazon's Sep 2026 post) so Amazon finishes receiving first.
-  shipments: { fromDays: 14, untilDays: 270, verified: true, source: 'Shipment to Amazon claims, GEYPWTSQRTXXXMVB (nine months from delivery)' },
-  // 60 days from the day the item was reported lost or damaged in the Inventory Ledger; Amazon pays most itself, so a lost claim waits 7 days
-  // for the automatic payment first (the 7 days are Refunzo's, not Amazon's)
-  lost: { fromDays: 7, untilDays: 60, verified: true, source: 'Fulfillment center operations claims, GGEV4254LJJ9BAEG (60 days)' },
-  damaged: { fromDays: 0, untilDays: 60, verified: true, source: 'Fulfillment center operations claims, GGEV4254LJJ9BAEG (60 days)' },
-  disposed: { fromDays: 0, untilDays: 60, verified: true, source: 'Fulfillment center operations claims, GGEV4254LJJ9BAEG (60 days)' },
-  missing: { fromDays: 0, untilDays: 60, verified: true, source: 'Fulfillment center operations claims, GGEV4254LJJ9BAEG (60 days)' },
-  // a valuation dispute: Amazon confirms 60 days from the payment for customer-return payments; its pages give no deadline for other reasons
-  underpaid: { fromDays: 0, untilDays: 60, verified: false, source: 'policy G200213130: 60 days after a customer-return reimbursement; other reasons not stated' },
-  // itemized fee errors: 90 days from each charge (Amazon staff forum guide)
-  fee: { fromDays: 0, untilDays: 90, verified: false, source: 'Amazon staff forum guide: 90 days for itemized fee errors' },
-  // BackendOtherClaims: each row's window comes from its ClaimType (OTHER_RULES below); this entry is only the fallback for an unknown type
-  other: { fromDays: 0, untilDays: 90, verified: false, source: 'fallback for an unknown ClaimType' },
+/** Every kind a window exists for: the claim tables, and each ClaimType of BackendOtherClaims. */
+export type RuleKind = ClaimKind | OtherClaimType;
+type RuleSet = Record<RuleKind, WindowRule>;
+
+const FC_US = 'Fulfillment center operations claims, GGEV4254LJJ9BAEG (60 days from the date in the Inventory Ledger)';
+const DISPOSAL_CONFIDENCE = 'Likely denied: confirm it was Amazon\'s error';
+
+/** The US rules (spec section 1-3). Other marketplaces without their own set use these, marked 'open' (ruleFor). */
+const US: RuleSet = {
+  // nine months (270 days, the short end) from the verified delivery; one claim per shipment. Amazon opens a claim when the shipment is
+  // "eligible for investigation", which the API does not give: 14 days (Amazon's Sep 2026 post) stand in for it
+  shipments: { fromDays: 14, untilDays: 270, status: 'confirmed', source: 'Shipment to Amazon claims, GEYPWTSQRTXXXMVB (nine months from delivery); the 14-day start is a fallback' },
+  // Amazon pays most lost units itself: a lost claim waits 7 days for that payment first (Refunzo's wait, not Amazon's)
+  lost: { fromDays: 7, untilDays: 60, status: 'confirmed', source: `${FC_US}; the 7-day wait is Refunzo's` },
+  damaged: { fromDays: 0, untilDays: 60, status: 'confirmed', source: FC_US },
+  // the window is Amazon's; whether a disposal is claimable rests on policy summaries (spec section 2), so every one is flagged
+  disposed: { fromDays: 0, untilDays: 60, status: 'secondary', confidence: DISPOSAL_CONFIDENCE, source: `${FC_US}; eligibility from policy summaries` },
+  missing: { fromDays: 0, untilDays: 60, status: 'confirmed', source: FC_US },
+  // 60 days after the reimbursement: Amazon states it for customer-return payments, applied to every reason as the safe reading
+  underpaid: { fromDays: 0, untilDays: 60, status: 'secondary', source: 'policy G200213130: 60 days after a customer-return reimbursement, applied to all' },
+  // weight / dimension fee errors: 90 days from each charge
+  fee: { fromDays: 0, untilDays: 90, status: 'confirmed', source: 'weight and dimension fee policy: 90 days from the charge' },
+  other: { fromDays: 0, untilDays: 90, status: 'open', source: 'fallback for an unknown ClaimType' },
+  returns: { fromDays: 60, untilDays: 120, status: 'confirmed', source: 'Customer return claims, G9N934L7Y4SFWPJ4 (60-120 days after the refund or replacement)' },
+  // removal units lost in transit: within 75 days of the removal shipment's creation (counted from the order's request date, which can only
+  // end early); detectRemovals lists a claim only 15 days after the order's last update ("after the last confirmed movement")
+  removals: { fromDays: 15, untilDays: 75, status: 'confirmed', source: 'Removal claims, G9ZB3H4DP4H72U6R (15 days after last movement, 75 days from shipment creation)' },
+  storage: { fromDays: 0, untilDays: 90, status: 'confirmed', source: 'weight and dimension fee policy: 90 days from the storage fee charge' },
 };
 
-/** The windows of the claim types kept in BackendOtherClaims (ClaimType). */
-export const OTHER_RULES: Record<OtherClaimType, WindowRule> = {
-  // a refund without a return: no sooner than 60 and no later than 120 days after the customer refund or replacement
-  returns: { fromDays: 60, untilDays: 120, verified: true, source: 'Customer return claims, G9N934L7Y4SFWPJ4 (60-120 days)' },
-  // removal order units lost: within 75 days of the removal shipment's creation, counted here from the order's request date; the 15 days
-  // "after the last confirmed movement" are applied by detectRemovals, which lists a claim only from 15 days after the order's last update
-  removals: { fromDays: 15, untilDays: 75, verified: true, source: 'Removal claims, G9ZB3H4DP4H72U6R (15 days after last movement, 75 days from shipment creation)' },
-  // storage fees charged on inflated dimensions: an itemized fee error, 90 days from the charge
-  storage: { fromDays: 0, untilDays: 90, verified: false, source: 'Amazon staff forum guide: 90 days for itemized fee errors' },
+const AU_NOTICE = 'Amazon.com.au claim windows announcement (effective 15 Oct 2025)';
+/** The Australian rules (spec section 4). Never filled in from the US set: a kind without an Australian source is 'open'. */
+const AU: RuleSet = {
+  shipments: { fromDays: 14, untilDays: 180, status: 'confirmed', source: 'AU Shipments to Amazon page: 6 months from verified delivery; the 14-day start is unverified' },
+  lost: { fromDays: 7, untilDays: 60, status: 'confirmed', source: `${AU_NOTICE}: 60 days from the reported date; the 7-day wait is Refunzo's` },
+  damaged: { fromDays: 0, untilDays: 60, status: 'confirmed', source: `${AU_NOTICE}: 60 days from the reported date` },
+  disposed: { fromDays: 0, untilDays: 60, status: 'secondary', confidence: DISPOSAL_CONFIDENCE, source: `${AU_NOTICE}: 60 days; eligibility from policy summaries` },
+  missing: { fromDays: 0, untilDays: 60, status: 'confirmed', source: `${AU_NOTICE}: 60 days from the reported date` },
+  // 90 days from the initial claim: Refunzo does not know when that claim was filed, so it counts from Amazon's payment (later, so it can
+  // only end early)
+  underpaid: { fromDays: 0, untilDays: 90, status: 'confirmed', source: `${AU_NOTICE}: re-evaluation 90 days from the initial claim, counted from the payment` },
+  fee: { fromDays: 0, untilDays: 90, status: 'open', source: 'no Australian source: the US 90 days' },
+  other: { fromDays: 0, untilDays: 90, status: 'open', source: 'fallback for an unknown ClaimType' },
+  returns: { fromDays: 45, untilDays: 105, status: 'confirmed', source: `${AU_NOTICE} and the AU policy page: 45-105 days after the refund or replacement` },
+  removals: { fromDays: 15, untilDays: 135, status: 'confirmed', source: `${AU_NOTICE}: removal lost, 15-135 days from shipment creation` },
+  storage: { fromDays: 0, untilDays: 90, status: 'open', source: 'no Australian source: the US 90 days' },
 };
-export const OTHER_CLAIM_TYPES = Object.keys(OTHER_RULES) as OtherClaimType[];
+
+/** The marketplaces with their own rules (Region as stored on the rows). */
+export const RULE_SETS: Record<'USA' | 'AUS', RuleSet> = { USA: US, AUS: AU };
+const OTHER_TYPES: OtherClaimType[] = ['returns', 'removals', 'storage'];
+export const OTHER_CLAIM_TYPES = OTHER_TYPES;
+
+const setOf = (region: string | null | undefined): { set: RuleSet; own: boolean; key: string } => {
+  const key = (region ?? '').trim().toUpperCase();
+  const own = (RULE_SETS as Record<string, RuleSet>)[key];
+  return own ? { set: own, own: true, key } : { set: US, own: false, key };
+};
 
 /**
- * Marketplace-specific rules (Region as stored on the rows). No Amazon.com.au source was found: Australia uses the US rules until checked.
- * Add an entry here (only the kinds that differ) once a marketplace's windows are confirmed.
+ * The rule of a kind in a marketplace. USA and AUS have their own sets; any other marketplace gets the US numbers marked 'open' (the user's
+ * decision, 24 Dec 2026: the US rules, unconfirmed). A row without a region is treated as US.
  */
-const REGION_RULES: Record<string, Partial<Record<ClaimKind, WindowRule>>> = {};
-
-export function ruleFor(kind: ClaimKind, region: string | null | undefined): WindowRule {
-  return REGION_RULES[(region ?? '').trim().toUpperCase()]?.[kind] ?? DEFAULT_RULES[kind];
+export function ruleFor(kind: RuleKind, region: string | null | undefined): MarketRule {
+  const { set, own, key } = setOf(region);
+  const r = set[kind] ?? set.other;
+  if (own || key === '') return { ...r, verified: r.status === 'confirmed' };
+  return { ...r, status: 'open', verified: false, source: `${r.source} (US rule, not confirmed for ${key})` };
 }
 
 /** Days of sales a fee overcharge claim counts: the fee claim window (each charge has its own 90 days). */
@@ -85,9 +125,9 @@ const dayOf = (d: Date): Date => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCM
 const plusDays = (d: Date, n: number): Date => new Date(dayOf(d).getTime() + n * DAY_MS);
 
 /** The window of a claim that happened on `eventDate`; null when the claim has no day. */
-export function windowFor(kind: ClaimKind | OtherClaimType, region: string | null | undefined, eventDate: Date | null | undefined): ClaimWindow | null {
+export function windowFor(kind: RuleKind, region: string | null | undefined, eventDate: Date | null | undefined): ClaimWindow | null {
   if (!eventDate || Number.isNaN(eventDate.getTime())) return null;
-  const r = (OTHER_RULES as Record<string, WindowRule>)[kind] ?? ruleFor(kind as ClaimKind, region);
+  const r = ruleFor(kind, region);
   return {
     claimableFrom: plusDays(eventDate, r.fromDays),
     claimVerifyAfter: r.verifyAfterDays === undefined ? null : plusDays(eventDate, r.verifyAfterDays),
@@ -120,7 +160,7 @@ export interface ClaimColumns extends ClaimStatusInput {
 }
 
 /** Sets a row's window and status from its day (an import calling it on insert / update keeps the row right before the daily sweep). */
-export function stampClaim<T extends ClaimColumns>(row: T, kind: ClaimKind | OtherClaimType, eventDate: Date | null, today: Date): T {
+export function stampClaim<T extends ClaimColumns>(row: T, kind: RuleKind, eventDate: Date | null, today: Date): T {
   const w = windowFor(kind, row.region, eventDate);
   row.claimableFrom = w?.claimableFrom ?? null;
   row.claimVerifyAfter = w?.claimVerifyAfter ?? null;
@@ -147,17 +187,15 @@ export function claimStatusSql(today: Date): SQL {
 /** The claims that count in a total: everything but expired (a row the daily run has not stamped yet counts). */
 export const NOT_EXPIRED_SQL: SQL = sql.raw(`(ClaimStatus IS NULL OR ClaimStatus <> 'expired')`);
 
-/** `day + n days` for a rule field, per marketplace: a CASE over the regions with their own rule, else the default. */
+/** `day + n days` for a rule field, per marketplace: AUS rows take the Australian set, every other row the US numbers. */
 function offsetSql(kind: ClaimKind, day: SQL, pick: (r: WindowRule) => number | null | undefined): SQL {
   const at = (n: number | null | undefined): SQL => (n === null || n === undefined ? sql`NULL` : sql`DATE_ADD(DATE(${day}), INTERVAL ${sql.raw(String(n))} DAY)`);
-  if (kind === 'other') { // one table, a window per ClaimType
-    const whens = OTHER_CLAIM_TYPES.map((t) => sql`WHEN ClaimType = ${t} THEN ${at(pick(OTHER_RULES[t]))}`);
-    return sql`(CASE ${sql.join(whens, sql` `)} ELSE ${at(pick(DEFAULT_RULES.other))} END)`;
-  }
-  const regions = Object.keys(REGION_RULES).filter((r) => REGION_RULES[r]![kind]);
-  if (regions.length === 0) return at(pick(DEFAULT_RULES[kind]));
-  const whens = regions.map((r) => sql`WHEN UPPER(TRIM(Region)) = ${r} THEN ${at(pick(REGION_RULES[r]![kind]!))}`);
-  return sql`(CASE ${sql.join(whens, sql` `)} ELSE ${at(pick(DEFAULT_RULES[kind]))} END)`;
+  const forSet = (set: RuleSet): SQL => {
+    if (kind !== 'other') return at(pick(set[kind]));
+    const whens = OTHER_TYPES.map((t) => sql`WHEN ClaimType = ${t} THEN ${at(pick(set[t]))}`); // one table, a window per ClaimType
+    return sql`(CASE ${sql.join(whens, sql` `)} ELSE ${at(pick(set.other))} END)`;
+  };
+  return sql`(CASE WHEN UPPER(TRIM(Region)) = 'AUS' THEN ${forSet(AU)} ELSE ${forSet(US)} END)`;
 }
 
 /** The day a row's window counts from: its EventDate, else the kind's day (claimDates.ts), else none. */

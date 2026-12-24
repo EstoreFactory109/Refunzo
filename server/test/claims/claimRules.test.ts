@@ -23,17 +23,33 @@ describe('claim windows (pure)', () => {
     expect([ymd(r.claimableFrom), ymd(r.claimVerifyAfter), ymd(r.claimableUntil)]).toEqual(['2026-11-30', null, '2027-01-29']);
     const m = windowFor('removals', 'USA', day('2026-10-01'))!;
     expect([ymd(m.claimableFrom), ymd(m.claimVerifyAfter), ymd(m.claimableUntil)]).toEqual(['2026-10-16', null, '2026-12-15']);
-    for (const k of ['shipments', 'lost', 'damaged', 'disposed', 'missing'] as const) expect(ruleFor(k, 'USA').verified).toBe(true);
-    expect(ruleFor('underpaid', 'USA').verified).toBe(false); // Amazon confirms 60 days only for customer-return payments
+    for (const k of ['shipments', 'lost', 'damaged', 'missing', 'returns', 'removals', 'fee', 'storage'] as const) expect(ruleFor(k, 'USA').verified).toBe(true);
+    expect(ruleFor('underpaid', 'USA').status).toBe('secondary'); // Amazon states 60 days for customer-return payments, applied to all
+    expect(ruleFor('disposed', 'USA')).toMatchObject({ status: 'secondary', confidence: expect.stringContaining('Likely denied') });
   });
   it('warehouse losses: 60 days, lost waits 7 days for the automatic payment; fee errors 90 days', () => {
     expect(ymd(windowFor('damaged', 'USA', day('2026-11-01'))!.claimableUntil)).toBe('2026-12-31');
     expect(ymd(windowFor('lost', 'USA', day('2026-11-01'))!.claimableFrom)).toBe('2026-11-08');
     expect(ymd(windowFor('fee', 'USA', day('2026-11-01'))!.claimableUntil)).toBe('2027-01-30');
   });
-  it('a claim without a day has no window; Australia uses the US rules until confirmed', () => {
+  it('a claim without a day has no window', () => {
     expect(windowFor('lost', 'USA', null)).toBeNull();
-    expect(ruleFor('damaged', 'AUS')).toEqual(ruleFor('damaged', 'USA'));
+  });
+  it('Australia has its own rules (spec section 4), never the US ones', () => {
+    const w = (k: Parameters<typeof windowFor>[0]) => { const x = windowFor(k, 'AUS', day('2026-10-01'))!; return [ymd(x.claimableFrom), ymd(x.claimableUntil)]; };
+    expect(w('returns')).toEqual(['2026-11-15', '2027-01-14']); // 45-105 days
+    expect(w('removals')).toEqual(['2026-10-16', '2027-02-13']); // 15-135 days
+    expect(w('underpaid')).toEqual(['2026-10-01', '2026-12-30']); // 90 days
+    expect(w('shipments')).toEqual(['2026-10-15', '2027-03-30']); // 6 months (180 days)
+    expect(w('damaged')).toEqual(['2026-10-01', '2026-11-30']); // 60 days
+    expect(ruleFor('fee', 'AUS')).toMatchObject({ status: 'open', verified: false }); // no Australian source yet
+    expect(ruleFor('returns', ' aus ').untilDays).toBe(105);
+  });
+  it('other marketplaces get the US numbers, marked unconfirmed', () => {
+    expect(ruleFor('returns', 'GBR')).toMatchObject({ fromDays: 60, untilDays: 120, status: 'open', verified: false });
+    expect(ruleFor('returns', 'GBR').source).toContain('not confirmed for GBR');
+    expect(ruleFor('damaged', 'IND').untilDays).toBe(60);
+    expect(ruleFor('damaged', null)).toMatchObject({ status: 'confirmed' }); // no region: US
   });
   it('status on a day: not yet / open / verify / expired, and a case id wins', () => {
     const w = { caseId: null, claimableFrom: day('2026-10-15'), claimVerifyAfter: day('2026-10-31'), claimableUntil: day('2027-06-28') }; // a disputed window
@@ -99,6 +115,19 @@ describe.skipIf(!TEST_MYSQL_URL)('claim sweep and totals (real MySQL)', () => {
     // received 10 Dec: claimable from 24 Dec
     expect((await raw('SELECT ClaimStatus s, DATE_FORMAT(ClaimableFrom, "%Y-%m-%d") f FROM BackendShipments'))[0]).toEqual({ s: 'not_yet', f: '2026-12-24' });
     expect((await raw('SELECT ClaimStatus s FROM BackendFees'))[0]).toEqual({ s: 'open' });
+  });
+
+  it('each row takes its own marketplace\'s window: AUS 45-105 / 135 days, US and others 60-120 / 75', async () => {
+    const other = (region: string, claimType: string, key: string) => raw(`INSERT INTO BackendOtherClaims (Id, PersonId, Region, PersonTokenId, ClaimType, ClaimKey, IsActive, EventDate)
+      VALUES ('${uid()}', '${P}', '${region}', '${TOK.toLowerCase()}', '${claimType}', '${key}', 1, '2026-10-01')`);
+    await other('USA', 'returns', 'us-r'); await other('AUS', 'returns', 'au-r'); await other('GBR', 'returns', 'gb-r');
+    await other('USA', 'removals', 'us-m'); await other('AUS', 'removals', 'au-m');
+    await k.repos.backendDamagedInventory.insert(damaged({ referenceId: 'au', region: 'AUS', dateAndTime: day('2026-10-01') }), P);
+    await k.repos.claims.sweep(TOK, today);
+    expect(await raw('SELECT ClaimKey k, DATE_FORMAT(ClaimableFrom, "%Y-%m-%d") f, DATE_FORMAT(ClaimableUntil, "%Y-%m-%d") u FROM BackendOtherClaims ORDER BY ClaimKey')).toEqual([
+      { k: 'au-m', f: '2026-10-16', u: '2027-02-13' }, { k: 'au-r', f: '2026-11-15', u: '2027-01-14' },
+      { k: 'gb-r', f: '2026-11-30', u: '2027-01-29' }, { k: 'us-m', f: '2026-10-16', u: '2026-12-15' }, { k: 'us-r', f: '2026-11-30', u: '2027-01-29' }]);
+    expect((await raw('SELECT DATE_FORMAT(ClaimableUntil, "%Y-%m-%d") u FROM BackendDamagedInventory'))[0].u).toBe('2026-11-30');
   });
 
   it('expired claims leave Expected Refund; claims not stamped yet still count', async () => {
