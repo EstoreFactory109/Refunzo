@@ -29,7 +29,7 @@ import {
 } from '../models/viewModels.js';
 import type { FetchTask, NewTask, TaskStatus } from '../repositories/fetchRepository.js';
 import type { Repositories } from '../repositories/index.js';
-import { parseCustomerReturns, parseFeeEvents, parseOrderReimbursements, parseRefundEvents } from '../repositories/returnEventsRepository.js';
+import { parseCustomerReturns, parseFeeEvents, parseOrderReimbursements, parseRefundEvents, parseSaleLines, type ReturnEvent } from '../repositories/returnEventsRepository.js';
 import { getSellerUrl, tryDecompressGzip } from './amazonMarketplace.js';
 import { addDaysText, chunkRange, dayStartIn, daysBetween, daysPerReport, fullDaysIn, orderDayZone, parseOrders, planRanges, rangeChunk, salesChannelOf, salesChannelsOf } from './ordersReport.js';
 import type { Pacer } from './pacer.js';
@@ -968,6 +968,8 @@ export const REFUNDS_FIRST_DAYS = 120;
 export const REFUNDS_WINDOW_DAYS = 7;
 /** pages read per run at most; the rest waits for the next run (listFinancialEvents allows one call every 2 s) */
 export const REFUNDS_MAX_PAGES = 300;
+/** at most this many refunded orders read by order a run (getFinancialEventsForOrder), the rest next run */
+export const REFUNDS_MAX_ORDERS = 100;
 const refundsKey = (tokenId: string) => `refunds:financesFrom:${tokenId.toLowerCase()}`;
 
 /**
@@ -1012,7 +1014,41 @@ async function refunds(ctx: StageContext, d: StageDeps): Promise<StageOutcome> {
     from = to;
     await d.redis.set(refundsKey(ctx.token.id), from.toISOString());
   }
-  return { kind: 'done', note: `${stored} refunds, ${credits} fee credits from ${windows} windows` };
+  const read = await refundedOrderSales(ctx, d, new Date(end.getTime() - REFUNDS_FIRST_DAYS * DAY));
+  return { kind: 'done', note: `${stored} refunds, ${credits} fee credits from ${windows} windows; ${read}` };
+}
+
+/**
+ * Reads the refunded orders not yet read by order (getFinancialEventsForOrder), at most REFUNDS_MAX_ORDERS a run, newest first, the rest next
+ * run: the fulfillment fee Amazon charged on each is what it takes off when it pays for a unit never returned (spec US-3, QUIRKS #63). An
+ * order with no FBA line is marked 'not FBA' (shipped by the seller: no returns claim), one Amazon gives no sale for 'no sale found'.
+ */
+async function refundedOrderSales(ctx: StageContext, d: StageDeps, since: Date): Promise<string> {
+  const orders = await d.repos.returnEvents.refundedOrdersToRead(ctx.token.id, since, REFUNDS_MAX_ORDERS);
+  let read = 0;
+  for (const orderId of orders) {
+    const sales: ReturnEvent[] = [], seen = new Set<string>();
+    let next: string | null = null, pages = 0;
+    do {
+      await d.pacer.wait(ctx.token.sellerPartnerId, 'financialEvents');
+      const query: [string, string][] = next ? [['NextToken', next]] : [['MaxResultsPerPage', '100']];
+      const { status, data } = await api<FinancialEventsResponseViewModel>(ctx, d, 'GET', `/finances/v0/orders/${encodeURIComponent(orderId)}/financialEvents`, query, 'FinancialEventsResponseViewModel');
+      if (status === 403) return `${read} of ${orders.length} refunded orders read (403 on the order read)`;
+      if (status < 200 || status > 299) return `${read} of ${orders.length} refunded orders read (order read answered ${status}, the rest next run)`;
+      const page = parseSaleLines(data.payload);
+      sales.push(...page.sales.filter((l) => l.orderId === orderId));
+      if (page.orders.has(orderId)) seen.add(orderId);
+      const n = (data.payload as { NextToken?: unknown } | undefined)?.NextToken;
+      next = typeof n === 'string' && n.trim() !== '' ? n : null;
+    } while (next && ++pages < 5);
+    const events: ReturnEvent[] = sales.length ? sales : [{
+      eventType: 'order_checked', orderId, sku: '', eventKey: 'order', fnSku: null, asin: null, eventDate: d.now(), quantity: 0, amount: null, currency: null,
+      detail: seen.has(orderId) ? 'not FBA' : 'no sale found',
+    }];
+    await d.repos.returnEvents.store(events, ctx.token);
+    read++;
+  }
+  return `${read} refunded orders read`;
 }
 
 export { ymd as runDateOf };

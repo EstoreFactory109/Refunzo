@@ -14,13 +14,16 @@ import { splitLines } from './importSupport.js';
  *   return         a unit the customer sent back (GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA)
  *   reimbursement  Amazon paid the seller for the order (CustomerReturn / CustomerServiceIssue rows of the reimbursements report; a reversal
  *                  of one counts its units back)
- *   sale           an FBA order line (Finances API ShipmentEventList) of an order with a product the seller gave measurements for; Amount is
- *                  the fulfillment fee charged on it. Only kept to tell which product a fee_credit belongs to
+ *   sale           an FBA order line (Finances API ShipmentEventList); Amount is the fulfillment fee charged on it. Kept for orders with a
+ *                  product the seller gave measurements for (to tell which product a fee_credit belongs to) and for refunded orders (read by
+ *                  order, getFinancialEventsForOrder: a unit never returned is valued with the fee Amazon charged on that order, QUIRKS #63)
+ *   order_checked  a refunded order read by order that had no FBA line: Detail 'not FBA' (shipped by the seller, so Amazon owes nothing for
+ *                  it) or 'no sale found' (Amazon gave no sale; the fee report's fee is used). Keeps the order from being read again
  *   fee_credit     fulfillment fee Amazon refunded on an order after re-measuring a product (ServiceFeeEventList, FeeReason
  *                  WeightDimensionChange; positive = refunded to the seller). SKU is '' (Amazon names only the order)
  * EventKey makes re-reading the same event an update, so the daily reads can overlap.
  */
-export type ReturnEventType = 'refund' | 'return' | 'reimbursement' | 'sale' | 'fee_credit';
+export type ReturnEventType = 'refund' | 'return' | 'reimbursement' | 'sale' | 'fee_credit' | 'order_checked';
 export interface ReturnEvent {
   eventType: ReturnEventType;
   orderId: string;
@@ -108,20 +111,18 @@ export function parseRefundEvents(payload: unknown): { events: ReturnEvent[]; ne
 }
 
 /**
- * The re-measurement fee credits in one listFinancialEvents payload, and the FBA order lines that say which product each belongs to.
- * Credits (ServiceFeeEventList, FeeReason WeightDimensionChange) name only the order, so the FBA lines (those charged a fulfillment fee) of
- * every order with a product in `tracked` (SKUs the seller gave measurements for) are kept as sale events. Amazon gives a credit no date or
- * id: it is keyed by `windowStart` (the PostedAfter of the read) and its place among the order's credits in the window (`seen`, shared by the
- * window's pages), so re-reading the same window updates it. Credits of 0 are skipped.
+ * The FBA order lines (those charged a fulfillment fee) of a Finances payload's ShipmentEventList, as sale events (Amount = the fee), and
+ * every order the list names, FBA or not (an order named with no FBA line was shipped by the seller).
  */
-export function parseFeeEvents(payload: unknown, tracked: ReadonlySet<string>, windowStart: Date, seen: Map<string, number> = new Map()): { sales: ReturnEvent[]; credits: ReturnEvent[] } {
-  const p = (payload ?? {}) as { FinancialEvents?: { ShipmentEventList?: unknown[]; ServiceFeeEventList?: unknown[] } };
-  const sales: ReturnEvent[] = [], credits: ReturnEvent[] = [];
+export function parseSaleLines(payload: unknown): { sales: ReturnEvent[]; orders: Set<string> } {
+  const p = (payload ?? {}) as { FinancialEvents?: { ShipmentEventList?: unknown[] } };
+  const sales: ReturnEvent[] = [], orders = new Set<string>();
   for (const raw of p.FinancialEvents?.ShipmentEventList ?? []) {
     const e = raw as { AmazonOrderId?: unknown; PostedDate?: unknown; ShipmentItemList?: unknown[] };
     const orderId = str(e.AmazonOrderId);
     if (orderId === '') continue;
-    const lines: ReturnEvent[] = [];
+    orders.add(orderId);
+    let n = 0;
     for (const rawItem of e.ShipmentItemList ?? []) {
       const it = rawItem as { SellerSKU?: unknown; OrderItemId?: unknown; QuantityShipped?: unknown; ItemFeeList?: unknown[] };
       const sku = str(it.SellerSKU);
@@ -134,13 +135,28 @@ export function parseFeeEvents(payload: unknown, tracked: ReadonlySet<string>, w
       }
       if (sku === '' || fee === 0) continue; // not fulfilled by Amazon
       const qty = Number(it.QuantityShipped ?? 0);
-      lines.push({
-        eventType: 'sale', orderId, sku, eventKey: str(it.OrderItemId) || `${lines.length}`, fnSku: null, asin: null, eventDate: date(str(e.PostedDate)),
+      sales.push({
+        eventType: 'sale', orderId, sku, eventKey: str(it.OrderItemId) || `${n}`, fnSku: null, asin: null, eventDate: date(str(e.PostedDate)),
         quantity: Number.isFinite(qty) && qty > 0 ? qty : 1, amount: round2(Math.abs(fee)), currency, detail: null,
       });
+      n++;
     }
-    if (lines.some((l) => tracked.has(l.sku))) sales.push(...lines);
   }
+  return { sales, orders };
+}
+
+/**
+ * The re-measurement fee credits in one listFinancialEvents payload, and the FBA order lines that say which product each belongs to.
+ * Credits (ServiceFeeEventList, FeeReason WeightDimensionChange) name only the order, so the FBA lines (those charged a fulfillment fee) of
+ * every order with a product in `tracked` (SKUs the seller gave measurements for) are kept as sale events. Amazon gives a credit no date or
+ * id: it is keyed by `windowStart` (the PostedAfter of the read) and its place among the order's credits in the window (`seen`, shared by the
+ * window's pages), so re-reading the same window updates it. Credits of 0 are skipped.
+ */
+export function parseFeeEvents(payload: unknown, tracked: ReadonlySet<string>, windowStart: Date, seen: Map<string, number> = new Map()): { sales: ReturnEvent[]; credits: ReturnEvent[] } {
+  const p = (payload ?? {}) as { FinancialEvents?: { ServiceFeeEventList?: unknown[] } };
+  const all = parseSaleLines(payload).sales;
+  const keep = new Set(all.filter((l) => tracked.has(l.sku)).map((l) => l.orderId));
+  const sales = all.filter((l) => keep.has(l.orderId)), credits: ReturnEvent[] = [];
   for (const raw of p.FinancialEvents?.ServiceFeeEventList ?? []) {
     const e = raw as { AmazonOrderId?: unknown; FeeReason?: unknown; FeeList?: unknown[] };
     const orderId = str(e.AmazonOrderId);
@@ -262,6 +278,47 @@ export class ReturnEventsRepository {
       WHERE o.Units > 0 AND o.Posted >= ${since}
       GROUP BY s.SKU`);
     return new Map(rows.map((r) => [String(r.SKU), round2(dbNum(r.Credited))]));
+  }
+
+  /**
+   * The refunded orders since `since` (first refund day) not yet read by order: no sale line and no order_checked event. Newest first, at most `limit`.
+   */
+  async refundedOrdersToRead(personTokenId: string, since: Date, limit: number): Promise<string[]> {
+    const tok = personTokenId.toLowerCase();
+    const rows = await rawRows<Record<string, unknown>>(this.deps.db, sql`
+      SELECT r.OrderId, MIN(r.EventDate) AS FirstRefund FROM ReturnEvents r
+      WHERE r.PersonTokenId = ${tok} AND r.EventType = 'refund'
+        AND NOT EXISTS (SELECT 1 FROM ReturnEvents x WHERE x.PersonTokenId = ${tok} AND x.OrderId = r.OrderId AND x.EventType IN ('sale', 'order_checked'))
+      GROUP BY r.OrderId
+      HAVING MIN(r.EventDate) >= ${since}
+      ORDER BY FirstRefund DESC
+      LIMIT ${Math.max(0, Math.floor(limit))}`);
+    return rows.map((r) => String(r.OrderId));
+  }
+
+  /**
+   * Per order: the fulfillment fee per unit Amazon charged on each SKU (its sale lines), and whether Amazon fulfilled it at all (true: it has
+   * a sale line; false: read by order and found shipped by the seller; null: not known).
+   */
+  async orderFulfillmentFees(personTokenId: string, orderIds: string[]): Promise<Map<string, { fba: boolean | null; fees: Map<string, number> }>> {
+    const tok = personTokenId.toLowerCase();
+    const out = new Map<string, { fba: boolean | null; fees: Map<string, number> }>();
+    const ids = [...new Set(orderIds)];
+    for (let i = 0; i < ids.length; i += 500) {
+      const list = sql.join(ids.slice(i, i + 500).map((o) => sql`${o}`), sql`, `);
+      for (const r of await rawRows<Record<string, unknown>>(this.deps.db, sql`
+        SELECT OrderId, EventType, SKU, SUM(COALESCE(Amount, 0)) AS Amount, SUM(Quantity) AS Qty, MAX(Detail) AS Detail FROM ReturnEvents
+        WHERE PersonTokenId = ${tok} AND EventType IN ('sale', 'order_checked') AND OrderId IN (${list})
+        GROUP BY OrderId, EventType, SKU`)) {
+        const o = out.get(String(r.OrderId)) ?? out.set(String(r.OrderId), { fba: null, fees: new Map() }).get(String(r.OrderId))!;
+        if (r.EventType === 'sale') {
+          const qty = dbNum(r.Qty);
+          if (qty > 0) o.fees.set(String(r.SKU), round2(dbNum(r.Amount) / qty));
+          o.fba = true;
+        } else if (o.fba === null && String(r.Detail ?? '') === 'not FBA') o.fba = false;
+      }
+    }
+    return out;
   }
 
   /**

@@ -159,6 +159,9 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
         return { body: { reportDocumentId: dm[1], url, compressionAlgorithm: dm[1] === 'DD' ? undefined : 'GZIP' } };
       }
       if (r.resource === '/sales/v1/orderMetrics') return { body: { payload: [{ unitCount: 12 }] } };
+      if (r.resource === '/finances/v0/orders/o-1/financialEvents') // the order read: Amazon charged a fulfillment fee of 2 on o-1's unit
+        return { body: { payload: { FinancialEvents: { ShipmentEventList: [{ AmazonOrderId: 'o-1', PostedDate: '2025-12-10T12:00:00Z', ShipmentItemList: [{ SellerSKU: 'sku-2', OrderItemId: 'oi-1', QuantityShipped: 1,
+          ItemFeeList: [{ FeeType: 'FBAPerUnitFulfillmentFee', FeeAmount: { CurrencyCode: 'USD', CurrencyAmount: -2 } }] }] }] } } } };
       if (r.resource === '/finances/v0/financialEvents') {
         // two refunds in the window that holds 20 Dec 2025: o-1 (never returned) and o-2 (returned, see the customer returns report)
         const after = r.query?.find(([n]) => n === 'PostedAfter')?.[1] ?? '', before = r.query?.find(([n]) => n === 'PostedBefore')?.[1] ?? '';
@@ -200,7 +203,11 @@ describe.skipIf(!TEST_MYSQL_URL)('stage fetch engine (real MySQL + Redis db 13, 
     // the new claim types: o-1 refunded and never returned (valued at the refund, tax left out), 1 unit of removal order ord-9 never arrived (no cost: Amazon's estimate)
     expect(await raw('SELECT ClaimType t, OrderId o, SKU s, Units u, UnitValue v, ExpectedAmount x, ValuationBasis b FROM BackendOtherClaims ORDER BY ClaimType')).toEqual([
       { t: 'removals', o: 'ord-9', s: 'sku-2', u: 1, v: null, x: null, b: 'amazon_estimate' },
-      { t: 'returns', o: 'o-1', s: 'sku-2', u: 1, v: 10, x: 10, b: 'refund' },
+      { t: 'returns', o: 'o-1', s: 'sku-2', u: 1, v: 8, x: 8, b: 'refund' }, // less the fee Amazon charged on the order
+    ]);
+    // both refunded orders were read by order: o-1's FBA line kept, o-2 (no sale from Amazon) marked so it isn't read again
+    expect(await raw("SELECT EventType t, OrderId o, SKU s, Amount a, Detail d FROM ReturnEvents WHERE EventType IN ('sale', 'order_checked') ORDER BY OrderId")).toEqual([
+      { t: 'sale', o: 'o-1', s: 'sku-2', a: 2, d: null }, { t: 'order_checked', o: 'o-2', s: '', a: null, d: 'no sale found' },
     ]);
     expect(e.lwa()).toBe(1); // one renewal shared by every task
 

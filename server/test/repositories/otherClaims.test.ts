@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { newFeeProtector, newPersonTokens, type FeeProtector } from '../../src/db/schema/entities.js';
-import { parseCustomerReturns, parseFeeEvents, parseOrderReimbursements, parseRefundEvents, type ReturnEvent } from '../../src/repositories/returnEventsRepository.js';
+import { parseCustomerReturns, parseFeeEvents, parseOrderReimbursements, parseRefundEvents, parseSaleLines, type ReturnEvent } from '../../src/repositories/returnEventsRepository.js';
 import { parseStorageFees, storageClaims } from '../../src/repositories/backendOtherClaimsRepository.js';
 import { TEST_MYSQL_URL } from '../db/testDb.js';
 import { createKit, U, uid, type Kit } from './kit.js';
@@ -61,6 +61,17 @@ describe('parsers', () => {
       ['fee_credit', 'o-1', '', 'wdc:2026-10-01T00:00:00.000Z:0', 0.17, win], ['fee_credit', 'o-1', '', 'wdc:2026-10-01T00:00:00.000Z:1', 0.15, win]]);
     // the next page of the same window carries on counting
     expect(parseFeeEvents({ FinancialEvents: { ServiceFeeEventList: [credit('o-1', 0.4)] } }, new Set(['s1']), win, seen).credits[0]!.eventKey).toBe('wdc:2026-10-01T00:00:00.000Z:2');
+  });
+
+  it('sale lines: FBA lines of every order with their fulfillment fee; an order named with no FBA line is still listed', () => {
+    const line = (sku: string, fee: number | null, qty = 1) => ({ SellerSKU: sku, OrderItemId: 'i-' + sku, QuantityShipped: qty,
+      ItemFeeList: fee === null ? [{ FeeType: 'Commission', FeeAmount: { CurrencyCode: 'USD', CurrencyAmount: -2 } }] : [{ FeeType: 'FBAPerUnitFulfillmentFee', FeeAmount: { CurrencyCode: 'USD', CurrencyAmount: -fee } }] });
+    const r = parseSaleLines({ FinancialEvents: { ShipmentEventList: [
+      { AmazonOrderId: 'o-1', PostedDate: '2025-11-20T10:00:00Z', ShipmentItemList: [line('a', 12.2, 2)] },
+      { AmazonOrderId: 'o-2', PostedDate: '2025-11-21T10:00:00Z', ShipmentItemList: [line('b', null)] }, // shipped by the seller
+    ] } });
+    expect(r.sales.map((e) => [e.orderId, e.sku, e.quantity, e.amount, e.eventKey])).toEqual([['o-1', 'a', 2, 12.2, 'i-a']]);
+    expect([...r.orders]).toEqual(['o-1', 'o-2']);
   });
 
   it('customer returns report: one event per returned unit line, keyed by license plate', () => {
@@ -148,9 +159,34 @@ describe.skipIf(!TEST_MYSQL_URL)('BackendOtherClaims detectors (real MySQL)', ()
     await k.repos.returnEvents.store([ev('refund', 'o-1', '2025-12-20', 1, 33.96), { ...ev('refund', 'o-2', '2025-12-20', 2, 40), sku: 'sku-b' }], token());
     await k.repos.backendOtherClaims.detectReturns(token());
     expect(await raw('SELECT OrderId o, UnitValue v, ExpectedAmount x, Details d FROM BackendOtherClaims ORDER BY OrderId')).toEqual([
-      { o: 'o-1', v: 28.35, x: 28.35, d: 'refunded 1, returned 0, reimbursed 0; refund less referral fee and fulfillment fee 5.61' },
+      { o: 'o-1', v: 28.35, x: 28.35, d: "refunded 1, returned 0, reimbursed 0; refund less referral fee and fulfillment fee 5.61 from today's fee report" },
       { o: 'o-2', v: 20, x: 40, d: 'refunded 2, returned 0, reimbursed 0; refund less referral fee (fulfillment fee unknown)' },
     ]);
+  });
+
+  it('returns: the fulfillment fee Amazon charged on the order wins over the fee report; an order shipped by the seller is not claimed', async () => {
+    await k.repos.feeProtector.insertRange([newFeeProtector({ id: uid(), personId: P, personTokenId: TOK, region: 'USA', sku: 'sku-a', fnSKU: 'FN1', asin: 'A1', feeProtectorType: 'Amazon', category: 'Other', longest: 6, median: 6, shortest: 2, dimensionUnits: 'inches', weight: 1.5, weightUnits: 'pounds', fees: 11.6, feesCurrency: 'USD', fulfillmentFee: 5.61, unitsSold: 0, moneyLost: 0 })], P);
+    const checked = (orderId: string, detail: string): ReturnEvent => ({ eventType: 'order_checked', orderId, sku: '', eventKey: 'order', fnSku: null, asin: null, eventDate: new Date(), quantity: 0, amount: null, currency: null, detail });
+    await k.repos.returnEvents.store([
+      ev('refund', 'o-1', '2025-12-20', 1, 33.96), { ...ev('sale', 'o-1', '2025-11-20', 2, 12.2), eventKey: 'item-1' }, // Amazon charged 6.10 a unit (peak) on this order
+      ev('refund', 'o-2', '2025-12-20', 1, 33.96), checked('o-2', 'not FBA'), // the seller shipped it
+      ev('refund', 'o-3', '2025-12-20', 1, 33.96), checked('o-3', 'no sale found'), // Amazon gave no sale: the fee report's fee
+    ], token());
+    expect(await k.repos.returnEvents.refundedOrdersToRead(TOK, new Date('2025-01-01'), 10)).toEqual([]); // all three already read
+    await k.repos.backendOtherClaims.detectReturns(token());
+    expect(await raw('SELECT OrderId o, UnitValue v, Details d FROM BackendOtherClaims ORDER BY OrderId')).toEqual([
+      { o: 'o-1', v: 27.86, d: 'refunded 1, returned 0, reimbursed 0; refund less referral fee and fulfillment fee 6.1 from the order' },
+      { o: 'o-3', v: 28.35, d: "refunded 1, returned 0, reimbursed 0; refund less referral fee and fulfillment fee 5.61 from today's fee report" },
+    ]);
+  });
+
+  it('returns: refunded orders still to read by order, newest first, at most the limit', async () => {
+    await k.repos.returnEvents.store([
+      ev('refund', 'o-1', '2025-12-20', 1, 10), ev('refund', 'o-2', '2025-12-22', 1, 10), ev('refund', 'o-3', '2025-12-21', 1, 10),
+      ev('refund', 'o-4', '2025-12-23', 1, 10), { ...ev('sale', 'o-4', '2025-12-01', 1, 5), eventKey: 'item' }, // already has its sale line
+      ev('refund', 'o-5', '2025-06-01', 1, 10), // before `since`
+    ], token());
+    expect(await k.repos.returnEvents.refundedOrdersToRead(TOK, new Date('2025-10-01'), 2)).toEqual(['o-2', 'o-3']);
   });
 
   it('removals: units of a completed Return order neither cancelled, shipped, disposed nor in process, valued at the seller\'s cost', async () => {
