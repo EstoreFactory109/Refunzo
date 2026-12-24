@@ -6,6 +6,7 @@ import { firstFailure } from '../lib/parallel';
 import { useSession } from '../state/session';
 import type { AmazonRegionViewModel, CommonBooleanResult, ConsentUrlViewModel } from '../types/wire';
 import { errorMessage, request } from '../lib/apiErrors';
+import { navigateExternal } from '../lib/externalNav';
 import { V_OK, ValidationError, hardNavigate, isNullOrWhiteSpace, usePageTitle, vError, vStatus, validateAll, type VResult } from './authHelpers';
 import { Logo } from '../ui/Logo';
 import { Notice } from '../ui/Notice';
@@ -33,10 +34,16 @@ export default function Home() {
   const [v, setV] = useState<VResult | undefined>(undefined);
   const [errorText, setErrorText] = useState('');
   const started = useRef(false);
+  // Signed in through eStore Factory: Amazon is connected there, once for every tool (SellerQI passes the connection on to Refunzo
+  // and BidBison). Refunzo's own form would make a second connection the other tools never get. Same page as Settings' "Manage".
+  const esfAmazonUrl = session.esf?.accountUrl ? `${session.esf.accountUrl.replace(/#.*$/, '')}#amazon` : null;
+  useEffect(() => {
+    if (loggedIn && esfAmazonUrl) navigateExternal(esfAmazonUrl);
+  }, [loggedIn, esfAmazonUrl]);
 
   // OnInitializedAsync, but only once the session gate passes (a logged-out visitor is sent to the login page without any API call)
   useEffect(() => {
-    if (!loggedIn || started.current) return;
+    if (!loggedIn || esfAmazonUrl || started.current) return;
     started.current = true;
     // the regions and the "is the sign-up complete" check start at once; a complete sign-up goes on to the dashboard
     void Promise.allSettled([
@@ -64,6 +71,21 @@ export default function Home() {
   };
 
   if (session.isUserLoggedIn !== true) return <LogOff />;
+
+  if (esfAmazonUrl) {
+    return (
+      <div className="ui-auth">
+        <div className="ui-auth-card is-onboard">
+          <Link to="/logout" className="btn btn-link ui-auth-corner">Log out</Link>
+          <Logo width="150px" className="ui-auth-logo" />
+          <span className="rf-oauth-icon" aria-hidden="true"><i className="fab fa-amazon" /></span>
+          <h1 className="ui-auth-title">Connect your Amazon account</h1>
+          <p className="ui-auth-sub">Your Amazon accounts are connected on eStore Factory, once for every tool. Taking you there now.</p>
+          <button type="button" className="btn btn-primary w-100 rf-amazon-btn" onClick={() => navigateExternal(esfAmazonUrl)}>Connect on eStore Factory</button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="ui-auth">
