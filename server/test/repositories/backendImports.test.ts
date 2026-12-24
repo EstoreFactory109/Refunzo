@@ -152,6 +152,16 @@ describe.skipIf(!TEST_MYSQL_URL)('Backend importers (real MySQL)', () => {
       expect((await raw("SELECT DATE_FORMAT(EventDate, '%Y-%m-%d') d FROM BackendUnderpaid"))[0].d).toBe('2026-01-05'); // the dispute window counts from the payment
     });
 
+    it('a shortfall under $1 over the whole payment is not claimed (spec US-12), even when it is more than 2% short', async () => {
+      await cost(15.31, { asin: 'A1', fnSku: 'f1' });
+      const d = '2026-01-05T10:00:00+00:00';
+      await k.repos.backendUnderpaid.storeTabularData(tsv(hdr,
+        [d, 'm1', 'Damaged_Warehouse', 's1', 'f1', 'A1', '14.89', '1', 'USD'], // 0.42 short: dropped (BAR-U-EAT had three of these)
+        [d, 'm2', 'Damaged_Warehouse', 's1', 'f1', 'A1', '14.11', '1', 'USD'], // 1.20 short: kept
+        [d, 'm3', 'Damaged_Warehouse', 's1', 'f1', 'A1', '14.89', '3', 'USD']), token()); // 0.42 x 3 = 1.26: kept
+      expect((await raw('SELECT ReimbursementId id, ROUND(ExpectedAmount, 2) e FROM BackendUnderpaid ORDER BY ReimbursementId'))).toEqual([{ id: 'm2', e: 1.2 }, { id: 'm3', e: 1.26 }]);
+    });
+
     it('a customer-side payment is judged against sale price - fees; one row per reimbursement id, updated by a later import', async () => {
       await k.repos.backendShipmentItems.insert(item({ asin: 'A1', fnSKU: 'f1', salesPrice: 30, estimatedFeesTotal: 10 }), P); // owed 20
       const d = '2026-01-05T10:00:00+00:00';

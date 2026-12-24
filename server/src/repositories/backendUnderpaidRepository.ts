@@ -16,6 +16,8 @@ export const PRE_ORDER_REASONS: ReadonlySet<string> = new Set(['lost_warehouse',
 export const POST_ORDER_REASONS: ReadonlySet<string> = new Set(['customerreturn', 'customerserviceissue']);
 /** a payment this much below what is owed still counts as paid (rounding, currency) */
 export const UNDERPAID_TOLERANCE = 0.02;
+/** and the shortfall over the whole payment ((owed - paid) x units) must be at least this, in the token's currency (spec US-12): smaller ones are not worth a case */
+export const UNDERPAID_MIN_SHORTFALL = 1;
 import type { Repositories } from './index.js';
 
 /** BackendUnderpaidDatabase */
@@ -26,7 +28,7 @@ export class BackendUnderpaidRepository extends CommonRepository<BackendUnderpai
 
   /**
    * FBA reimbursements report (QUIRKS #57; the .NET rule was "paid at most 40% of sale price - fees"). A payment is underpaid when the amount
-   * per unit is below what Amazon owes, less a 2% tolerance (UNDERPAID_TOLERANCE):
+   * per unit is below what Amazon owes, less a 2% tolerance (UNDERPAID_TOLERANCE), and short by at least 1 in all (UNDERPAID_MIN_SHORTFALL):
    *   units lost or damaged before an order (PRE_ORDER_REASONS): the seller's cost (Product costs); no cost entered: not judged
    *   customer-side reasons (POST_ORDER_REASONS): sale price - fees of the first matching BackendShipmentItems row (ASIN + FnSKU + currency)
    * A payment Amazon reversed (a Reimbursement_Reversal naming it in original-reimbursement-id) is not judged, nor a unit that was already
@@ -84,7 +86,8 @@ export class BackendUnderpaidRepository extends CommonRepository<BackendUnderpai
       else continue;
       if (owed.unitValue === null) continue; // nothing to compare with
       judged.add(r.reimburseId);
-      if (r.amount < owed.unitValue * (1 - UNDERPAID_TOLERANCE)) hits.push({ ...r, owed });
+      const short = (owed.unitValue - r.amount) * (Number.isFinite(r.quantity) && r.quantity > 0 ? r.quantity : 1);
+      if (r.amount < owed.unitValue * (1 - UNDERPAID_TOLERANCE) && short >= UNDERPAID_MIN_SHORTFALL - 1e-9) hits.push({ ...r, owed });
     }
 
     // Pass 2: the token's active rows, first row per reimbursement id
