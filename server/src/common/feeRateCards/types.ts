@@ -7,8 +7,11 @@
  *   page on 24 Dec 2026 (Seller Central GABBX6GZPA8MSZGW): every standard-size, apparel, bulky and extra-large / oversize row of both
  *   years matches, except 2027 large oversize (fixed: $37.96 / $38.74 + $0.72 per lb above 71 lb); so do the 3.5% fuel surcharge (from
  *   17 Apr 2026) and the 2027 Low-Price exceptions (GMUTB89XM7AATPR3). The 17 Feb 2027 small and medium oversize rates are their own
- *   card. The size limits are not on that page (it points to "Product size tiers"), so the cards stay `verified: false`.
- * - AU: sell.amazon.com.au/pricing (fetched 23 Dec 2026), after the 10 Jun 2026 reduction. Every row that changes on 1 Feb 2027 was read
+ *   card. The size limits match Amazon's "Product size tiers" page (GG5KW835AHDJCH8W), girth and dimensional weight G53Z9EKF8VVZVH29
+ *   (volume / 139; bulky and oversize take a width and height of at least 2 in). The cards stay `verified: false` only for what Amazon's
+ *   pages leave out: the rounding of shipping weight and the 2027 flat-product and overhang handling fee amounts.
+ * - AU: sell.amazon.com.au/pricing (fetched 23 Dec 2026), after the 10 Jun 2026 reduction. Tier limits, dimensional weight (cm / 4,000)
+ *   and rounding up to the gram match Seller Central G201105770 and G201112670. Every row that changes on 1 Feb 2027 was read
  *   with its old value on Seller Central G4UU2ZQNHJNKAG5Y, and all match; its column headings confirm auColumn (the fifth column, $20 and
  *   above, equals the fourth in every row). The 1 Feb 2027 rows are their own card; the 2.2% surcharge from 1 Jan 2027 is from that page.
  * Not modelled: holiday peak rates (15 Oct - 14 Jan: a peak fee cancels out of the fee claim, both sides being priced on the same card),

@@ -102,12 +102,14 @@ function usFee(card: UsCard, l: number, m: number, s: number, unit: number, pric
     return out(fee, 'Large standard', ship);
   }
   const lengthGirth = l + 2 * (m + s);
+  // bulky and oversize: dimensional weight assumes a width and height of at least 2 in (Seller Central G53Z9EKF8VVZVH29)
+  const bigShip = Math.max(unit, (l * Math.max(m, 2) * Math.max(s, 2)) / 139);
   const priced = (t: UsOversizeTier, w: number) => out(rated((band(t.bands, w) ?? t.bands[t.bands.length - 1]!).fees, w, col), t.tier, w);
   if (unit > card.heavyAbove + EPS) return priced(card.heavy, unit);
   for (const t of card.oversize) {
-    if (fits(l, t.maxLongest) && fits(m, t.maxMedian) && fits(s, t.maxShortest) && fits(lengthGirth, t.maxLengthGirth) && fits(ship, t.maxWeight)) return priced(t, ship);
+    if (fits(l, t.maxLongest) && fits(m, t.maxMedian) && fits(s, t.maxShortest) && fits(lengthGirth, t.maxLengthGirth) && fits(bigShip, t.maxWeight)) return priced(t, bigShip);
   }
-  return priced(card.heavy, ship);
+  return priced(card.heavy, bigShip);
 }
 
 function auFee(card: AuCard, l: number, m: number, s: number, unitG: number, price: number | null, productGroup: string | null): FeeResult {

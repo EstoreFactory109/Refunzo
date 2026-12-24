@@ -95,6 +95,11 @@ describe('US tiers and bands (2026 card, before the 17 Apr 2026 surcharge)', () 
     expect(fulfillmentFee({ ...small, day: '2027-02-17' })!).toMatchObject({ tier: 'Small oversize', card: 'US 2027 (17 Feb)', fee: fuel(30.75 + 39 * 0.05) });
   });
 
+  it('bulky and oversize: dimensional weight assumes a width and height of at least 2 in (a flat item is priced heavier)', () => {
+    // 40 x 30 x 1 in, 5 lb: 40 x 30 x 2 / 139 = 17.27 lb, not 8.63; large bulky (longest over 37 in), 17 lb above the first
+    expect(fulfillmentFee(us({ longest: 40, median: 30, shortest: 1, weight: 5 }))!).toMatchObject({ tier: 'Large bulky', fee: Math.round((9.35 + 17 * 0.38) * 100) / 100 });
+  });
+
   it('converts centimetres and kilograms', () => {
     const inches = fulfillmentFee(us({ longest: 12, median: 10, shortest: 4, weight: 2 }))!;
     const metric = fulfillmentFee(us({ longest: 12 * 2.54, median: 10 * 2.54, shortest: 4 * 2.54, dimensionUnits: 'cm', weight: 2 * 0.45359237, weightUnits: 'kg' }))!;
