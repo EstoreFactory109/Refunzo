@@ -5,7 +5,7 @@ import { DataGrid, type Column } from '../../components/DataGrid';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { ActionMenu } from '../../ui/ActionMenu';
 import { PageHeader } from '../../ui/PageHeader';
-import { CaseChip, ClaimChip } from '../../ui/Chip';
+import { CaseChip, ClaimChip, RuleChip } from '../../ui/Chip';
 import { formatDate } from '../../lib/format';
 import { Modal } from '../../components/Modal';
 import { TopProgress } from '../../ui/TopProgress';
@@ -51,6 +51,15 @@ export interface ReconConfig {
   caseLink?: (r: ReconRow) => string | null;
   /** extra values that tell the server WHICH row is meant (sent as `personTokenId` in the update body and as a query value on highlight / delete) */
   scope?: (r: ReconRow) => string | null;
+  /** a line shown above the list (Shipments: Amazon's one-claim-per-shipment rule) */
+  note?: string;
+}
+
+/** Days Left: blank without a deadline; red in the last 7 days of a claim that can still be filed (Open / Check window). */
+function DaysLeft({ days, status }: { days: number | null | undefined; status: string }) {
+  if (days === null || days === undefined) return null;
+  const live = status === 'Open' || status === 'Check window';
+  return <span className={live && days <= 7 ? 'text-danger fw-bold' : undefined}>{days}</span>;
 }
 
 const s = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
@@ -167,6 +176,10 @@ export default function ReconciliationPage({ config }: { config: ReconConfig }) 
     // the claim's window (server/src/claims/claimRules.ts): whether it can still be filed, and the last day to file it
     { key: 'claimStatus', caption: 'Claim Status', width: tail, ...cell, render: (r) => <ClaimChip status={s(r.claimStatus)} /> },
     { key: 'claimableUntil', caption: 'Claim By', width: tail, ...cell, render: (r) => <span>{r.claimableUntil ? formatDate(r.claimableUntil as string, 'dd-MMM-yyyy') : ''}</span> },
+    // days to the last day to file, red in the last week of a claim that can still be filed
+    { key: 'daysLeft', caption: 'Days Left', width: tail, ...right, render: (r) => <DaysLeft days={r.daysLeft as number | null} status={s(r.claimStatus)} /> },
+    // how sure the rule behind the claim is (Confirmed / Secondary / Estimate / Unconfirmed), with its warning
+    { key: 'rule', caption: 'Rule', width: tail, ...cell, render: (r) => <RuleChip rule={s(r.rule)} note={s(r.ruleNote)} /> },
     // what a unit is valued at (server/src/claims/valuation.ts): "Amazon's estimate" means no cost was entered, so the amount is blank
     { key: 'valuation', caption: 'Valued At', width: tail, ...cell, render: (r) => <span>{s(r.valuation)}</span> },
     {
@@ -227,6 +240,7 @@ export default function ReconciliationPage({ config }: { config: ReconConfig }) 
   return (
     <>
       <PageHeader title={config.title} subtitle="Filter by client and merchant, then edit the case details or colour-mark a row." />
+      {config.note && <div className="alert alert-info py-2" role="note">{config.note}</div>}
       <ErrorBanner message={error || grid.error || pick.error} onClose={() => { setError(''); grid.setError(''); }} />
       <TopProgress active={isLoading || grid.loading || !pick.loaded} />
       <DataGrid columns={columns} data={grid.rows} rowKey={keyOf} rowImportantStyle={(r) => ROW_COLORS[r.highlightColor]}

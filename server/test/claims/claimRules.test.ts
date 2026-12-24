@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { claimStatusLabel, ruleFor, stampClaim, statusAt, windowFor } from '../../src/claims/claimRules.js';
+import { claimStatusLabel, daysLeft, ruleFor, ruleOfRow, stampClaim, statusAt, windowFor } from '../../src/claims/claimRules.js';
 import { MAX_UNIT_VALUE, capUnitValue, postOrderValue, preOrderValue } from '../../src/claims/valuation.js';
 import {
   newBackendDamagedInventory, newBackendFees, newBackendLostInventory, newBackendShipments,
@@ -137,5 +137,23 @@ describe.skipIf(!TEST_MYSQL_URL)('claim sweep and totals (real MySQL)', () => {
     expect((await figures()).expected).toBe(107);
     await k.repos.claims.sweep(TOK, today);
     expect((await figures()).expected).toBe(7);
+  });
+});
+
+describe('what the lists show: rule status and days left', () => {
+  it('rule status per marketplace and claim type; disposals carry the likely-denied warning; other marketplaces are Unconfirmed', () => {
+    expect(ruleOfRow('damaged', 'USA')).toEqual({ rule: 'Confirmed', ruleNote: '' });
+    expect(ruleOfRow('disposed', 'USA')).toEqual({ rule: 'Secondary', ruleNote: "Likely denied: confirm it was Amazon's error" });
+    expect(ruleOfRow('other', 'USA', 'returns').rule).toBe('Confirmed');
+    expect(ruleOfRow('other', 'AUS', 'storage').rule).toBe('Unconfirmed'); // AU fee windows are open
+    expect(ruleOfRow('underpaid', 'AUS').rule).toBe('Confirmed');
+    expect(ruleOfRow('damaged', 'GBR').rule).toBe('Unconfirmed');
+  });
+  it('days left: whole days to the last day to file, negative once passed, null without a deadline', () => {
+    const today = new Date('2026-03-04T15:00:00Z');
+    expect(daysLeft(new Date('2026-03-11T00:00:00Z'), today)).toBe(7);
+    expect(daysLeft(new Date('2026-03-04T00:00:00Z'), today)).toBe(0);
+    expect(daysLeft(new Date('2026-03-01T00:00:00Z'), today)).toBe(-3);
+    expect(daysLeft(null, today)).toBeNull();
   });
 });

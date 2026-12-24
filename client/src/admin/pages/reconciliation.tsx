@@ -70,6 +70,7 @@ const files = (key: string, caption: string): Column<ReconRow> => ({
 
 export const SHIPMENTS: ReconConfig = {
   nav: 'shipment', title: 'Shipment Reconciliation', controller: 'Shipment', idKey: 'shipmentId', tailWidth: '10%', caseIdLeft: true,
+  note: 'Amazon accepts one claim per shipment: include every product short in it.',
   // ShipmentId is not unique across clients: rows are keyed by merchant + shipment, and the merchant travels with every change
   rowKey: (r) => `${str(r.personTokenId)}|${str(r.shipmentId)}`,
   scope: (r) => str(r.personTokenId),

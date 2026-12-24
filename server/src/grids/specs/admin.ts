@@ -22,7 +22,7 @@ const money = num;
 const dateCol = (key: string, caption: string): Col => ({ key, caption, value: (r) => s(r[key]), filterText: (r) => date(r[key] as string | null) });
 
 const tail: Col[] = [
-  text('claimStatus', 'Claim Status'), dateCol('claimableUntil', 'Claim By'), text('valuation', 'Valued At'),
+  text('claimStatus', 'Claim Status'), dateCol('claimableUntil', 'Claim By'), num('daysLeft', 'Days Left'), text('rule', 'Rule'), text('valuation', 'Valued At'),
   { key: 'reimbursedAmount', caption: 'Reimbursed', value: (r) => r['reimbursedAmount'], filterText: (r) => s(r['reimbursedAmount']) },
   { key: 'caseId', caption: 'Case Id', value: (r) => s(r['caseId']) },
   { key: 'caseStatus', caption: 'Case Status', value: (r) => s(r['caseStatus']) },

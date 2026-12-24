@@ -22,7 +22,7 @@ import type { GridQuery } from '../../grids/query.js';
 import { byClientMerchantSql, reconciliationSpecs } from '../../grids/specs/admin.js';
 import type { Row } from '../../grids/specs/customer.js';
 import { caseMessage } from '../caseNotification.js';
-import { claimListFields, claimStatusLabelSql, statusAt } from '../../claims/claimRules.js';
+import { claimListFields, claimStatusLabelSql, daysLeftSql, ruleLabelSql, statusAt } from '../../claims/claimRules.js';
 import { valuationLabelSql } from '../../claims/valuation.js';
 
 /** What every reconciliation row has in common (the six Backend* tables the admin tool lists). */
@@ -54,21 +54,24 @@ interface Spec<E extends CaseRow> {
   idOf: (m: never) => string;
   grid: (e: E) => unknown;
   /** How the grid's columns (grids/specs/admin.ts, same keys) sort and match in SQL: the twin of `grid` above, for the pages answered by SQL. */
-  columns: (c: Record<string, AnyMySqlColumn>) => Record<string, SqlColumn>;
+  columns: (c: Record<string, AnyMySqlColumn>, at: ListAt) => Record<string, SqlColumn>;
 }
 
 /** `Math.Round(x ?? 0.0, 2)` (r2 above) as a grid column. */
 const money = (x: AnyMySqlColumn): SqlColumn => sqlNumber(r2Sql(sql`COALESCE(${x}, 0)`));
 /** Reimbursed / Case Id / Case Status / Action, the last four columns of every reconciliation grid. */
-const tailSql = (c: Record<string, AnyMySqlColumn>): Record<string, SqlColumn> => ({
-  claimStatus: sqlText(claimStatusLabelSql(c['claimStatus']!)), claimableUntil: sqlDate(c['claimableUntil']!), valuation: sqlText(valuationLabelSql(c['valuationBasis']!)),
+/** What the claim columns of a list need: which claim it holds (for the rule) and today (for days left). */
+export interface ListAt { kind: ClaimKind; today: Date }
+const tailSql = (c: Record<string, AnyMySqlColumn>, at: ListAt): Record<string, SqlColumn> => ({
+  claimStatus: sqlText(claimStatusLabelSql(c['claimStatus']!)), claimableUntil: sqlDate(c['claimableUntil']!),
+  daysLeft: sqlNumber(daysLeftSql(at.today)), rule: sqlText(ruleLabelSql(at.kind)), valuation: sqlText(valuationLabelSql(c['valuationBasis']!)),
   reimbursedAmount: money(c['reimbursedAmount']!), caseId: sqlText(c['caseId']!), caseStatus: sqlText(c['caseStatus']!), highlightColor: sqlNumber(sql`${c['highlightColor']!}`),
 });
 /** Damaged / Disposed / Missing share their columns. */
-const inventorySql = (c: Record<string, AnyMySqlColumn>): Record<string, SqlColumn> => ({
+const inventorySql = (c: Record<string, AnyMySqlColumn>, at: ListAt): Record<string, SqlColumn> => ({
   fnSKU: sqlText(c['fnSKU']!), asin: sqlText(c['asin']!), dateAndTime: sqlDate(c['dateAndTime']!), referenceId: sqlText(c['referenceId']!), reason: sqlText(c['reasonCode']!),
   disposition: sqlText(c['disposition']!), discrepancy: sqlNumber(sql`${c['discrepancyUnits']!}`, true), expectedAmount: money(c['expectedAmount']!),
-  currency: sqlNullableText(c['currency']!), ...tailSql(c),
+  currency: sqlNullableText(c['currency']!), ...tailSql(c, at),
 });
 
 export interface ReconciliationType {
@@ -88,10 +91,10 @@ const SPECS: Spec<CaseRow>[] = [
       reimbursed: e.reimbursedUnits ?? 0, discrepancy: e.discrepancyUnits ?? 0, expectedAmount: r2(e.expectedAmount), currency: e.currency, reimbursedAmount: r2(e.reimbursedAmount),
       caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
     }),
-    columns: (c) => ({
+    columns: (c, at) => ({
       fnSKU: sqlText(c['fnSKU']!), asin: sqlText(c['asin']!), lost: sqlNumber(sql`${c['lostUnits']!}`, true), found: sqlNumber(sql`${c['foundUnits']!}`, true),
       reimbursed: sqlNumber(sql`${c['reimbursedUnits']!}`, true), discrepancy: sqlNumber(sql`${c['discrepancyUnits']!}`, true), expectedAmount: money(c['expectedAmount']!),
-      currency: sqlNullableText(c['currency']!), ...tailSql(c),
+      currency: sqlNullableText(c['currency']!), ...tailSql(c, at),
     }),
   }),
   spec({ // DamagedInventory
@@ -133,10 +136,10 @@ const SPECS: Spec<CaseRow>[] = [
       reimbursedUnits: e.reimbursedUnits, expectedAmount: r2(e.expectedAmount), currency: e.currency, reimbursedAmount: r2(e.reimbursedAmount),
       caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
     }),
-    columns: (c) => ({
+    columns: (c, at) => ({
       fnSKU: sqlText(c['fnSKU']!), reimbursedDate: sqlDate(c['reimbursedDate']!), reimbursementId: sqlText(c['reimbursementId']!), reason: sqlText(c['reasonCode']!),
       amountPerUnit: money(c['amountPerUnitReimbursed']!), amountActual: money(c['amountPerUnitActual']!), reimbursedUnits: sqlNumber(sql`${c['reimbursedUnits']!}`),
-      expectedAmount: money(c['expectedAmount']!), currency: sqlNullableText(c['currency']!), ...tailSql(c),
+      expectedAmount: money(c['expectedAmount']!), currency: sqlNullableText(c['currency']!), ...tailSql(c, at),
     }),
   }),
   spec({ // Fees
@@ -147,9 +150,9 @@ const SPECS: Spec<CaseRow>[] = [
       differenceInFees: r2(e.differenceInFees), creditedAmount: r2(e.creditedAmount), expectedAmount: r2(e.expectedAmount), reimbursedAmount: r2(e.reimbursedAmount),
       caseId: e.caseId, caseStatus: e.caseStatus, highlightColor: e.highlightColor,
     }),
-    columns: (c) => ({
+    columns: (c, at) => ({
       fnSKU: sqlText(c['fnSKU']!), asin: sqlText(c['asin']!), quantity: sqlNumber(sql`${c['quantity']!}`), chargedFee: money(c['chargedFee']!), actualFee: money(c['actualFee']!),
-      differenceInFees: money(c['differenceInFees']!), creditedAmount: money(c['creditedAmount']!), expectedAmount: money(c['expectedAmount']!), ...tailSql(c),
+      differenceInFees: money(c['differenceInFees']!), creditedAmount: money(c['creditedAmount']!), expectedAmount: money(c['expectedAmount']!), ...tailSql(c, at),
     }),
   }),
   spec({ // OtherClaims (BackendOtherClaims: customer returns, removal orders, storage fees; QUIRKS #59)
@@ -161,17 +164,17 @@ const SPECS: Spec<CaseRow>[] = [
       expectedAmount: r2(e.expectedAmount), currency: e.currency, reimbursedAmount: r2(e.reimbursedAmount), caseId: e.caseId, caseStatus: e.caseStatus,
       highlightColor: e.highlightColor,
     }),
-    columns: (c) => ({
+    columns: (c, at) => ({
       claimType: sqlText(sql`(CASE ${c['claimType']!} ${sql.join(Object.entries(OTHER_CLAIM_LABEL).map(([k, v]) => sql`WHEN ${k} THEN ${v}`), sql` `)} ELSE ${c['claimType']!} END)`),
       fnSKU: sqlText(c['fnSKU']!), sku: sqlText(c['sku']!), orderId: sqlText(c['orderId']!), eventDate: sqlDate(c['eventDate']!),
       units: sqlNumber(sql`${c['units']!}`), unitValue: sqlNumber(r2Sql(c['unitValue']!)), details: sqlText(c['details']!), expectedAmount: money(c['expectedAmount']!),
-      currency: sqlNullableText(c['currency']!), ...tailSql(c),
+      currency: sqlNullableText(c['currency']!), ...tailSql(c, at),
     }),
   }),
 ];
 
 /** A list row plus its claim window columns (Claim Status, Claim By). */
-const withClaim = (sp: Spec<CaseRow>, e: CaseRow): Row => ({ ...(sp.grid(e) as Row), ...claimListFields(e) });
+const withClaim = (sp: Spec<CaseRow>, e: CaseRow, today: Date): Row => ({ ...(sp.grid(e) as Row), ...claimListFields(e, CLAIM_KIND[sp.path]!, today) });
 
 /** Which claim each list holds, for its day (claimDates.ts). */
 const CLAIM_KIND: Record<string, ClaimKind> = {
@@ -223,8 +226,8 @@ export class AdminReconciliationRepository {
       w ? claimInWindow(CLAIM_KIND[path]!, `${w.from} 00:00:00`, `${w.to} 00:00:00`) : undefined,
     ) as SQL;
     return sqlPage<CaseRow, Row>({
-      db: this.deps.db as Db, table: sp.table, id: this.col(sp, 'id'), base, spec: reconciliationSpecs[path]!, columns: sp.columns(cols), query: q,
-      toRows: (rows) => rows.map((e) => withClaim(sp, e)),
+      db: this.deps.db as Db, table: sp.table, id: this.col(sp, 'id'), base, spec: reconciliationSpecs[path]!, columns: sp.columns(cols, { kind: CLAIM_KIND[path]!, today: this.now() }), query: q,
+      toRows: (rows) => rows.map((e) => withClaim(sp, e, this.now())),
       avoidIndex: 'ix_active_saved',
     });
   }
@@ -238,7 +241,7 @@ export class AdminReconciliationRepository {
     );
     const rows = (await sp.repo(this.repos).get((e) => e.isActive === true && (!sp.onlyPositiveExpected || (e.expectedAmount ?? 0) > 0), where as SQL))
       .filter((r) => inScope(scope, r.personId, r.personTokenId));
-    return rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map((e) => withClaim(sp, e));
+    return rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map((e) => withClaim(sp, e, this.now()));
   }
 
   /**

@@ -202,6 +202,21 @@ describe('the other reconciliation pages carry their own columns and endpoints',
     await waitFor(() => expect(calls.some((c) => c.url.startsWith(`${controller}/grid/view/model?page=1`))).toBe(true));
   });
 
+  it('Days Left (red in the last week of an open claim) and the Rule chip with its warning', async () => {
+    const row = (id: string, over: Record<string, unknown>) => ({ personId: A, personTokenId: T1, disposedInventoryId: id, asin: 'AS-' + id, fnSKU: 'FN-' + id, dateAndTime: '2026-03-04T10:00:00', referenceId: '', reason: 'D', disposition: 'SELLABLE', discrepancy: 1, expectedAmount: 9, currency: 'USD', reimbursedAmount: 0, caseId: null, caseStatus: null, highlightColor: 0, ...over });
+    mockFetch(base((c) => (c.url.startsWith('DisposedInventory/grid/view/model')
+      ? { body: [row('P1', { claimStatus: 'Open', daysLeft: 3, rule: 'Secondary', ruleNote: "Likely denied: confirm it was Amazon's error" }), row('P2', { claimStatus: 'Open', daysLeft: 41, rule: 'Confirmed', ruleNote: '' })] }
+      : undefined)));
+    renderAt(<DisposedInventory />, '/disposed', admin);
+    expect(await screen.findByText('FN-P1')).toBeInTheDocument();
+    for (const h of ['Days Left', 'Rule']) expect(screen.getAllByText(h).length).toBeGreaterThan(0);
+    expect(screen.getByText('3', { selector: 'span' })).toHaveClass('text-danger');
+    expect(screen.getByText('41', { selector: 'span' })).not.toHaveClass('text-danger');
+    expect(screen.getByText('Secondary')).toBeInTheDocument();
+    expect(screen.getByText("Likely denied: confirm it was Amazon's error")).toBeInTheDocument();
+    expect(screen.getByText('Confirmed')).toBeInTheDocument();
+  });
+
   it('a damaged row shows the date as dd-MMM-yyyy and the blank text fields as empty', async () => {
     mockFetch(base((c) => (c.url === 'DamagedInventory/grid/view/model'
       ? { body: [{ personId: A, personTokenId: T1, damagedInventoryId: 'D1', asin: 'AS-D1', fnSKU: 'FN-D1', dateAndTime: '2026-03-04T10:00:00', referenceId: '', reason: 'R1', disposition: '', discrepancy: 2, expectedAmount: 0.5, currency: 'USD', reimbursedAmount: 0, caseId: null, caseStatus: null, highlightColor: 0 }] }
@@ -228,6 +243,7 @@ describe('Shipments', () => {
     expect(screen.getByText('C-5').closest('a')).toHaveAttribute('href', 'https://sc.example/cu/case-dashboard/view-case?ref=sc_cd_lobby_vc_v3&ie=UTF&caseID=C-5');
     expect(screen.getByText(/inv\.pdf/).closest('a')).toHaveAttribute('href', '/admin/api/Shipment/download/file/f1');
     expect(screen.getByText(/bol\.pdf/).closest('a')).toHaveAttribute('href', '/admin/api/Shipment/download/file/f2');
+    expect(screen.getByRole('note')).toHaveTextContent('Amazon accepts one claim per shipment: include every product short in it.');
   });
 
   it('two clients can have the same ShipmentId: both rows show, and the merchant travels with save / colour / delete', async () => {

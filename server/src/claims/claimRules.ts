@@ -232,7 +232,46 @@ export function claimStatusLabelSql(col: unknown): SQL {
   return sql`(CASE ${col} ${sql.join(whens, sql` `)} ELSE ${CLAIM_STATUS_LABEL.open} END)`;
 }
 
-/** The claim columns every claim list carries: Claim Status (its words), Claim By (the last day to file, or null) and Valued At (what a unit is worth by). */
-export function claimListFields(e: { claimStatus: string | null; claimableUntil: Date | null; valuationBasis?: string | null }): { claimStatus: string; claimableUntil: Date | null; valuation: string } {
-  return { claimStatus: claimStatusLabel(e.claimStatus), claimableUntil: e.claimableUntil, valuation: valuationLabel(e.valuationBasis) };
+/** What a list says about the rule behind a row: its status (Confirmed / Secondary / Estimate / Unconfirmed) and any warning (spec section 5). */
+export function ruleOfRow(kind: ClaimKind, region: string | null | undefined, claimType?: string | null): { rule: string; ruleNote: string } {
+  const k: RuleKind = kind === 'other' ? ((OTHER_TYPES as string[]).includes(claimType ?? '') ? (claimType as OtherClaimType) : 'other') : kind;
+  const r = ruleFor(k, region);
+  return { rule: RULE_STATUS_LABEL[r.status], ruleNote: r.confidence ?? '' };
+}
+
+/** Whole days from `today` to the last day to file (negative once it has passed); null without a deadline. */
+export function daysLeft(claimableUntil: Date | null | undefined, today: Date): number | null {
+  if (!claimableUntil) return null;
+  return Math.round((dayOf(claimableUntil).getTime() - dayOf(today).getTime()) / DAY_MS);
+}
+
+/** ruleOfRow's label in SQL: AUS rows the Australian set, USA (or blank) rows the US set, any other marketplace Unconfirmed. */
+export function ruleLabelSql(kind: ClaimKind): SQL {
+  const label = (r: WindowRule) => sql`${RULE_STATUS_LABEL[r.status]}`;
+  const forSet = (set: RuleSet): SQL => {
+    if (kind !== 'other') return label(set[kind]);
+    const whens = OTHER_TYPES.map((t) => sql`WHEN ClaimType = ${t} THEN ${label(set[t])}`);
+    return sql`(CASE ${sql.join(whens, sql` `)} ELSE ${label(set.other)} END)`;
+  };
+  return sql`(CASE WHEN UPPER(TRIM(COALESCE(Region, ''))) = 'AUS' THEN ${forSet(AU)}
+    WHEN UPPER(TRIM(COALESCE(Region, ''))) IN ('USA', '') THEN ${forSet(US)} ELSE ${RULE_STATUS_LABEL.open} END)`;
+}
+
+/** daysLeft in SQL. */
+export function daysLeftSql(today: Date): SQL {
+  return sql`DATEDIFF(DATE(ClaimableUntil), DATE(${ymd(today)}))`;
+}
+
+/**
+ * The claim columns every claim list carries: Claim Status (its words), Claim By (the last day to file, or null), Days Left, Rule (how sure
+ * the rule is) and Valued At (what a unit is worth by). ruleNote is the rule's warning, shown with it (disposals: likely denied).
+ */
+export function claimListFields(
+  e: { claimStatus: string | null; claimableUntil: Date | null; valuationBasis?: string | null; region?: string | null; claimType?: string | null },
+  kind: ClaimKind, today: Date,
+): { claimStatus: string; claimableUntil: Date | null; daysLeft: number | null; rule: string; ruleNote: string; valuation: string } {
+  return {
+    claimStatus: claimStatusLabel(e.claimStatus), claimableUntil: e.claimableUntil, daysLeft: daysLeft(e.claimableUntil, today),
+    ...ruleOfRow(kind, e.region, e.claimType), valuation: valuationLabel(e.valuationBasis),
+  };
 }

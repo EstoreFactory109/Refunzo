@@ -46,7 +46,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin reconciliation lists paged by SQL = the 
   const common = (i: number) => {
     const c = clients[i % clients.length]!;
     return {
-      id: uid(), personId: c.id, personTokenId: c.tokens[i % c.tokens.length]!, region: 'USA', sku: r.pick(TEXTS), fnSKU: r.pick(TEXTS), asin: r.pick(TEXTS),
+      id: uid(), personId: c.id, personTokenId: c.tokens[i % c.tokens.length]!, region: r.pick(['USA', 'AUS', 'GBR', 'USA']), claimableUntil: r.pick(DATES), sku: r.pick(TEXTS), fnSKU: r.pick(TEXTS), asin: r.pick(TEXTS),
       highlightColor: Math.floor(r.next() * 4), expectedAmount: r.pick(NUMS), reimbursedAmount: r.pick(NUMS), caseId: r.pick(CASES), caseStatus: r.pick(STATUS),
     };
   };
@@ -62,7 +62,7 @@ describe.skipIf(!TEST_MYSQL_URL)('admin reconciliation lists paged by SQL = the 
       ['backendMissingInventory', (i) => E.newBackendMissingInventory(inventory(i))],
       ['backendUnderpaid', (i) => E.newBackendUnderpaid({ ...common(i), reimbursedDate: r.pick(DATES), reimbursementId: r.pick(TEXTS), reasonCode: r.pick(['Lost', 'Damaged', null]), amountPerUnitReimbursed: r.pick(NUMS), amountPerUnitActual: r.pick(NUMS), reimbursedUnits: r.pick(NUMS), currency: r.pick(CURRENCIES) })],
       ['backendFees', (i) => E.newBackendFees({ ...common(i), quantity: r.pick(NUMS) ?? 0, chargedFee: r.pick(NUMS), actualFee: r.pick(NUMS), differenceInFees: r.pick(NUMS) })],
-      ['backendShipments', (i) => E.newBackendShipments({ ...common(i), shipmentId: r.pick(['FBA1', 'FBA2', 'FBA10', 'fba3', 'S-9']), shipmentName: r.pick(['N', 'FBA STA (03/05/2026 10:00)-A', 'FBA (12/31/2025 1:00)', 'FBA (13/01/2026)', 'FBA (1/15/26)']), shippedQuantity: r.pick(NUMS), locatedQuantity: r.pick(NUMS), discrepancyQuantity: r.pick(NUMS), currency: r.pick(CURRENCIES) })],
+      ['backendShipments', (i) => E.newBackendShipments({ ...common(i), region: 'USA', shipmentId: r.pick(['FBA1', 'FBA2', 'FBA10', 'fba3', 'S-9']), shipmentName: r.pick(['N', 'FBA STA (03/05/2026 10:00)-A', 'FBA (12/31/2025 1:00)', 'FBA (13/01/2026)', 'FBA (1/15/26)']), shippedQuantity: r.pick(NUMS), locatedQuantity: r.pick(NUMS), discrepancyQuantity: r.pick(NUMS), currency: r.pick(CURRENCIES) })],
       ['backendOtherClaims', (i) => E.newBackendOtherClaims({ ...common(i), claimType: r.pick(['returns', 'removals', 'storage'] as const), claimKey: `K${i}`, orderId: r.pick([null, ...TEXTS]), units: r.pick(NUMS), details: r.pick([null, ...TEXTS]), eventDate: r.pick(DATES), unitValue: r.pick(NUMS), currency: r.pick(CURRENCIES) })],
     ];
     for (const [table, make] of all) {
