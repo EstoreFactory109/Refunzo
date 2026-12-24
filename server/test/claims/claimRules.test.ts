@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { claimStatusLabel, ruleFor, stampClaim, statusAt, windowFor } from '../../src/claims/claimRules.js';
+import { MAX_UNIT_VALUE, capUnitValue, postOrderValue, preOrderValue } from '../../src/claims/valuation.js';
 import {
   newBackendDamagedInventory, newBackendFees, newBackendLostInventory, newBackendShipments,
 } from '../../src/db/schema/entities.js';
@@ -12,9 +13,18 @@ const day = (s: string) => new Date(`${s}T00:00:00.000Z`);
 const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
 describe('claim windows (pure)', () => {
-  it('counts each window from the claim day: inbound 14 days on, disputed after 30, last day 270', () => {
+  it('counts each window from the claim day: inbound 14 days on, last day 270 (nine months, confirmed by Amazon: no "check" marker)', () => {
     const w = windowFor('shipments', 'USA', day('2026-10-01'))!;
-    expect([ymd(w.claimableFrom), ymd(w.claimVerifyAfter), ymd(w.claimableUntil)]).toEqual(['2026-10-15', '2026-10-31', '2027-06-28']);
+    expect([ymd(w.claimableFrom), ymd(w.claimVerifyAfter), ymd(w.claimableUntil)]).toEqual(['2026-10-15', null, '2027-06-28']);
+    expect(statusAt({ caseId: null, ...w }, day('2026-11-01'))).toBe('open');
+  });
+  it('Amazon\'s confirmed windows: returns days 60-120 after the refund, removals 15-75 days from the order', () => {
+    const r = windowFor('returns', 'USA', day('2026-10-01'))!;
+    expect([ymd(r.claimableFrom), ymd(r.claimVerifyAfter), ymd(r.claimableUntil)]).toEqual(['2026-11-30', null, '2027-01-29']);
+    const m = windowFor('removals', 'USA', day('2026-10-01'))!;
+    expect([ymd(m.claimableFrom), ymd(m.claimVerifyAfter), ymd(m.claimableUntil)]).toEqual(['2026-10-16', null, '2026-12-15']);
+    for (const k of ['shipments', 'lost', 'damaged', 'disposed', 'missing'] as const) expect(ruleFor(k, 'USA').verified).toBe(true);
+    expect(ruleFor('underpaid', 'USA').verified).toBe(false); // Amazon confirms 60 days only for customer-return payments
   });
   it('warehouse losses: 60 days, lost waits 7 days for the automatic payment; fee errors 90 days', () => {
     expect(ymd(windowFor('damaged', 'USA', day('2026-11-01'))!.claimableUntil)).toBe('2026-12-31');
@@ -26,7 +36,7 @@ describe('claim windows (pure)', () => {
     expect(ruleFor('damaged', 'AUS')).toEqual(ruleFor('damaged', 'USA'));
   });
   it('status on a day: not yet / open / verify / expired, and a case id wins', () => {
-    const w = { caseId: null, ...windowFor('shipments', 'USA', day('2026-10-01'))! };
+    const w = { caseId: null, claimableFrom: day('2026-10-15'), claimVerifyAfter: day('2026-10-31'), claimableUntil: day('2027-06-28') }; // a disputed window
     expect(statusAt(w, day('2026-10-10'))).toBe('not_yet');
     expect(statusAt(w, day('2026-10-15'))).toBe('open');
     expect(statusAt(w, day('2026-10-31'))).toBe('open'); // last day of the short reading still open
@@ -42,6 +52,17 @@ describe('claim windows (pure)', () => {
   });
   it('labels', () => {
     expect([claimStatusLabel(null), claimStatusLabel('verify'), claimStatusLabel('expired'), claimStatusLabel('case')]).toEqual(['Open', 'Check window', 'Expired', 'Case filed']);
+  });
+});
+
+describe('the $5,000 cap per unit (policy G200213130)', () => {
+  it('no unit is valued above $5,000, whatever the cost or price; below it nothing changes', () => {
+    expect(MAX_UNIT_VALUE).toBe(5000);
+    expect(preOrderValue(7200)).toEqual({ unitValue: 5000, basis: 'cost' });
+    expect(preOrderValue(12000, 0.5)).toEqual({ unitValue: 5000, basis: 'reduced_cost' });
+    expect(preOrderValue(15.31)).toEqual({ unitValue: 15.31, basis: 'cost' });
+    expect(postOrderValue({ salesPrice: 9000, estimatedFeesTotal: 1000 })).toEqual({ unitValue: 5000, basis: 'sale_price' });
+    expect([capUnitValue(null), capUnitValue(27.86)]).toEqual([null, 27.86]);
   });
 });
 

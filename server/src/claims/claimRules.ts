@@ -6,11 +6,11 @@ import type { OtherClaimType } from '../db/schema/entities.js';
 /**
  * When Amazon accepts each kind of claim, and the status that gives a claim today.
  *
- * Amazon cut most windows from 18 months to 60 days (23 Oct 2024), pays warehouse losses itself (1 Nov 2024) and moved inbound claims to
- * 14-30 days after receipt (23 Sep 2026). Windows count from the claim's day (claimDates.ts, or the row's EventDate when the import knows it
- * better). Several windows are disputed between Amazon's announcements and its help pages (reports/Amazon FBA reimbursement logic review.md,
- * "Settle these conflicts"): those use the report's safe default, `verified: false`, and a `verifyAfterDays` where the shorter reading ends,
- * so a claim past it is still listed but marked 'verify' instead of expired. Change the numbers here once checked in Seller Central.
+ * Amazon cut most windows from 18 months to 60 days (23 Oct 2024) and pays warehouse losses itself (1 Nov 2024). Windows count from the
+ * claim's day (claimDates.ts, or the row's EventDate when the import knows it better). `verified: true` = checked on Amazon's own Seller
+ * Central help pages (24 Dec 2026, pages named in `source`); `verified: false` = Amazon's pages do not say, the research report's safe
+ * default is used. A rule may set `verifyAfterDays` where a disputed window's shorter reading ends: a claim past it is still listed but
+ * marked 'verify' instead of expired (no rule needs it since the 24 Dec 2026 check).
  *
  * Statuses: not_yet (too early to file), open, verify (past the short reading of a disputed window), expired (not counted in any total),
  * case (a case id is set: the window no longer matters). A claim without a day (lost and fee balances until their imports date them) is open.
@@ -33,30 +33,30 @@ export interface WindowRule {
 
 /** The US rules, used for every marketplace without its own entry below. */
 const DEFAULT_RULES: Record<ClaimKind, WindowRule> = {
-  // Amazon forum, 23 Sep 2026: 14 to 30 days after the shipment is received. Older help-page text still says 9 months: 'verify' after day 30.
-  shipments: { fromDays: 14, verifyAfterDays: 30, untilDays: 270, verified: false, source: 'Amazon forum 23 Sep 2026 (14-30 days) vs help page G200213130 (9 months)' },
-  // 60 days from the day the loss was reported; Amazon pays most itself, so a claim waits 7 days for the automatic payment first.
-  lost: { fromDays: 7, untilDays: 60, verified: true, source: 'FBA inventory reimbursement policy, 15 Oct 2025 windows' },
-  damaged: { fromDays: 0, untilDays: 60, verified: true, source: 'FBA inventory reimbursement policy, 15 Oct 2025 windows' },
-  disposed: { fromDays: 0, untilDays: 60, verified: true, source: 'FBA inventory reimbursement policy, 15 Oct 2025 windows' },
-  missing: { fromDays: 0, untilDays: 60, verified: true, source: 'FBA inventory reimbursement policy, 15 Oct 2025 windows' },
-  // a valuation dispute: 60 days from the payment (the policy text) vs 90 days from the claim (Oct 2025 post): the shorter one
-  underpaid: { fromDays: 0, untilDays: 60, verified: false, source: 'policy text: 60 days after reimbursement; Oct 2025 post: 90 days from the claim' },
+  // within nine months of the verified delivery to the fulfillment center (270 days, the short end of nine months); one claim per shipment.
+  // The page gives no earliest day: 14 days are kept (Amazon's Sep 2026 post) so Amazon finishes receiving first.
+  shipments: { fromDays: 14, untilDays: 270, verified: true, source: 'Shipment to Amazon claims, GEYPWTSQRTXXXMVB (nine months from delivery)' },
+  // 60 days from the day the item was reported lost or damaged in the Inventory Ledger; Amazon pays most itself, so a lost claim waits 7 days
+  // for the automatic payment first (the 7 days are Refunzo's, not Amazon's)
+  lost: { fromDays: 7, untilDays: 60, verified: true, source: 'Fulfillment center operations claims, GGEV4254LJJ9BAEG (60 days)' },
+  damaged: { fromDays: 0, untilDays: 60, verified: true, source: 'Fulfillment center operations claims, GGEV4254LJJ9BAEG (60 days)' },
+  disposed: { fromDays: 0, untilDays: 60, verified: true, source: 'Fulfillment center operations claims, GGEV4254LJJ9BAEG (60 days)' },
+  missing: { fromDays: 0, untilDays: 60, verified: true, source: 'Fulfillment center operations claims, GGEV4254LJJ9BAEG (60 days)' },
+  // a valuation dispute: Amazon confirms 60 days from the payment for customer-return payments; its pages give no deadline for other reasons
+  underpaid: { fromDays: 0, untilDays: 60, verified: false, source: 'policy G200213130: 60 days after a customer-return reimbursement; other reasons not stated' },
   // itemized fee errors: 90 days from each charge (Amazon staff forum guide)
   fee: { fromDays: 0, untilDays: 90, verified: false, source: 'Amazon staff forum guide: 90 days for itemized fee errors' },
   // BackendOtherClaims: each row's window comes from its ClaimType (OTHER_RULES below); this entry is only the fallback for an unknown type
   other: { fromDays: 0, untilDays: 90, verified: false, source: 'fallback for an unknown ClaimType' },
 };
 
-/**
- * The windows of the claim types kept in BackendOtherClaims (ClaimType). None is confirmed in Seller Central; each uses the research report's
- * safe default ("Settle these conflicts").
- */
+/** The windows of the claim types kept in BackendOtherClaims (ClaimType). */
 export const OTHER_RULES: Record<OtherClaimType, WindowRule> = {
-  // a refund without a return: Amazon settles it itself after 60 days; claimable until day 105 (US forum, Nov 2024 / Oct 2025) or day 120 (guides)
-  returns: { fromDays: 60, untilDays: 105, verified: false, source: 'US forum Nov 2024 / Oct 2025 (45-105 days) vs guides (60-120 days): file between 60 and 105' },
-  // removal order units never shipped: from 15 days after the order's last update; 75 days by the older reading, 135 by the Oct 2025 post
-  removals: { fromDays: 15, verifyAfterDays: 75, untilDays: 135, verified: false, source: 'Oct 2025 post (lost 15-135 days) vs guides (15-75 days)' },
+  // a refund without a return: no sooner than 60 and no later than 120 days after the customer refund or replacement
+  returns: { fromDays: 60, untilDays: 120, verified: true, source: 'Customer return claims, G9N934L7Y4SFWPJ4 (60-120 days)' },
+  // removal order units lost: within 75 days of the removal shipment's creation, counted here from the order's request date; the 15 days
+  // "after the last confirmed movement" are applied by detectRemovals, which lists a claim only from 15 days after the order's last update
+  removals: { fromDays: 15, untilDays: 75, verified: true, source: 'Removal claims, G9ZB3H4DP4H72U6R (15 days after last movement, 75 days from shipment creation)' },
   // storage fees charged on inflated dimensions: an itemized fee error, 90 days from the charge
   storage: { fromDays: 0, untilDays: 90, verified: false, source: 'Amazon staff forum guide: 90 days for itemized fee errors' },
 };

@@ -152,4 +152,16 @@ describe.skipIf(!TEST_MYSQL_URL)('BackendOtherClaims detectors (real MySQL)', ()
     await k.repos.backendOtherClaims.detectRemovals(token());
     expect((await claims()).map((c) => [c.o, c.u, c.v, c.x, c.b])).toEqual([['r-1', 2, 8, 16, 'cost'], ['r-2', 1, null, null, 'amazon_estimate']]);
   });
+
+  it('removals: listed only 15 days after the last update; the 75 days count from the request date', async () => {
+    const hdr = ['request-date', 'order-id', 'order-type', 'order-status', 'last-updated-date', 'sku', 'fnsku', 'disposition', 'requested-quantity', 'cancelled-quantity', 'disposed-quantity', 'shipped-quantity', 'in-process-quantity', 'removal-fee', 'currency'];
+    k.clock.now = new Date('2026-03-04T10:00:00Z');
+    await k.repos.removalOrders.storeTabbedData(tsv(hdr,
+      ['2026-01-10T00:00:00+00:00', 'r-old', 'Return', 'Completed', '2026-02-10T00:00:00+00:00', 'sku-a', 'FN1', 'Sellable', '2', '0', '0', '1', '0', '1', 'USD'], // last update 22 days ago
+      ['2026-02-01T00:00:00+00:00', 'r-new', 'Return', 'Completed', '2026-02-25T00:00:00+00:00', 'sku-a', 'FN1', 'Sellable', '2', '0', '0', '1', '0', '1', 'USD'], // 7 days ago: too early
+    ), token());
+    await k.repos.backendOtherClaims.detectRemovals(token());
+    const rows = await raw(`SELECT OrderId o, DATE_FORMAT(EventDate, '%Y-%m-%d') e, DATE_FORMAT(ClaimableUntil, '%Y-%m-%d') u FROM BackendOtherClaims WHERE ClaimType = 'removals' AND IsActive = 1`);
+    expect(rows.map((r) => [r.o, r.e, r.u])).toEqual([['r-old', '2026-01-10', '2026-03-26']]);
+  });
 });

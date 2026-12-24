@@ -5,7 +5,7 @@ import { backendOtherClaims } from '../db/schema/tables.js';
 import { tableMeta } from '../db/schema/meta.js';
 import { newBackendOtherClaims, type BackendOtherClaims, type FeeProtector, type OtherClaimType, type PersonTokens } from '../db/schema/entities.js';
 import { OTHER_RULES, stampClaim } from '../claims/claimRules.js';
-import type { ValuationBasis } from '../claims/valuation.js';
+import { capUnitValue, type ValuationBasis } from '../claims/valuation.js';
 import { listAt, splitString } from '../common/dotnetString.js';
 import type { RepoDeps } from './support.js';
 import { splitLines } from './importSupport.js';
@@ -28,7 +28,7 @@ export interface FoundClaim {
   details: string;
 }
 
-/** Customer returns refunded more than this many days ago are no longer read (the window closes at day 105). */
+/** Customer returns refunded more than this many days ago are no longer read (the window closes at day 120). */
 export const RETURNS_LOOKBACK_DAYS = 150;
 
 /** A length in cm. */
@@ -165,7 +165,7 @@ export class BackendOtherClaimsRepository extends CommonRepository<BackendOtherC
       if (units <= 0 || o.refunded <= 0) continue;
       const net = o.refundAmount > 0 ? o.refundAmount / o.refunded : null; // principal less referral, per unit
       const fee = fulfillment.get(o.sku) ?? null;
-      const unitValue = net === null ? null : Math.max(0, net - (fee ?? 0));
+      const unitValue = net === null ? null : capUnitValue(Math.max(0, net - (fee ?? 0)));
       found.push({
         claimKey: `${o.orderId}|${o.sku}`, sku: o.sku, fnSKU: o.fnSku ?? '', asin: o.asin ?? '', orderId: o.orderId, units,
         unitValue, basis: net !== null ? 'refund' : 'amazon_estimate', currency: o.currency, eventDate: o.firstRefund,
@@ -180,18 +180,24 @@ export class BackendOtherClaimsRepository extends CommonRepository<BackendOtherC
   /**
    * Removal orders sent back to the seller: on a completed (or cancelled) Return order, the units neither cancelled, shipped, disposed nor still
    * in process are missing. Valued at the seller's cost (Product costs); without one Amazon uses its own estimate.
+   * Amazon's window (removal claims, G9ZB3H4DP4H72U6R): no sooner than 15 days after the last confirmed movement, and within 75 days of the
+   * removal shipment's creation. The claim's day is the order's request date (the shipment is created after it, so 75 days from it can only
+   * end early, never late), and a claim is only listed from 15 days after the order's last update.
    */
   async detectRemovals(token: PersonTokens) {
     const costs = await this.repos.productCosts.costIndex(token.id);
     const found: FoundClaim[] = [];
+    const settledBefore = dayOf(this.nowFn()).getTime() - OTHER_RULES.removals.fromDays * DAY_MS;
     for (const o of await this.repos.removalOrders.forToken(token.id)) {
       if (o.orderType.toLowerCase() !== 'return' || !['completed', 'cancelled'].includes(o.orderStatus.toLowerCase())) continue;
+      const lastMoved = o.lastUpdatedDate ?? o.requestDate;
+      if (lastMoved && dayOf(lastMoved).getTime() > settledBefore) continue; // too early to file: listed once 15 days have passed
       const missing = o.requested - o.cancelled - o.shipped - o.disposed - o.inProcess;
       if (missing <= 0) continue;
       const cost = costs.find(null, o.fnSku, o.sku);
       found.push({
         claimKey: `${o.orderId}|${o.fnSku}|${o.disposition}`, sku: o.sku, fnSKU: o.fnSku, asin: '', orderId: o.orderId, units: missing,
-        unitValue: cost, basis: cost === null ? 'amazon_estimate' : 'cost', currency: o.currency || null, eventDate: o.lastUpdatedDate ?? o.requestDate,
+        unitValue: capUnitValue(cost), basis: cost === null ? 'amazon_estimate' : 'cost', currency: o.currency || null, eventDate: o.requestDate ?? o.lastUpdatedDate,
         details: `${o.disposition || 'removal'}: requested ${o.requested}, cancelled ${o.cancelled}, shipped ${o.shipped}, disposed ${o.disposed}, in process ${o.inProcess}`,
       });
     }
