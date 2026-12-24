@@ -7,6 +7,7 @@ import type { NoSellerPartnerPersonViewModel } from '../models/viewModels.js';
 import { s as escapeHtml, templates as T } from './emailTemplates.generated.js';
 import { adminTicketMailBody } from '../admin/services/adminTicketMail.js';
 import { nowNaive } from '../common/dates.js';
+import { withBrandHeader } from '../common/emailBrand.js';
 import { prepareMonthlyReport, type ReportPeriod } from './monthlyReport/index.js';
 
 /** string.Replace(old, new) for the [[...]] placeholders; the value is HTML-escaped (PARITY-QUIRK 29 fixed). */
@@ -43,25 +44,31 @@ export class EmailService {
   }
   /** Name used in "Dear [[name]]" of the internal reports: the first ops recipient. */
   private get opsName() { return this.ops.names[0] ?? ''; }
-  private send(names: string[], emails: string[], subject: string, body: string) { return this.deps.common.trySendingEmail(names, emails, subject, body); }
+  /**
+   * Every mail but the monthly report (which has its own branded layout) goes through here: the body is put in the eStore Factory frame (logo header,
+   * footer). Mails read as eStore Factory's: subjects and text never name the product (templates: esfTemplateText in src/common/emailBrand.ts).
+   */
+  private send(names: string[], emails: string[], subject: string, body: string) {
+    return this.deps.common.trySendingEmail(names, emails, subject, withBrandHeader(body));
+  }
 
   // ---------------------------------------------------------------- Admin / internal
 
   /** Operational alert (worker silent, disk full, queue backlog, failed jobs) to the ops recipients. */
   async sendOpsAlert(subject: string, body: string): Promise<void> {
-    if (this.on('OpsAlert')) await this.send(this.ops.names, this.ops.emails, `[Refunzo alert] ${subject}`, body);
+    if (this.on('OpsAlert')) await this.send(this.ops.names, this.ops.emails, `[eStore Factory alert] ${subject}`, body);
   }
 
   async sampleTestEMail(body: string): Promise<void> {
     if (this.on('SampleTestEMail')) {
       const r = this.both(this.ops, this.support);
-      await this.send(r.names, r.emails, 'Refunzo new account added', `${body}`);
+      await this.send(r.names, r.emails, 'eStore Factory new account added', `${body}`);
     }
   }
 
   async sendInternalEmail(clientName: string, _clientEmail: string, sellerPartnerId: string): Promise<void> {
     if (this.on('SendInternalEmail')) {
-      await this.send(this.support.names, this.support.emails, 'Refunzo new account added', `Client : ${clientName} has successfully added Account ${sellerPartnerId}`);
+      await this.send(this.support.names, this.support.emails, 'eStore Factory new account added', `Client : ${clientName} has successfully added Account ${sellerPartnerId}`);
     }
   }
 
@@ -70,7 +77,7 @@ export class EmailService {
       await this.send(
         this.admins.names,
         this.admins.emails,
-        'Refunzo new account added',
+        'eStore Factory new account added',
         `Client : ${clientName}, with email = ${clientEmail}, has successfully added Account ${sellerPartnerId}`,
       );
     }
@@ -84,7 +91,7 @@ export class EmailService {
       eBody += tail;
       eBody = rep(eBody, '[[name]]', this.opsName);
       const r = this.both(this.support, this.ops);
-      await this.send(r.names, r.emails, 'Refunzo Weekly Update - Error in account integration', eBody);
+      await this.send(r.names, r.emails, 'eStore Factory Weekly Update - Error in account integration', eBody);
     }
   }
 
@@ -96,7 +103,7 @@ export class EmailService {
       eBody += tail;
       eBody = rep(eBody, '[[name]]', this.opsName);
       const r = this.both(this.support, this.ops);
-      await this.send(r.names, r.emails, "Seller's isInError Weekly Work Update - Refunzo", eBody);
+      await this.send(r.names, r.emails, "Seller's isInError Weekly Work Update - eStore Factory", eBody);
     }
   }
 
@@ -107,7 +114,7 @@ export class EmailService {
       for (const item of noSellerDetails) eBody += row(item);
       eBody += tail;
       eBody = rep(eBody, '[[name]]', this.opsName);
-      await this.send(this.ops.names, this.ops.emails, 'Refunzo Weekly Update - Subscribers without account connection', eBody);
+      await this.send(this.ops.names, this.ops.emails, 'eStore Factory Weekly Update - Subscribers without account connection', eBody);
     }
   }
 
@@ -118,7 +125,7 @@ export class EmailService {
       let eBody: string = T.SendAccountConfirmationEmailToClient[0];
       eBody = rep(eBody, '[[name]]', clientName);
       eBody = rep(eBody, '[[number]]', sellerPartnerId);
-      await this.send([clientName], [clientEmail], 'Thank you for adding Amazon Account to Refunzo', eBody);
+      await this.send([clientName], [clientEmail], 'Thank you for adding your Amazon Account to eStore Factory', eBody);
     }
   }
 
@@ -131,7 +138,7 @@ export class EmailService {
         eBody = rep(eBody, '[[name]]', per.name);
         eBody = rep(eBody, '[[noofcases]]', formatN0(summary.numberOfCasesOpened));
         eBody = rep(eBody, '[[reimbursedamount]]', formatN2(summary.amountReimbursed));
-        await this.send([per.name], [per.email as string], '[UPDATE] Weekly Work Update - Refunzo', eBody);
+        await this.send([per.name], [per.email as string], '[UPDATE] Weekly Work Update - eStore Factory', eBody);
       }
     }
   }
@@ -149,7 +156,6 @@ export class EmailService {
     const error = await this.deps.common.trySendingEmail([report.data.person.name], [to], report.subject, report.html, {
       text: report.text,
       attachments: [{ filename: report.filename, contentType: 'application/pdf', content: report.pdf }],
-      from: env.MONTHLY_REPORT_FROM,
     });
     return error ? { status: 'failed', error } : { status: 'sent' };
   }
@@ -163,27 +169,35 @@ export class EmailService {
   }
 
   sendWeeklyEmailForNonAmazonClients(person: Persons): Promise<void> {
-    return this.personMail('SendWeeklyEmailForNonAmazonClients', person.id, T.SendWeeklyEmailForNonAmazonClients[0], 'Refunzo - Pending Amazon Account Integration');
+    return this.personMail('SendWeeklyEmailForNonAmazonClients', person.id, T.SendWeeklyEmailForNonAmazonClients[0], 'eStore Factory - Pending Amazon Account Integration');
   }
   sendWeeklyEmailForNonCCClients(person: Persons): Promise<void> {
-    return this.personMail('SendWeeklyEmailForNonCCClients', person.id, T.SendWeeklyEmailForNonCCClients[0], 'Refunzo - Seller Central Account Connected');
+    return this.personMail('SendWeeklyEmailForNonCCClients', person.id, T.SendWeeklyEmailForNonCCClients[0], 'eStore Factory - Seller Central Account Connected');
   }
   sendEmailAfterDataArrived(personId: string): Promise<void> {
-    return this.personMail('SendEmailAfterDataArrived', personId, T.SendEmailAfterDataArrived[0], 'Refunzo - Your data has arrived!');
+    return this.personMail('SendEmailAfterDataArrived', personId, T.SendEmailAfterDataArrived[0], 'eStore Factory - Your data has arrived!');
   }
   sendEmailAfterCCConnected(personId: string): Promise<void> {
-    return this.personMail('SendEmailAfterCCConnected', personId, T.SendEmailAfterCCConnected[0], 'Refunzo - One Last Step!');
+    return this.personMail('SendEmailAfterCCConnected', personId, T.SendEmailAfterCCConnected[0], 'eStore Factory - One Last Step!');
   }
 
+  /**
+   * Password reset PIN. Sent only to people who reset on Refunzo's own page: the callers send none to an eStore Factory customer (sfUserId with
+   * the shared login on), whose reset is on eStore Factory. Admins and everyone else still need it.
+   */
   async sendPersonForgotPinEmail(clientName: string, clientEmail: string, pin: number): Promise<void> {
     if (this.on('SendPersonForgotPinEmail')) {
-      await this.send([clientName], [clientEmail], 'Password Reset Code - Refunzo', T.SendPersonForgotPinEmail[0](clientName, pin));
+      await this.send([clientName], [clientEmail], 'Password Reset Code - eStore Factory', T.SendPersonForgotPinEmail[0](clientName, pin));
     }
   }
 
+  /**
+   * Sign-up e-mail verification PIN. While sign-up is on eStore Factory (ESF_SELF_SERVE_CLOSED) the route answers 403 SELF_SERVE_CLOSED before
+   * this is called and the page goes to eStore Factory's sign-up, so no code is mailed; otherwise sign-up is here and needs it.
+   */
   async sendVerifyEmail(clientEmail: string, pin: number): Promise<void> {
     if (this.on('SendVerifyEmail')) {
-      await this.send([''], [clientEmail], 'Email Verification Code - Refunzo', T.SendVerifyEmail[0](pin));
+      await this.send([''], [clientEmail], 'Email Verification Code - eStore Factory', T.SendVerifyEmail[0](pin));
     }
   }
 
@@ -193,14 +207,14 @@ export class EmailService {
    */
   async sendAdminTicketEmailToClient(clientName: string, clientEmail: string, status: string | null, valueMessage: string | null, model: Tickets, appPublicUrl: string): Promise<void> {
     if (this.on('SendEmailForTicket')) {
-      await this.send([clientName], [clientEmail], `${status ?? ''} Ticket - [ ${model.readableTicketId ?? ''} ] - Refunzo`, adminTicketMailBody(clientName, status, valueMessage, model, appPublicUrl));
+      await this.send([clientName], [clientEmail], `${status ?? ''} Ticket - [ ${model.readableTicketId ?? ''} ] - eStore Factory`, adminTicketMailBody(clientName, status, valueMessage, model, appPublicUrl));
     }
   }
 
   async sendEmailForTicket(clientName: string, _clientEmail: string, status: string | null, valueMessage: string | null, model: Tickets): Promise<void> {
     if (this.on('SendEmailForTicket')) {
       const eBody = T.SendEmailForTicket[0](clientName, model, status, valueMessage);
-      await this.send(this.support.names, this.support.emails, `${status ?? ''} Ticket - [ ${model.readableTicketId ?? ''} ] - Refunzo`, eBody);
+      await this.send(this.support.names, this.support.emails, `${status ?? ''} Ticket - [ ${model.readableTicketId ?? ''} ] - eStore Factory`, eBody);
     }
   }
 }

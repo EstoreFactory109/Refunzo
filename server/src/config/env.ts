@@ -97,7 +97,9 @@ const schema = z.object({
   ESF_ADMIN_PERSON_ID: z.string().default(''),
 
   SES_REGION: z.string().default('us-west-2'),
-  EMAIL_FROM: z.string().default('Refunzo Support <support@refunzo.com>'),
+  /** NOT USED for mail any more: every message is sent from ESF_SENDER (src/common/emailBrand.ts; address from ESF_FROM_EMAIL, default support@estorefactory.com). */
+  EMAIL_FROM: z.string().default('eStore Factory <support@refunzo.com>'),
+  /** NOT USED for mail any more: Reply-To is ESF_FROM_EMAIL too. */
   EMAIL_REPLY_TO: z.string().default('info@refunzo.com'),
   IS_EMAIL_SEND: bool,
   // Recipients that the .NET code hard-coded, as comma-separated "Name <address>" lists (defaults = the original values)
@@ -112,7 +114,7 @@ const schema = z.object({
   MONTHLY_REPORT_CRON: orDefault('0 8 6 * *'),
   /** Testing only: every monthly report goes to this address instead of the client. */
   MONTHLY_REPORT_TEST_RECIPIENT: z.string().default(''),
-  /** Sender of the monthly report, e.g. "eStore Factory <reports@estorefactory.com>" (the domain must be verified in SES); empty = EMAIL_FROM. */
+  /** NOT USED any more: the monthly report is sent from ESF_SENDER like every other mail. */
   MONTHLY_REPORT_FROM: z.string().default(''),
 
   NEW_SELLER_NAME_METHOD: bool.default(true),

@@ -76,7 +76,7 @@ describe.skipIf(!TEST_MYSQL_URL)('scheduler jobs (real MySQL)', () => {
     expect(await newClientPoll(h.deps)).toEqual({ started: 0, emailed: 1 }); // first token finished: one mail for the person
     await k.t.pool.query(`UPDATE FetchTasks SET Status = 'failed'`);
     expect(await newClientPoll(h.deps)).toEqual({ started: 0, emailed: 0 }); // second token finished too: the person already got the mail
-    expect(h.sent.map((m) => m.subject)).toEqual(['Refunzo - Your data has arrived!']);
+    expect(h.sent.map((m) => m.subject)).toEqual(['eStore Factory - Your data has arrived!']);
   });
 
   it('new-client poll leaves a person waiting for SellerQI\'s first fetch for a later poll', async () => {
@@ -113,7 +113,7 @@ describe.skipIf(!TEST_MYSQL_URL)('scheduler jobs (real MySQL)', () => {
     await person(2); // no token at all: gets the non-Amazon reminder now that the job gets that far
     const h = make();
     await weeklyStatus(h.deps);
-    expect(h.sent.map((m) => m.subject)).toEqual(['[UPDATE] Weekly Work Update - Refunzo', 'Refunzo Weekly Update - Subscribers without account connection', 'Refunzo - Pending Amazon Account Integration']);
+    expect(h.sent.map((m) => m.subject)).toEqual(['[UPDATE] Weekly Work Update - eStore Factory', 'eStore Factory Weekly Update - Subscribers without account connection', 'eStore Factory - Pending Amazon Account Integration']);
     expect(h.sent[0]!.html).toContain('Person 1');
   });
 
@@ -127,9 +127,9 @@ describe.skipIf(!TEST_MYSQL_URL)('scheduler jobs (real MySQL)', () => {
     const h = make();
     await weeklyStatus(h.deps);
     const subjects = h.sent.map((m) => m.subject);
-    expect(subjects[0]).toBe('[UPDATE] Weekly Work Update - Refunzo'); // only `good` is error-free
-    expect(subjects).toContain('Refunzo Weekly Update - Error in account integration');
-    expect(subjects.filter((s) => s === "Seller's isInError Weekly Work Update - Refunzo")).toHaveLength(2); // failed list + completed list
+    expect(subjects[0]).toBe('[UPDATE] Weekly Work Update - eStore Factory'); // only `good` is error-free
+    expect(subjects).toContain('eStore Factory Weekly Update - Error in account integration');
+    expect(subjects.filter((s) => s === "Seller's isInError Weekly Work Update - eStore Factory")).toHaveLength(2); // failed list + completed list
     expect(h.sent.find((m) => m.html.includes('failed while process'))!.html).toContain('Bad Seller');
     expect(h.sent.find((m) => m.html.includes('completed while process'))!.html).toContain('Recover');
     expect(h.lwaCalls).toHaveLength(2);
@@ -137,9 +137,9 @@ describe.skipIf(!TEST_MYSQL_URL)('scheduler jobs (real MySQL)', () => {
     const rec = (await raw('SELECT * FROM PersonTokens WHERE Id = ?', [recover.id]))[0];
     expect(rec).toMatchObject({ IsInError: 0, RefreshToken: 'RT2', LastAccessToken: 'AT' });
     expect((await raw('SELECT IsInError e FROM PersonTokens WHERE Id = ?', [failing.id]))[0].e).toBe(1);
-    expect(subjects).toContain('Refunzo Weekly Update - Subscribers without account connection'); // person 3 has no token: listed with null seller details
-    expect(subjects.filter((s) => s === 'Refunzo - Pending Amazon Account Integration')).toHaveLength(1); // person 3
-    expect(subjects.filter((s) => s === 'Refunzo - Seller Central Account Connected')).toHaveLength(1); // only p2: a token plus a blank card row
+    expect(subjects).toContain('eStore Factory Weekly Update - Subscribers without account connection'); // person 3 has no token: listed with null seller details
+    expect(subjects.filter((s) => s === 'eStore Factory - Pending Amazon Account Integration')).toHaveLength(1); // person 3
+    expect(subjects.filter((s) => s === 'eStore Factory - Seller Central Account Connected')).toHaveLength(1); // only p2: a token plus a blank card row
     vi.restoreAllMocks();
     void p3;
   });

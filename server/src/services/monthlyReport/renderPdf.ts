@@ -330,14 +330,14 @@ export function buildMonthlyReportDoc(d: MonthlyReportData): TDocumentDefinition
       ...[
         'Each marketplace is shown in its own currency; amounts in different currencies are listed side by side and never added together.',
         `Figures cover ${d.period.label} (${formatDay(d.period.start)} to ${formatDay(new Date(d.period.end.getTime() - 86_400_000))}). "Recovered to date" and the recovery rate cover every case since you joined.`,
-        'Your dashboard on Refunzo has the live figures and every case in full.',
+        'Your dashboard on eStore Factory has the live figures and every case in full.',
       ].map((t) => ({ text: t, fontSize: 6.5, color: BRAND.muted, margin: [0, 0, 0, 2.5], lineHeight: 1.15 })),
       { text: `Issued ${formatDay(d.generatedOn)}`, fontSize: 7.5, color: BRAND.muted, margin: [0, 8, 0, 0] },
     ],
   });
 
   return {
-    info: { title: `Monthly Recovery Report - ${d.period.label}`, author: COMPANY, subject: `Refunzo monthly recovery report for ${d.person.name}` },
+    info: { title: `Monthly Recovery Report - ${d.period.label}`, author: COMPANY, subject: `eStore Factory monthly recovery report for ${d.person.name}` },
     pageSize: 'A4',
     pageOrientation: 'portrait',
     pageMargins: [MARGIN_X, 74, MARGIN_X, 46],
@@ -354,5 +354,5 @@ export async function renderMonthlyReportPdf(d: MonthlyReportData): Promise<Buff
   return pdfmake.createPdf(buildMonthlyReportDoc(d)).getBuffer();
 }
 
-/** "eStoreFactory-Refunzo-Report-2026-11.pdf" */
-export const monthlyReportFilename = (d: MonthlyReportData): string => `eStoreFactory-Refunzo-Report-${d.period.key}.pdf`;
+/** "eStoreFactory-Recovery-Report-2026-11.pdf" (the attachment name never shows the product name: the mail is eStore Factory's) */
+export const monthlyReportFilename = (d: MonthlyReportData): string => `eStoreFactory-Recovery-Report-${d.period.key}.pdf`;

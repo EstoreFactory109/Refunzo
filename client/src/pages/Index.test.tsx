@@ -7,6 +7,8 @@ import { mockFetch, renderAt, type Call } from './authTestUtils';
 import { pickValue } from '../test/uiHelpers';
 
 vi.mock('./authHelpers', async (orig) => ({ ...(await orig<typeof import('./authHelpers')>()), hardNavigate: vi.fn() }));
+vi.mock('../lib/externalNav', () => ({ navigateExternal: vi.fn() }));
+import { navigateExternal } from '../lib/externalNav';
 
 const REGIONS = [{ id: '1', region: 'USA', visibleName: 'United States' }, { id: '2', region: 'GBR', visibleName: 'United Kingdom' }];
 const APP_STORE = '997E9C25-DBC7-4B2A-8117-7C3C80D579C0'.toLowerCase();
@@ -259,6 +261,18 @@ describe('Index: sign up', () => {
     await screen.findByText('OTP sent successfully! Please check your email.');
     expect(calls.map((c) => c.url)).toContain('Authentication/account/duplicate/check?email=a%2Bb%26c%40user.com');
     expect(calls.find((c) => c.url === 'Authentication/Send/VerifyEmail')!.body).toEqual({ email: 'a+b&c@user.com' });
+  });
+
+  it('once sign-up is on eStore Factory (403 SELF_SERVE_CLOSED), Send OTP goes there and shows no OTP page', async () => {
+    vi.mocked(navigateExternal).mockClear();
+    otpSendStatus = 403; otpSend = { code: 'SELF_SERVE_CLOSED', message: 'New Refunzo accounts are created on eStore Factory.', url: 'https://app.esf.test/sign-up/' };
+    await renderSignUp();
+    const u = userEvent.setup();
+    await u.type(email(), 'new@user.com');
+    await u.click(signUp().getByRole('button', { name: 'Send OTP' }));
+    await waitFor(() => expect(navigateExternal).toHaveBeenCalledWith('https://app.esf.test/sign-up/'));
+    expect(signUp().queryByPlaceholderText('Enter OTP')).not.toBeInTheDocument();
+    expect(screen.queryByText('OTP sent successfully! Please check your email.')).not.toBeInTheDocument();
   });
 
   it('a rate-limited Send OTP (429) shows a readable message and stops the spinner', async () => {

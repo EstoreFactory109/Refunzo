@@ -297,6 +297,11 @@ describe.skipIf(!TEST_MYSQL_URL)('eStore Factory integration (real MySQL)', () =
     }, { sessionSecret: 's' });
     const res = await request(closed).post('/app/api/Authentication/account/create').send(signup).expect(403);
     expect(res.body).toEqual({ code: 'SELF_SERVE_CLOSED', message: 'New Refunzo accounts are created on eStore Factory.', url: 'https://app.example.com/sign-up/' });
+    // the first step (the e-mail verification code) already goes there: no code is mailed
+    const mailsBefore = transport.sent.length;
+    const verify = await request(closed).post('/app/api/Authentication/Send/VerifyEmail').send({ email: 'new@example.com' }).expect(403);
+    expect(verify.body.code).toBe('SELF_SERVE_CLOSED');
+    expect(transport.sent).toHaveLength(mailsBefore);
   });
 
   describe('common login', () => {

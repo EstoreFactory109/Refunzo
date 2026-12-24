@@ -154,9 +154,9 @@ describe.skipIf(!TEST_MYSQL_URL)('monthly client report (real MySQL)', () => {
       expect(await monthlyReport(h.deps)).toEqual({ period: '2026-11', sent: 1, failed: 0, skipped: 0 });
       expect(h.sent).toHaveLength(1);
       const m = h.sent[0]!;
-      expect(m).toMatchObject({ source: 'eStore Factory <reports@estorefactory.com>', toAddresses: ['Asha Rao <asha@example.com>'], subject: 'Your eStore Factory monthly recovery report: November 2026' });
+      expect(m).toMatchObject({ source: 'eStore Factory <support@estorefactory.com>', toAddresses: ['Asha Rao <asha@example.com>'], subject: 'Your eStore Factory monthly recovery report: November 2026' });
       expect(m.attachments).toHaveLength(1);
-      expect(m.attachments![0]!).toMatchObject({ filename: 'eStoreFactory-Refunzo-Report-2026-11.pdf', contentType: 'application/pdf' });
+      expect(m.attachments![0]!).toMatchObject({ filename: 'eStoreFactory-Recovery-Report-2026-11.pdf', contentType: 'application/pdf' });
       expect(m.attachments![0]!.content.subarray(0, 5).toString()).toBe('%PDF-');
       expect(m.html).toContain('$75.50');
       expect(m.text).toContain('Reimbursed by Amazon: $75.50');
@@ -172,7 +172,7 @@ describe.skipIf(!TEST_MYSQL_URL)('monthly client report (real MySQL)', () => {
       await seed();
       const h = make('true', 'asha@');
       expect(await monthlyReport(h.deps)).toMatchObject({ sent: 0, failed: 1 });
-      expect(h.sent.map((m) => m.subject)).toEqual(['[Refunzo alert] Monthly report 2026-11: 1 failed']);
+      expect(h.sent.map((m) => m.subject)).toEqual(['[eStore Factory alert] Monthly report 2026-11: 1 failed']);
       expect(h.sent[0]!.html).toContain('SES says no');
       expect((h.deps.state as MemState).sets.get('monthly-report:2026-11')).toBeUndefined();
     }, 30_000);

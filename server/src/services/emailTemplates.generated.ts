@@ -14,7 +14,7 @@ export const templates = {
                                 Please take a look at the list below, where sellers have to reconnect their account to continue data fetch.
                                 </p>
 
-                                <table style="border: 1px solid black;">
+                                <table style="border: 1px solid #E5E7EB;">
                                  <tr>
                                     <th>Person Name</th>
                                     <th>Seller Partner Id</th>
@@ -38,7 +38,7 @@ export const templates = {
                                 Please take a look at the list below, which sellers are ${s(action)}:
                                 </p>
 
-                                <table style="border: 1px solid black;">
+                                <table style="border: 1px solid #E5E7EB;">
                                  <tr>
                                    <th>Seller Partner Id</th>
                                    <th>Seller Name</th>
@@ -59,7 +59,7 @@ export const templates = {
 
                                 <p>Please take a look at the list below, where subscribers have not connected their Amazon account yet.</p>
 
-                                <table style="border: 1px solid black;">
+                                <table style="border: 1px solid #E5E7EB;">
                                  <tr>
                                    <th>Seller Partner Id</th>
                                    <th>Seller Name</th>
@@ -84,26 +84,26 @@ export const templates = {
     `<body>
                                 Hello [[name]],
                                 <p>
-                                Welcome to Refunzo, your Amazon FBA reconciliation and reimbursements claim process specialist.
+                                Welcome to eStore Factory, your Amazon FBA reconciliation and reimbursements claim process specialist.
                                 </p>
                                 <p>
                                 Reconciliation and reimbursements claim status:
                                 </p>
                                 <ol>
-                                <li>Connect your Amazon Seller Partner ID [[number]] with Refunzo: Done.</li>
+                                <li>Connect your Amazon Seller Partner ID [[number]] with eStore Factory: Done.</li>
                                 <li>Download shipment, inventories & other relevant data for reconciliation: Will be available from Amazon six hours after connection</li>
                                 <li>Initial reconciliation of inventories and estimate of reimbursements due from Amazon: Within 48 hours of connection.</li>
                                 <li>Reimbursement claim process: Within 24 hours of your credit card validation.</li>
                                 </ol>
                                 <p>
-                                If you have any queries, then please feel free to contact us directly on (818) 350-5302 or email on info@refunzo.com.
+                                If you have any queries, then please feel free to contact us directly on (818) 350-5302 or email on support@estorefactory.com.
                                 </p>
                                 <p>
                                 Thank you.
                                 </p>
                                 <p>
                                 Best Regards,
-                                Team Refunzo
+                                The eStore Factory team
                                 </p>
                                 </body>`,
   ],
@@ -125,14 +125,14 @@ export const templates = {
                                 </p>
                                 <p>
                                 Best Regards,
-                                Team Refunzo
+                                The eStore Factory team
                                 </p>
                                 </body>`,
   ],
   SendWeeklyEmailForNonAmazonClients: [
     `<body>
                                 Hello [[name]],
-                                <p>Thank you for signing up with Refunzo.
+                                <p>Thank you for signing up with eStore Factory.
                                 </p>
                                 <p>It looks like your Amazon account is not connected yet to reconcile and finding discrepancies you have in your account.
                                 </p>
@@ -140,7 +140,7 @@ export const templates = {
                                 </p>
                                 <p>Feel free to reply to this email if you encounter any difficulties.
                                 </p>
-                                <p>Thanks & Regards,<br/>Refunzo Team
+                                <p>Thanks & Regards,<br/>The eStore Factory team
                                 </p>
                                 </body>`,
   ],
@@ -158,7 +158,7 @@ export const templates = {
                                 </p>
                                 <p>
                                 Thanks & Regards,<br/>
-                                Refunzo Team
+                                The eStore Factory team
                                 </p>
                                 </body>`,
   ],
@@ -176,7 +176,7 @@ export const templates = {
                                 </p>
                                 <p>
                                 Thanks & Regards,<br/>
-                                Refunzo Team
+                                The eStore Factory team
                                 </p>
                                 </body>`,
   ],
@@ -184,7 +184,7 @@ export const templates = {
     `<body>
                                 Hello [[name]],
                                 <p>
-                                Thank you for considering Refunzo as your FBA Refunds Partner. Please note that Support@Refunzo.com is your designated email for all your needs. Please mark this email as important to ensure that you never miss any communication from us.
+                                Thank you for considering eStore Factory as your FBA Refunds Partner. Please note that support@estorefactory.com is your designated email for all your needs. Please mark this email as important to ensure that you never miss any communication from us.
                                 </p>
                                 <p>
                                 We require secondary access to your seller central to create refund cases for the Amazon support team.
@@ -204,7 +204,7 @@ export const templates = {
                                 <p>Feel free to reply to this email if you need any help.</p>
                                 <p>
                                 Thanks & Regards,<br/>
-                                Refunzo Team
+                                The eStore Factory team
                                 </p>
                                 </body>`,
   ],
@@ -217,10 +217,11 @@ export const templates = {
                         <meta name='viewport' content='width=device-width, initial-scale=1.0'>
                         <title>Password Reset</title>
                         <style>
-                            body { font-family: Arial, sans-serif; line-height: 1.6; color: #333333; }
-                            .container { width: 80%; margin: auto; padding: 20px; border: 1px solid #dddddd; border-radius: 10px; background-color: #f9f9f9; }
-                            .pin { font-size: 1.5rem; color: #0056b3; font-weight: bold; }
-                            .footer { margin-top: 20px; font-size: 0.9rem; color: #888888; }
+                            body { font-family: Arial, sans-serif; line-height: 1.6; color: #4B5563; }
+                            .container { margin: 0; padding: 0; }
+                            h2 { margin: 0 0 12px; color: #1F2937; }
+                            .pin { font-size: 1.5rem; color: #B3261E; font-weight: bold; }
+                            .footer { margin-top: 20px; font-size: 0.9rem; color: #6B7280; }
                         </style>
                     </head>
                     <body>
@@ -230,9 +231,9 @@ export const templates = {
                             <p>We received a request to reset your password. Please use the following 6-digit OTP code to reset your password:</p>
                             <p class='pin'>${s(pin)}</p>
                             <p>If you did not make this request, please ignore this email.</p>
-                            <p>Thanks & Regards,<br/>Refunzo Team</p>
+                            <p>Thanks & Regards,<br/>The eStore Factory team</p>
                             <div class='footer'>
-                                <p> Feel free to reply to this email if you encounter any difficulties, contact us at <a href='mailto:support@refunzo.com'>support@refunzo.com</a>.</p>
+                                <p> Feel free to reply to this email if you encounter any difficulties, contact us at <a href='mailto:support@estorefactory.com'>support@estorefactory.com</a>.</p>
                             </div>
                         </div>
                     </body>
@@ -248,10 +249,11 @@ export const templates = {
                         <meta name='viewport' content='width=device-width, initial-scale=1.0'>
                         <title>Password Reset</title>
                         <style>
-                            body { font-family: Arial, sans-serif; line-height: 1.6; color: #333333; }
-                            .container { width: 80%; margin: auto; padding: 20px; border: 1px solid #dddddd; border-radius: 10px; background-color: #f9f9f9; }
-                            .pin { font-size: 1.5rem; color: #0056b3; font-weight: bold; }
-                            .footer { margin-top: 20px; font-size: 0.9rem; color: #888888; }
+                            body { font-family: Arial, sans-serif; line-height: 1.6; color: #4B5563; }
+                            .container { margin: 0; padding: 0; }
+                            h2 { margin: 0 0 12px; color: #1F2937; }
+                            .pin { font-size: 1.5rem; color: #B3261E; font-weight: bold; }
+                            .footer { margin-top: 20px; font-size: 0.9rem; color: #6B7280; }
                         </style>
                     </head>
                     <body>
@@ -261,9 +263,9 @@ export const templates = {
                             <p>Thank you for registering with us. Please use the following 6-digit OTP code to verify your email address:</p>
                             <p class='pin'>${s(pin)}</p>
                             <p>If you did not make this request, please ignore this email.</p>
-                            <p>Thanks & Regards,<br/>Refunzo Team</p>
+                            <p>Thanks & Regards,<br/>The eStore Factory team</p>
                             <div class='footer'>
-                                <p> Feel free to reply to this email if you encounter any difficulties, contact us at <a href='mailto:support@refunzo.com'>support@refunzo.com</a>.</p>
+                                <p> Feel free to reply to this email if you encounter any difficulties, contact us at <a href='mailto:support@estorefactory.com'>support@estorefactory.com</a>.</p>
                             </div>
                         </div>
                     </body>
@@ -276,12 +278,13 @@ export const templates = {
             <html lang='en'>
             <head>
                 <style>
-                    body { font-family: Arial, sans-serif; line-height: 1.6; color: #333333; }
-                    .container { width: 80%; margin: auto; padding: 20px; border: 1px solid #dddddd; border-radius: 10px; background-color: #f9f9f9; }
+                    body { font-family: Arial, sans-serif; line-height: 1.6; color: #4B5563; }
+                    .container { margin: 0; padding: 0; }
+                            h2 { margin: 0 0 12px; color: #1F2937; }
                     table { width: 100%; border-collapse: collapse; }
-                    table, th, td {  border: 1px solid #ddd; }
+                    table, th, td {  border: 1px solid #E5E7EB; }
                     th, td {  padding: 10px; text-align: left; }
-                    th {  background-color: #f2f2f2; }
+                    th {  background-color: #F5F5F5; }
                 </style>
             </head>
             <body>
