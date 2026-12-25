@@ -157,6 +157,8 @@ describe.skipIf(!TEST_MYSQL_URL)('claim sweep and totals (real MySQL)', () => {
     expect((await raw("SELECT ClaimStatus s, DATE_FORMAT(EligibleCheckedOn, '%Y-%m-%d') e, EligibleCheckedBy b FROM BackendShipments WHERE ShipmentId = 'FBA-U'"))[0])
       .toEqual({ s: 'open', e: '2026-12-21', b: U(99).toLowerCase() });
     await admin.saveEligible('FBA-T', false, TOK, U(99));
+    // untick: back to the 14-day start at once (the date in the name, 10 Dec + 14), not only after the next sweep
+    expect((await raw("SELECT ClaimStatus s, DATE_FORMAT(ClaimableFrom, '%Y-%m-%d') f FROM BackendShipments WHERE ShipmentId = 'FBA-T'"))[0]).toEqual({ s: 'not_yet', f: '2026-12-24' });
     await k.repos.claims.sweep(TOK, today);
     expect((await raw("SELECT ClaimStatus s, EligibleCheckedOn e FROM BackendShipments WHERE ShipmentId = 'FBA-T'"))[0]).toEqual({ s: 'not_yet', e: null });
   });

@@ -2,7 +2,7 @@ import { claimListFields, claimStatusLabelSql, daysLeftSql, ruleLabelSql, status
 import { valuationLabelSql } from '../../claims/valuation.js';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { dayWindow } from '../../grids/dateWindow.js';
-import { claimInWindow } from '../../repositories/claimDates.js';
+import { claimInWindow, shipmentDay } from '../../repositories/claimDates.js';
 import { roundAwayFromZero } from '../../common/dotnetMath.js';
 import { guidEq } from '../../common/guid.js';
 import { newNotifications, type BackendShipments } from '../../db/schema/entities.js';
@@ -150,10 +150,13 @@ export class AdminShipmentsRepository {
     const now = this.now();
     existing.eligibleCheckedOn = checked ? (existing.eligibleCheckedOn ?? now) : null;
     existing.eligibleCheckedBy = checked ? (existing.eligibleCheckedBy ?? adminId) : null;
-    // the window as the next sweep will stamp it: the 14-day start (from the event date) or the tick day, whichever is first
-    const fallback = windowFor('shipments', existing.region, existing.eventDate)?.claimableFrom ?? null;
+    // the window as the next sweep stamps it (claimRules.sweepSql, claimDaySql): the 14-day start, counted from the event date, else the date
+    // in the shipment's name (SHIPMENT_DAY_SQL), or the tick day, whichever is first. No day and no tick: no start, as the sweep leaves it.
+    const named = shipmentDay(existing.shipmentName, existing.region);
+    const day = existing.eventDate ?? (named ? new Date(`${named}T00:00:00Z`) : null);
+    const fallback = windowFor('shipments', existing.region, day)?.claimableFrom ?? null;
     const tick = existing.eligibleCheckedOn ? new Date(Date.UTC(existing.eligibleCheckedOn.getUTCFullYear(), existing.eligibleCheckedOn.getUTCMonth(), existing.eligibleCheckedOn.getUTCDate())) : null;
-    existing.claimableFrom = tick && (!fallback || tick < fallback) ? tick : (fallback ?? existing.claimableFrom); // no event date: the sweep sets it
+    existing.claimableFrom = tick && (!fallback || tick < fallback) ? tick : fallback;
     existing.claimStatus = statusAt(existing, now);
     await this.repos.backendShipments.update(existing, adminId);
     return true;
