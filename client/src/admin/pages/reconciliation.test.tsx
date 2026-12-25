@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DamagedInventory, Fees, LostInventory, MissingInventory, DisposedInventory, Shipments, UnderpaidReimbursements } from './reconciliation';
+import { DamagedInventory, Fees, LostInventory, MissingInventory, DisposedInventory, OtherClaims, Shipments, UnderpaidReimbursements } from './reconciliation';
 import { SIGNED_IN, mockFetch, renderAt, type Call, pickValue, pickColour, comboValue, colourOn, chooseAction } from '../testUtils';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -224,6 +224,20 @@ describe('the other reconciliation pages carry their own columns and endpoints',
     renderAt(<DamagedInventory />, '/damaged', admin);
     expect(await screen.findByText('04-Mar-2026')).toBeInTheDocument();
     expect(screen.getByText('R1')).toBeInTheDocument();
+  });
+});
+
+describe('Returns, Removals & Storage', () => {
+  it('a removal problem claim shows the seller\'s photos on request, each linked to its download; other claim types have no Photos button', async () => {
+    const row = (id: string, claimType: string) => ({ personId: A, personTokenId: T1, otherClaimId: id, claimType, sku: 'S', fnSKU: 'FN-' + id, asin: '', orderId: 'r-1', eventDate: '2026-12-12T00:00:00', units: 1, unitValue: 15.31, details: '', expectedAmount: 15.31, currency: 'USD', reimbursedAmount: 0, caseId: null, caseStatus: null, highlightColor: 0 });
+    const calls = mockFetch(base((c) => (c.url.startsWith('OtherClaims/grid/view/model') ? { body: [row('O1', 'Removal damaged'), row('O2', 'Customer return')] }
+      : c.url === 'OtherClaims/photos/O1' ? { body: [{ id: 'P1', fileName: 'box.png', contentType: 'image/png' }] } : undefined)));
+    renderAt(<OtherClaims />, '/otherclaims', admin);
+    expect(await screen.findByText('FN-O1')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show the photos of O2' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show the photos of O1' }));
+    expect(await screen.findByRole('link', { name: 'box.png' })).toHaveAttribute('href', expect.stringContaining('OtherClaims/photo/P1'));
+    expect(calls.filter((c) => c.url.startsWith('OtherClaims/photos/'))).toHaveLength(1);
   });
 });
 

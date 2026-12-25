@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RemovalOrders, type RemovalOrderRow } from './RemovalOrders';
 import { mockFetch, renderAt } from '../authTestUtils';
@@ -6,7 +7,7 @@ import { mockFetch, renderAt } from '../authTestUtils';
 const T1 = '11111111-1111-1111-1111-111111111111';
 const row = (over: Partial<RemovalOrderRow> = {}): RemovalOrderRow => ({
   personTokenId: T1, region: 'USA', sellerName: 'US', orderId: 'r-1', orderStatus: 'Completed', requestDate: '2026-11-10', lastUpdatedDate: '2026-11-20',
-  sku: 'sku-a', fnSku: 'FN1', shipped: 4, currency: 'USD', problems: [], ...over,
+  sku: 'sku-a', fnSku: 'FN1', shipped: 4, currency: 'USD', problems: [], photos: [], ...over,
 });
 const signedIn = { isUserLoggedIn: true, isUserAmazonConnected: true };
 
@@ -58,5 +59,32 @@ describe('Shipments: Removal orders tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove report' }));
     await waitFor(() => expect(screen.getByText('The report was removed.')).toBeInTheDocument());
     expect((calls.filter((c) => c.url === 'removals/save').at(-1)!.body as { units: number }).units).toBe(0);
+  });
+
+  it('photos: uploaded one by one as base64, listed with a download link, removable; a file over 10 MB is refused before sending', async () => {
+    let photos: { id: string; fileName: string; contentType: string; uploadedOn: string | null }[] = [];
+    const calls = mockFetch((c) => {
+      if (c.url.startsWith('removals/list')) return { body: [row({ photos })] };
+      if (c.url === 'removals/photo') {
+        const b = c.body as { fileName: string };
+        photos = [...photos, { id: `p${photos.length + 1}`, fileName: b.fileName, contentType: 'image/png', uploadedOn: null }];
+        return { body: photos.at(-1) };
+      }
+      if (c.url === 'removals/photo/p1/delete') { photos = photos.filter((p) => p.id !== 'p1'); return { body: { removed: true } }; }
+      return undefined;
+    });
+    renderAt(<RemovalOrders personTokens={[]} />, '/shipments', signedIn, 'modern');
+    fireEvent.click(await screen.findByRole('button', { name: 'Report a problem with r-1 FN1' }));
+    await userEvent.upload(screen.getByLabelText('Upload photos'), [new File(['a'], 'box.png', { type: 'image/png' }), new File(['b'], 'label.png', { type: 'image/png' })]);
+    expect(await screen.findByRole('link', { name: 'label.png' })).toHaveAttribute('href', expect.stringContaining('removals/photo/p2'));
+    const sent = calls.filter((c) => c.url === 'removals/photo').map((c) => c.body as Record<string, string>);
+    expect(sent.map((b) => [b.personTokenId, b.orderId, b.fnSku, b.fileName, b.data])).toEqual([[T1, 'r-1', 'FN1', 'box.png', 'YQ=='], [T1, 'r-1', 'FN1', 'label.png', 'Yg==']]);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove box.png' }));
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'box.png' })).not.toBeInTheDocument());
+    const big = new File(['x'], 'huge.jpg', { type: 'image/jpeg' });
+    Object.defineProperty(big, 'size', { value: 11 * 1024 * 1024 });
+    await userEvent.upload(screen.getByLabelText('Upload photos'), big);
+    expect(await screen.findByText('huge.jpg is larger than 10 MB.')).toBeInTheDocument();
+    expect(calls.filter((c) => c.url === 'removals/photo')).toHaveLength(2);
   });
 });

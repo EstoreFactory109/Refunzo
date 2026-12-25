@@ -236,6 +236,23 @@ export function removalProblemRoutes(d: AppDeps): Router {
     };
     return { saved: await asBadRequest(() => d.repos.removalProblems.save(requirePerson(ctx.session), edit)) };
   }));
+  // photos of the units, the box and the label, which Amazon asks for on the case: JPEG, PNG or PDF as base64 (readAsBase64)
+  r.post('/photo', action(async (ctx) => {
+    let body: unknown;
+    try { body = JSON.parse(bodyText(ctx.req)); } catch { throw new HttpError(400, 'The body must be JSON.', {}); }
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'A photo is required.', {});
+    const o = body as Record<string, unknown>;
+    const upload = { personTokenId: String(o['personTokenId'] ?? ''), orderId: String(o['orderId'] ?? ''), fnSku: String(o['fnSku'] ?? ''), fileName: String(o['fileName'] ?? ''), data: String(o['data'] ?? '') };
+    return asBadRequest(() => d.repos.removalProblems.addPhoto(requirePerson(ctx.session), upload));
+  }));
+  r.get('/photo/:photoId', action(async (ctx) => {
+    const f = await d.repos.removalProblems.photo(requirePerson(ctx.session), routeGuid(ctx.req, 'photoId'));
+    return f === null ? new NotFoundResult() : new FileResult(f.data, f.contentType, f.fileName);
+  }));
+  r.post('/photo/:photoId/delete', action(async (ctx) => {
+    const removed = await d.repos.removalProblems.deletePhoto(requirePerson(ctx.session), routeGuid(ctx.req, 'photoId'));
+    return removed ? { removed } : new NotFoundResult();
+  }));
   return r;
 }
 

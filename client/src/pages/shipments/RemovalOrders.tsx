@@ -5,7 +5,9 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { Modal } from '../../components/Modal';
 import { errorText, responseError } from '../../lib/errors';
 import type { PersonTokenViewModel } from '../../types/wire';
+import { FileDrop } from '../../ui/FileDrop';
 import { Notice } from '../../ui/Notice';
+import { readAsBase64 } from './files';
 import { SearchableSelect } from '../../ui/SearchableSelect';
 import { TokenSelect } from '../../ui/TokenSelect';
 import { TopProgress } from '../../ui/TopProgress';
@@ -16,6 +18,13 @@ export type RemovalProblemType = 'damaged' | 'grading';
 
 /** One problem the seller reported (server/src/repositories/removalProblemsRepository.ts RemovalProblem). Days are YYYY-MM-DD. */
 export interface RemovalProblem { problemType: RemovalProblemType; units: number; receivedDate: string | null; note: string }
+
+/** A stored photo (RemovalProblemPhoto). */
+export interface RemovalProblemPhoto { id: string; fileName: string; contentType: string; uploadedOn: string | null }
+
+/** The same limits as the server (PHOTO_MAX_BYTES, PHOTO_MAX_PER_LINE): checked here first so a big file is not sent for nothing. */
+const PHOTO_MAX_MB = 10;
+const PHOTO_MAX = 10;
 
 /** A removal order line sent back to the seller (RemovalOrderRow). */
 export interface RemovalOrderRow {
@@ -31,6 +40,7 @@ export interface RemovalOrderRow {
   shipped: number;
   currency: string;
   problems: RemovalProblem[];
+  photos: RemovalProblemPhoto[];
 }
 
 const PROBLEM_LABEL: Record<RemovalProblemType, string> = { damaged: 'Arrived damaged', grading: 'Graded wrong' };
@@ -61,17 +71,28 @@ export function RemovalOrders({ personTokens }: { personTokens: PersonTokenViewM
   const [form, setForm] = useState({ problemType: 'damaged' as RemovalProblemType, units: '', receivedDate: '', note: '' });
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [photoInputKey, setPhotoInputKey] = useState(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<RemovalOrderRow[]> => {
     setLoading(true);
     try {
-      setRows((await api.get<RemovalOrderRow[]>(`removals/list${currentToken === ZERO ? '' : `?token=${encodeURIComponent(currentToken)}`}`)) ?? []);
+      const list = (await api.get<RemovalOrderRow[]>(`removals/list${currentToken === ZERO ? '' : `?token=${encodeURIComponent(currentToken)}`}`)) ?? [];
+      setRows(list);
+      return list;
     } catch (e) {
       setError(errorText(e, 'Loading the removal orders'));
+      return [];
     } finally {
       setLoading(false);
     }
   }, [currentToken]);
+  /** The list again, and the open dialog's row with it (its photos). */
+  const reloadOpen = async (row: RemovalOrderRow) => {
+    const list = await load();
+    setOpen(list.find((r) => keyOf(r) === keyOf(row)) ?? row);
+  };
   useEffect(() => { void load(); }, [load]);
 
   /** The form for one problem type, filled in with what was reported before. */
@@ -81,6 +102,7 @@ export function RemovalOrders({ personTokens }: { personTokens: PersonTokenViewM
   };
   const onReport = (row: RemovalOrderRow) => {
     setFormError('');
+    setPhotoError('');
     setSaved('');
     setOpen(row);
     fill(row, 'damaged');
@@ -108,6 +130,41 @@ export function RemovalOrders({ personTokens }: { personTokens: PersonTokenViewM
     }
   };
 
+  const onPhotos = async (files: File[]) => {
+    if (!open || files.length === 0) return;
+    setPhotoError('');
+    if (open.photos.length + files.length > PHOTO_MAX) { setPhotoError(`At most ${PHOTO_MAX} photos per order line.`); setPhotoInputKey((n) => n + 1); return; }
+    const big = files.find((f) => f.size > PHOTO_MAX_MB * 1024 * 1024);
+    if (big) { setPhotoError(`${big.name} is larger than ${PHOTO_MAX_MB} MB.`); setPhotoInputKey((n) => n + 1); return; }
+    setUploading(true);
+    try {
+      for (const file of files) {
+        const res = await api.send('POST', 'removals/photo', { personTokenId: open.personTokenId, orderId: open.orderId, fnSku: open.fnSku, fileName: file.name, data: await readAsBase64(file) });
+        if (!res.ok) { setPhotoError(refusal(res, `Uploading ${file.name}`)); break; }
+      }
+      await reloadOpen(open);
+    } catch (e) {
+      setPhotoError(errorText(e, 'Uploading the photo'));
+    } finally {
+      setUploading(false);
+      setPhotoInputKey((n) => n + 1);
+    }
+  };
+  const onRemovePhoto = async (photo: RemovalProblemPhoto) => {
+    if (!open) return;
+    setPhotoError('');
+    setUploading(true);
+    try {
+      const res = await api.send('POST', `removals/photo/${photo.id}/delete`);
+      if (!res.ok) setPhotoError(refusal(res, `Removing ${photo.fileName}`));
+      await reloadOpen(open);
+    } catch (e) {
+      setPhotoError(errorText(e, 'Removing the photo'));
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const columns: Column<RemovalOrderRow>[] = [
     { key: 'orderId', caption: 'Order', value: (r) => r.orderId, cellClass: 'grid-cell-class', headerClass: 'grid-cell-class' },
     { key: 'region', caption: 'Region', value: (r) => r.region, cellClass: 'grid-cell-class', headerClass: 'grid-cell-class' },
@@ -118,8 +175,12 @@ export function RemovalOrders({ personTokens }: { personTokens: PersonTokenViewM
     { key: 'shipped', caption: 'Shipped', value: (r) => r.shipped, searchable: false, cellClass: 'grid-cell-class-right', headerClass: 'grid-cell-class-right' },
     {
       key: 'problems', caption: 'Reported', value: (r) => r.problems.map((p) => PROBLEM_LABEL[p.problemType]).join(', '), cellClass: 'grid-cell-class', headerClass: 'grid-cell-class',
-      render: (r) => (r.problems.length === 0 ? <span className="ui-dim">-</span>
-        : <>{r.problems.map((p) => <div key={p.problemType}>{PROBLEM_LABEL[p.problemType]}: {p.units}</div>)}</>),
+      render: (r) => (r.problems.length === 0 && r.photos.length === 0 ? <span className="ui-dim">-</span> : (
+        <>
+          {r.problems.map((p) => <div key={p.problemType}>{PROBLEM_LABEL[p.problemType]}: {p.units}</div>)}
+          {r.photos.length > 0 && <small className="ui-muted">{r.photos.length} photo{r.photos.length === 1 ? '' : 's'}</small>}
+        </>
+      )),
     },
     {
       key: 'action', caption: 'Action', sortable: false, filterable: false, searchable: false, cellClass: 'grid-cell-class', headerClass: 'grid-cell-class',
@@ -137,7 +198,7 @@ export function RemovalOrders({ personTokens }: { personTokens: PersonTokenViewM
       <Notice tone="info" static className="mb-2">
         Removal orders Amazon shipped back to you. If units arrived <b>damaged</b>, or not in the condition Amazon <b>graded</b> them
         (for example sent as sellable but unsellable), report them here and Refunzo adds a claim. Report within <b>60 days</b> of delivery
-        (Australia: <b>120 days</b>) and keep photos of the units and the box: Amazon asks for them.
+        (Australia: <b>120 days</b>) and add photos of the units, the box and the shipping label: Amazon asks for them.
       </Notice>
       <ErrorBanner message={error} />
       {saved && <Notice tone="success" className="mb-2">{saved}</Notice>}
@@ -175,6 +236,23 @@ export function RemovalOrders({ personTokens }: { personTokens: PersonTokenViewM
               <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void onSubmit()}>Save report</button>
               {reported && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void onSubmit(true)}>Remove report</button>}
             </div>
+            <h3 className="ui-card-title" style={{ marginTop: 20 }}>Photos</h3>
+            <p className="ui-muted">Amazon asks for photos of the units, the box and the shipping label. JPEG, PNG or PDF, up to {PHOTO_MAX_MB} MB each, {PHOTO_MAX} per order line.</p>
+            <TopProgress active={uploading} />
+            <ErrorBanner message={photoError} />
+            <FileDrop label="Upload photos" multiple accept=".jpeg, .jpg, .png, .pdf" hint={`JPEG, PNG or PDF, up to ${PHOTO_MAX_MB} MB`} inputKey={photoInputKey}
+              onFiles={(files) => void onPhotos(Array.from(files ?? []))} />
+            {open.photos.length > 0 && (
+              <ul className="ui-filelist">
+                {open.photos.map((f) => (
+                  <li key={f.id}>
+                    <i className={`fa ${f.contentType === 'application/pdf' ? 'fa-file-pdf' : 'fa-file-image'}`} aria-hidden="true" />
+                    <a href={api.url(`removals/photo/${f.id}`)} target="_blank" rel="noopener noreferrer">{f.fileName}</a>
+                    <button type="button" className="btn btn-link btn-sm" disabled={uploading} aria-label={`Remove ${f.fileName}`} onClick={() => void onRemovePhoto(f)}>Remove</button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </>
         )}
       </Modal>

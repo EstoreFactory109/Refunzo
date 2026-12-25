@@ -40,11 +40,12 @@ describe.skipIf(!TEST_MYSQL_URL)('admin API: no route is reachable without an ad
 
   it('finds the routes (sanity check of the walker)', () => {
     const routes = listRoutes(x.adminDeps);
-    expect(routes.length).toBe(66); // shipment eligible tick added; 18 auth/person/ticket/notification/dashboard/shipment routes + 7 x 4 reconciliation routes (otherclaims added) + ...
+    expect(routes.length).toBe(68); // shipment eligible tick and other-claim photos (2) added; 18 auth/person/ticket/notification/dashboard/shipment routes + 7 x 4 reconciliation routes (otherclaims added) + ...
     expect(routes).toContainEqual({ method: 'POST', path: '/authentication/perform/login' });
     expect(routes).toContainEqual({ method: 'DELETE', path: '/fees/delete/:id' });
     expect(routes).toContainEqual({ method: 'POST', path: '/dashboard/data' });
     expect(routes).toContainEqual({ method: 'POST', path: '/shipment/eligible/:shipmentId' });
+    expect(routes).toContainEqual({ method: 'GET', path: '/otherclaims/photos/:id' });
   });
 
   it('every route except sign-in / forgot / reset answers 401 to a caller with no session and to a customer session', async () => {

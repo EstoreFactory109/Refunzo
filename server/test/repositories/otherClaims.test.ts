@@ -267,7 +267,7 @@ describe.skipIf(!TEST_MYSQL_URL)('removal orders that came back damaged or wrong
       { problemType: 'damaged', units: 2, receivedDate: '2026-01-25', note: 'box crushed' },
       { problemType: 'grading', units: 1, receivedDate: '2026-01-20', note: '' },
     ]);
-    expect((await raw(`SELECT Details d FROM BackendOtherClaims WHERE ClaimType = 'removal_damaged'`))[0].d).toBe("arrived damaged: 2 of 4 shipped, received 2026-01-25; seller's note: box crushed");
+    expect((await raw(`SELECT Details d FROM BackendOtherClaims WHERE ClaimType = 'removal_damaged'`))[0].d).toBe("arrived damaged: 2 of 4 shipped, received 2026-01-25; seller's note: box crushed; no photos yet");
     // units 0 removes the report and its claim
     await k.repos.removalProblems.save(P, report({ units: 0 }));
     expect((await claims()).map((c) => c.t)).toEqual(['removal_grading']);
@@ -281,6 +281,42 @@ describe.skipIf(!TEST_MYSQL_URL)('removal orders that came back damaged or wrong
       ['removal_damaged', '2026-02-01', '2026-06-01', 'amazon_estimate'],
       ['removal_grading', '2026-01-05', '2026-05-05', 'amazon_estimate'],
     ]);
+  });
+
+  it('photos: JPEG, PNG or PDF (read from the bytes), at most 10 MB and 10 per line; the claim counts them; only the seller and the back office in scope see them', async () => {
+    await seed();
+    const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('rest of a png')]);
+    const photo = (over: Record<string, unknown> = {}) => ({ personTokenId: TOK, orderId: 'r-1', fnSku: 'FN1', fileName: 'C:\\pics\\box.png', data: PNG.toString('base64'), ...over });
+    await k.repos.removalProblems.save(P, report({ units: 1 }));
+    const added = await k.repos.removalProblems.addPhoto(P, photo());
+    expect([added.fileName, added.contentType]).toEqual(['box.png', 'image/png']);
+    expect((await k.repos.removalProblems.list(P, TOK))[0]!.photos.map((f) => f.fileName)).toEqual(['box.png']);
+    const details = async () => (await raw(`SELECT Details d FROM BackendOtherClaims WHERE ClaimType = 'removal_damaged'`))[0].d as string;
+    expect(await details()).toMatch(/; 1 photo$/);
+    // the seller downloads it; another person cannot
+    expect((await k.repos.removalProblems.photo(P, added.id))!.data.equals(PNG)).toBe(true);
+    expect(await k.repos.removalProblems.photo(Q, added.id)).toBeNull();
+    // the back office, by claim
+    const claimId = (await raw(`SELECT Id FROM BackendOtherClaims WHERE ClaimType = 'removal_damaged'`))[0].Id as string;
+    expect((await k.repos.removalProblems.photosOfClaim(claimId)).map((f) => f.id)).toEqual([added.id]);
+    const none = { all: false as const, personIds: new Set<string>(), tokenIds: new Set<string>() };
+    const granted = { all: false as const, personIds: new Set([P.toLowerCase()]), tokenIds: new Set([TOK.toLowerCase()]) };
+    expect(await k.repos.removalProblems.photosOfClaim(claimId, none)).toEqual([]);
+    expect(await k.repos.removalProblems.photoForAdmin(added.id, none)).toBeNull();
+    expect((await k.repos.removalProblems.photoForAdmin(added.id, granted))!.contentType).toBe('image/png');
+    // refused
+    const refused = (over: Record<string, unknown>) => expect(k.repos.removalProblems.addPhoto(P, photo(over))).rejects.toThrow(RangeError);
+    await refused({ data: Buffer.from('just text').toString('base64') });
+    await refused({ data: '' });
+    await refused({ data: Buffer.concat([PNG, Buffer.alloc(10 * 1024 * 1024)]).toString('base64') });
+    await refused({ personTokenId: TOKQ });
+    await refused({ orderId: 'd-1' });
+    for (let i = 0; i < 9; i++) await k.repos.removalProblems.addPhoto(P, photo({ fileName: `p${i}.pdf`, data: Buffer.from('%PDF-1.4 x').toString('base64') }));
+    await refused({});
+    // removing: only the seller's own
+    expect(await k.repos.removalProblems.deletePhoto(Q, added.id)).toBe(false);
+    expect(await k.repos.removalProblems.deletePhoto(P, added.id)).toBe(true);
+    expect(await details()).toMatch(/; 9 photos$/);
   });
 
   it('refuses: another person\'s account, an order not on the account, a disposal order, more units than shipped, an unknown problem, a bad or future date', async () => {

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { action, bodyModel, routeGuid, routeInt } from '../../http/mvc.js';
+import { FileResult, NotFoundResult, action, bodyModel, routeGuid, routeInt } from '../../http/mvc.js';
 import { requireAdmin } from '../../http/session.js';
 import { RECONCILIATION_TYPES } from '../repositories/adminReconciliationRepository.js';
 import { adminScope } from '../scope.js';
@@ -42,6 +42,14 @@ export function reconciliationRoutes(d: AdminDeps): Router {
       const adminId = requireAdmin(ctx.session);
       await rec.deleteRow(type.path, routeGuid(ctx.req, 'id'), adminId, await adminScope(d, ctx.session));
     }));
+    if (type.path === 'otherclaims') {
+      // the seller's photos of a removal order that came back damaged or wrongly graded, to attach to the case (RemovalProblemsRepository)
+      r.get('/photos/:id', action(async (ctx) => d.repos.removalProblems.photosOfClaim(routeGuid(ctx.req, 'id'), await adminScope(d, ctx.session))));
+      r.get('/photo/:photoId', action(async (ctx) => {
+        const f = await d.repos.removalProblems.photoForAdmin(routeGuid(ctx.req, 'photoId'), await adminScope(d, ctx.session));
+        return f === null ? new NotFoundResult() : new FileResult(f.data, f.contentType, f.fileName);
+      }));
+    }
     root.use(`/${type.path}`, r);
   }
   return root;

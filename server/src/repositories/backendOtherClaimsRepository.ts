@@ -230,7 +230,7 @@ export class BackendOtherClaimsRepository extends CommonRepository<BackendOtherC
         unitValue: capUnitValue(cost, token.region), basis: cost === null ? 'amazon_estimate' : costs.kind === 'proceeds' ? 'proceeds' : 'cost', currency: p.currency || null,
         eventDate: auGrading ? day(p.requestDate) ?? day(p.receivedDate) : day(p.receivedDate) ?? day(p.requestDate),
         details: `${p.problemType === 'damaged' ? 'arrived damaged' : 'graded wrong'}: ${p.units} of ${p.shipped} shipped, received ${p.receivedDate ?? 'date not given'}`
-          + (p.note ? `; seller's note: ${p.note}` : ''),
+          + (p.note ? `; seller's note: ${p.note}` : '') + (p.photos > 0 ? `; ${p.photos} photo${p.photos === 1 ? '' : 's'}` : '; no photos yet'),
       });
     }
     const a = await this.apply(token, 'removal_damaged', found.removal_damaged, () => true);

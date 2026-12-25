@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { formatDate } from '../../lib/format';
 import ReconciliationPage, { col, type ReconConfig, type ReconRow } from './ReconciliationPage';
-import { adminApiUrl } from '../api';
+import { adminApi, adminApiUrl } from '../api';
 import type { Column } from '../../components/DataGrid';
 
 const date = (iso: string | null | undefined) => (iso ? formatDate(iso, 'dd-MMM-yyyy') : '');
@@ -41,6 +42,30 @@ export const FEES: ReconConfig = {
   ],
 };
 
+/** The claim types whose seller sent photos (the list shows OTHER_CLAIM_LABEL's words). */
+const REMOVAL_PROBLEM_LABELS = ['Removal damaged', 'Removal graded wrong'];
+interface ClaimPhoto { id: string; fileName: string; contentType: string }
+
+/** The seller's photos of a removal order that came back damaged or wrongly graded, asked for when the button is clicked (not with every page). */
+function ClaimPhotos({ id }: { id: string }) {
+  const [photos, setPhotos] = useState<ClaimPhoto[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const load = async () => {
+    setFailed(false);
+    try { setPhotos((await adminApi.get<ClaimPhoto[]>(`OtherClaims/photos/${id}`)) ?? []); } catch { setFailed(true); }
+  };
+  if (photos === null) {
+    return (
+      <>
+        <button type="button" className="btn btn-link btn-sm p-0" aria-label={`Show the photos of ${id}`} onClick={() => void load()}>Photos</button>
+        {failed && <small className="text-danger"> could not be loaded</small>}
+      </>
+    );
+  }
+  if (photos.length === 0) return <small className="ui-dim">No photos</small>;
+  return <>{photos.map((f) => <div key={f.id}><a href={adminApiUrl(`OtherClaims/photo/${f.id}`)} target="_blank" rel="noreferrer">{f.fileName}</a></div>)}</>;
+}
+
 export const OTHER: ReconConfig = {
   nav: 'otherclaims', title: 'Returns, Removals & Storage Reconciliation', controller: 'OtherClaims', idKey: 'otherClaimId',
   columns: [
@@ -48,6 +73,10 @@ export const OTHER: ReconConfig = {
     col.date('eventDate', 'Date', '7%', date), col.num('units', 'Units', '4%'), col.num('unitValue', 'Per Unit', '5%'), col.text('details', 'Details', '12%'),
     col.money('expectedAmount', 'Expected Amount', '7%'), col.num('currency', 'Currency', '4%'),
   ],
+  trailing: [{
+    key: 'photos', caption: 'Photos', width: '6%', headerClass: 'grid-cell-class', sortable: false, filterable: false, searchable: false,
+    render: (r) => (REMOVAL_PROBLEM_LABELS.includes(String(r.claimType)) ? <ClaimPhotos id={String(r.otherClaimId)} /> : null),
+  }],
 };
 
 export const LostInventory = () => <ReconciliationPage config={LOST} />;
