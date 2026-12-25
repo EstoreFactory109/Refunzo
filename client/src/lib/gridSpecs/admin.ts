@@ -19,6 +19,7 @@ const dateCol = (key: string, caption: string): Col => ({ key, caption, value: (
 
 /** the columns every reconciliation page ends with (ReconciliationPage.tsx) */
 const tail: Col[] = [
+  text('claimStatus', 'Claim Status'), dateCol('claimableUntil', 'Claim By'), num('daysLeft', 'Days Left'), text('rule', 'Rule'), text('valuation', 'Valued At'),
   { key: 'reimbursedAmount', caption: 'Reimbursed', value: (r) => r['reimbursedAmount'], filterText: (r) => s(r['reimbursedAmount']) },
   { key: 'caseId', caption: 'Case Id', value: (r) => s(r['caseId']) },
   { key: 'caseStatus', caption: 'Case Status', value: (r) => s(r['caseStatus']) },
@@ -39,9 +40,10 @@ export const reconciliationColumns: Record<string, Col[]> = {
   missing: [...inventory, ...tail],
   damaged: [...inventory, ...tail],
   underpaid: [...[text('fnSKU', 'Fn SKU'), dateCol('reimbursedDate', 'Date'), text('reimbursementId', 'Reimbursement Id'), text('reason', 'Reason'), num('amountPerUnit', 'Amount Per Unit'), num('amountActual', 'Actual'), num('reimbursedUnits', 'Units'), money('expectedAmount', 'Expected Amount'), num('currency', 'Currency')], ...tail],
-  fees: [...[text('fnSKU', 'Fn SKU'), text('asin', 'ASIN'), num('quantity', 'Quantity'), num('chargedFee', 'Charged Fees'), num('actualFee', 'Fee Preview'), num('differenceInFees', 'Difference'), money('expectedAmount', 'Expected Amount')], ...tail],
+  otherclaims: [...[text('claimType', 'Type'), text('fnSKU', 'Fn SKU'), text('sku', 'SKU'), text('orderId', 'Order / Month'), dateCol('eventDate', 'Date'), num('units', 'Units'), num('unitValue', 'Per Unit'), text('details', 'Details'), money('expectedAmount', 'Expected Amount'), num('currency', 'Currency')], ...tail],
+  fees: [...[text('fnSKU', 'Fn SKU'), text('asin', 'ASIN'), num('quantity', 'Quantity'), num('chargedFee', 'Charged Fees'), num('actualFee', 'Fee Preview'), num('differenceInFees', 'Difference'), money('creditedAmount', 'Credited by Amazon'), money('expectedAmount', 'Expected Amount')], ...tail],
   shipments: [
-    ...[{ key: 'shipmentId', caption: 'Shipment Id', value: (r: AdminRow) => str(r['shipmentId']) } as Col, num('shippedQuantity', 'Shipped'), num('locatedQuantity', 'Located'), num('discrepancyQuantity', 'Discrepancy'), money('expectedAmount', 'Expected'), num('currency', 'Currency')],
+    ...[{ key: 'shipmentId', caption: 'Shipment Id', value: (r: AdminRow) => str(r['shipmentId']) } as Col, num('shippedQuantity', 'Shipped'), num('locatedQuantity', 'Located'), num('discrepancyQuantity', 'Discrepancy'), money('expectedAmount', 'Expected'), num('currency', 'Currency'), dateCol('eligibleCheckedOn', 'Eligible')],
     ...tail, files('invoiceFiles', 'Download Invoices'), files('bolFiles', 'Download BOL'),
   ],
 };

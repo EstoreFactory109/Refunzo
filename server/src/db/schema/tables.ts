@@ -68,6 +68,13 @@ export const backendDamagedInventory = mysqlTable("BackendDamagedInventory", {
   modifiedBy: char("ModifiedBy", { length: 36 }),
   modifiedOn: datetime("ModifiedOn", { mode: 'date' }),
   caseLastSavedOn: datetime("CaseLastSavedOn", { mode: 'date', fsp: 3 }),
+  eventDate: datetime("EventDate", { mode: 'date' }),
+  claimableFrom: datetime("ClaimableFrom", { mode: 'date' }),
+  claimVerifyAfter: datetime("ClaimVerifyAfter", { mode: 'date' }),
+  claimableUntil: datetime("ClaimableUntil", { mode: 'date' }),
+  claimStatus: varchar("ClaimStatus", { length: 16 }),
+  valuationBasis: varchar("ValuationBasis", { length: 16 }),
+  unitValue: double("UnitValue"),
 });
 
 export const backendDisposedInventory = mysqlTable("BackendDisposedInventory", {
@@ -94,6 +101,13 @@ export const backendDisposedInventory = mysqlTable("BackendDisposedInventory", {
   modifiedBy: char("ModifiedBy", { length: 36 }),
   modifiedOn: datetime("ModifiedOn", { mode: 'date' }),
   caseLastSavedOn: datetime("CaseLastSavedOn", { mode: 'date', fsp: 3 }),
+  eventDate: datetime("EventDate", { mode: 'date' }),
+  claimableFrom: datetime("ClaimableFrom", { mode: 'date' }),
+  claimVerifyAfter: datetime("ClaimVerifyAfter", { mode: 'date' }),
+  claimableUntil: datetime("ClaimableUntil", { mode: 'date' }),
+  claimStatus: varchar("ClaimStatus", { length: 16 }),
+  valuationBasis: varchar("ValuationBasis", { length: 16 }),
+  unitValue: double("UnitValue"),
 });
 
 export const backendFees = mysqlTable("BackendFees", {
@@ -119,6 +133,14 @@ export const backendFees = mysqlTable("BackendFees", {
   modifiedBy: char("ModifiedBy", { length: 36 }),
   modifiedOn: datetime("ModifiedOn", { mode: 'date' }),
   caseLastSavedOn: datetime("CaseLastSavedOn", { mode: 'date', fsp: 3 }),
+  eventDate: datetime("EventDate", { mode: 'date' }),
+  claimableFrom: datetime("ClaimableFrom", { mode: 'date' }),
+  claimVerifyAfter: datetime("ClaimVerifyAfter", { mode: 'date' }),
+  claimableUntil: datetime("ClaimableUntil", { mode: 'date' }),
+  claimStatus: varchar("ClaimStatus", { length: 16 }),
+  valuationBasis: varchar("ValuationBasis", { length: 16 }),
+  unitValue: double("UnitValue"),
+  creditedAmount: double("CreditedAmount"),
 });
 
 export const backendLostInventory = mysqlTable("BackendLostInventory", {
@@ -145,6 +167,13 @@ export const backendLostInventory = mysqlTable("BackendLostInventory", {
   modifiedBy: char("ModifiedBy", { length: 36 }),
   modifiedOn: datetime("ModifiedOn", { mode: 'date' }),
   caseLastSavedOn: datetime("CaseLastSavedOn", { mode: 'date', fsp: 3 }),
+  eventDate: datetime("EventDate", { mode: 'date' }),
+  claimableFrom: datetime("ClaimableFrom", { mode: 'date' }),
+  claimVerifyAfter: datetime("ClaimVerifyAfter", { mode: 'date' }),
+  claimableUntil: datetime("ClaimableUntil", { mode: 'date' }),
+  claimStatus: varchar("ClaimStatus", { length: 16 }),
+  valuationBasis: varchar("ValuationBasis", { length: 16 }),
+  unitValue: double("UnitValue"),
 });
 
 export const backendMissingInventory = mysqlTable("BackendMissingInventory", {
@@ -171,6 +200,13 @@ export const backendMissingInventory = mysqlTable("BackendMissingInventory", {
   modifiedBy: char("ModifiedBy", { length: 36 }),
   modifiedOn: datetime("ModifiedOn", { mode: 'date' }),
   caseLastSavedOn: datetime("CaseLastSavedOn", { mode: 'date', fsp: 3 }),
+  eventDate: datetime("EventDate", { mode: 'date' }),
+  claimableFrom: datetime("ClaimableFrom", { mode: 'date' }),
+  claimVerifyAfter: datetime("ClaimVerifyAfter", { mode: 'date' }),
+  claimableUntil: datetime("ClaimableUntil", { mode: 'date' }),
+  claimStatus: varchar("ClaimStatus", { length: 16 }),
+  valuationBasis: varchar("ValuationBasis", { length: 16 }),
+  unitValue: double("UnitValue"),
 });
 
 export const backendNotifications = mysqlTable("BackendNotifications", {
@@ -258,6 +294,18 @@ export const backendShipments = mysqlTable("BackendShipments", {
   modifiedBy: char("ModifiedBy", { length: 36 }),
   modifiedOn: datetime("ModifiedOn", { mode: 'date' }),
   caseLastSavedOn: datetime("CaseLastSavedOn", { mode: 'date', fsp: 3 }),
+  eventDate: datetime("EventDate", { mode: 'date' }),
+  claimableFrom: datetime("ClaimableFrom", { mode: 'date' }),
+  claimVerifyAfter: datetime("ClaimVerifyAfter", { mode: 'date' }),
+  claimableUntil: datetime("ClaimableUntil", { mode: 'date' }),
+  claimStatus: varchar("ClaimStatus", { length: 16 }),
+  valuationBasis: varchar("ValuationBasis", { length: 16 }),
+  unitValue: double("UnitValue"),
+  grossAmount: double("GrossAmount"),
+  amazonPaidAmount: double("AmazonPaidAmount"),
+  amazonPaidUnits: double("AmazonPaidUnits"),
+  eligibleCheckedOn: datetime("EligibleCheckedOn", { mode: 'date' }),
+  eligibleCheckedBy: char("EligibleCheckedBy", { length: 36 }),
 });
 
 export const backendUnderpaid = mysqlTable("BackendUnderpaid", {
@@ -286,6 +334,48 @@ export const backendUnderpaid = mysqlTable("BackendUnderpaid", {
   modifiedBy: char("ModifiedBy", { length: 36 }),
   modifiedOn: datetime("ModifiedOn", { mode: 'date' }),
   caseLastSavedOn: datetime("CaseLastSavedOn", { mode: 'date', fsp: 3 }),
+  eventDate: datetime("EventDate", { mode: 'date' }),
+  claimableFrom: datetime("ClaimableFrom", { mode: 'date' }),
+  claimVerifyAfter: datetime("ClaimVerifyAfter", { mode: 'date' }),
+  claimableUntil: datetime("ClaimableUntil", { mode: 'date' }),
+  claimStatus: varchar("ClaimStatus", { length: 16 }),
+  valuationBasis: varchar("ValuationBasis", { length: 16 }),
+  unitValue: double("UnitValue"),
+});
+
+/** New claim types (migration 020): customer returns, removal orders, storage fees; not a .NET table. */
+export const backendOtherClaims = mysqlTable("BackendOtherClaims", {
+  id: char("Id", { length: 36 }).notNull().primaryKey(),
+  personId: char("PersonId", { length: 36 }).notNull(),
+  region: varchar("Region", { length: 50 }).notNull(),
+  personTokenId: char("PersonTokenId", { length: 36 }).notNull(),
+  claimType: varchar("ClaimType", { length: 16 }).notNull(),
+  claimKey: varchar("ClaimKey", { length: 255 }).notNull(),
+  sku: varchar("SKU", { length: 1000 }).notNull(),
+  fnSKU: varchar("FnSKU", { length: 1000 }).notNull(),
+  asin: varchar("ASIN", { length: 1000 }).notNull(),
+  orderId: varchar("OrderId", { length: 255 }),
+  units: double("Units"),
+  details: varchar("Details", { length: 1000 }),
+  highlightColor: int("HighlightColor").notNull(),
+  expectedAmount: double("ExpectedAmount"),
+  currency: varchar("Currency", { length: 50 }),
+  reimbursedAmount: double("ReimbursedAmount"),
+  caseId: varchar("CaseId", { length: 1000 }),
+  caseStatus: varchar("CaseStatus", { length: 100 }),
+  caseLastSavedOn: datetime("CaseLastSavedOn", { mode: 'date', fsp: 3 }),
+  eventDate: datetime("EventDate", { mode: 'date' }),
+  claimableFrom: datetime("ClaimableFrom", { mode: 'date' }),
+  claimVerifyAfter: datetime("ClaimVerifyAfter", { mode: 'date' }),
+  claimableUntil: datetime("ClaimableUntil", { mode: 'date' }),
+  claimStatus: varchar("ClaimStatus", { length: 16 }),
+  valuationBasis: varchar("ValuationBasis", { length: 16 }),
+  unitValue: double("UnitValue"),
+  isActive: boolean("IsActive").notNull(),
+  createdBy: char("CreatedBy", { length: 36 }),
+  createdOn: datetime("CreatedOn", { mode: 'date' }),
+  modifiedBy: char("ModifiedBy", { length: 36 }),
+  modifiedOn: datetime("ModifiedOn", { mode: 'date' }),
 });
 
 export const feeProtector = mysqlTable("FeeProtector", {
@@ -309,6 +399,9 @@ export const feeProtector = mysqlTable("FeeProtector", {
   feesCurrency: varchar("FeesCurrency", { length: 50 }),
   unitsSold: double("UnitsSold"),
   moneyLost: double("MoneyLost"),
+  fulfillmentFee: double("FulfillmentFee"),
+  salesPrice: double("SalesPrice"),
+  productGroup: varchar("ProductGroup", { length: 256 }),
   isActive: boolean("IsActive").notNull(),
   createdBy: char("CreatedBy", { length: 36 }),
   createdOn: datetime("CreatedOn", { mode: 'date' }),

@@ -18,10 +18,11 @@ const T = {
   damaged: tableMeta.backendDamagedInventory.table,
   underpaid: tableMeta.backendUnderpaid.table,
   fee: tableMeta.backendFees.table,
+  other: tableMeta.backendOtherClaims.table,
 } as const;
 type TableKey = keyof typeof T;
 /** The order every C# sum of DashboardDatabase adds the seven tables in (floating point addition is not associative: the order is part of the result). */
-const ORDER: TableKey[] = ['shipments', 'lost', 'disposed', 'missing', 'damaged', 'underpaid', 'fee'];
+const ORDER: TableKey[] = ['shipments', 'lost', 'disposed', 'missing', 'damaged', 'underpaid', 'fee', 'other'];
 
 /**
  * DashboardDatabase of the admin tool: the same seven Backend* tables and figures as the customer dashboard, but for any client (or all of them):
@@ -76,7 +77,8 @@ export class AdminDashboardRepository {
     er.damaged = rounded('damaged');
     er.underpaid = rounded('underpaid');
     er.fee = rounded('fee');
-    er.total = er.shipments + er.lost + er.damaged + er.disposed + er.missing + er.underpaid + er.fee;
+    er.other = rounded('other');
+    er.total = er.shipments + er.lost + er.damaged + er.disposed + er.missing + er.underpaid + er.fee + er.other;
 
     // the original compares `CaseStatus == "Open"`, which SQL Server evaluates ignoring case and trailing spaces (tableFigures: RTRIM)
     result.openCases = 0;

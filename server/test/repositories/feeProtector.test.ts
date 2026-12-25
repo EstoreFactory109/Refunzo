@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { calculateFees } from '../../src/common/calculateFees.js';
 import { newFeeProtector, newListingItems, newPersonTokens } from '../../src/db/schema/entities.js';
 import { InvalidOperationError } from '../../src/db/errors.js';
 import { FormatError } from '../../src/common/dotnetParse.js';
@@ -37,6 +36,20 @@ describe.skipIf(!TEST_MYSQL_URL)('FeeProtector + BackendFees (real MySQL)', () =
       const items = await raw('SELECT * FROM BackendShipmentItems ORDER BY SKU');
       expect(items).toHaveLength(2);
       expect(items[0]).toMatchObject({ SKU: 's1', FnSKU: 'f1', ASIN: 'A1', SalesPrice: 20, EstimatedFeesTotal: 4.25, ReimbursementPerUnit: 15.75, Currency: 'usd' });
+    });
+
+    it('keeps the fulfillment-only fee (US column, else total less referral), the sale price and the product group (QUIRKS #58)', async () => {
+      const hdr2 = [...feesHdr, 'your-price', 'product-group', 'estimated-referral-fee-per-unit', 'expected-fulfillment-fee-per-unit'];
+      await k.repos.feeProtector.storeAmazonTabbedData(tsv(hdr2,
+        ['s1', 'f1', 'A1', '10', '8', '2', 'inches', '1', 'pounds', '9.50', 'USD', '30', '31', 'Kitchen', '4.50', '5.00'],
+        ['s2', 'f2', 'A2', '10', '8', '2', 'inches', '1', 'pounds', '9.50', 'USD', '', '28', 'Toy', '4.50', ''],
+        ['s3', 'f3', 'A3', '10', '8', '2', 'inches', '1', 'pounds', '9.50', 'USD', '30', '', 'Toy', '', '']), token());
+      const rows = await raw('SELECT SKU, FulfillmentFee, SalesPrice, ProductGroup FROM FeeProtector ORDER BY SKU');
+      expect(rows).toEqual([
+        { SKU: 's1', FulfillmentFee: 5, SalesPrice: 30, ProductGroup: 'Kitchen' },
+        { SKU: 's2', FulfillmentFee: 5, SalesPrice: 28, ProductGroup: 'Toy' },
+        { SKU: 's3', FulfillmentFee: null, SalesPrice: 30, ProductGroup: 'Toy' },
+      ]);
     });
 
     it('another tenant\'s Amazon row and BackendShipmentItems row with the same keys are not touched; this person gets its own (fix #3)', async () => {
@@ -212,13 +225,13 @@ describe.skipIf(!TEST_MYSQL_URL)('FeeProtector + BackendFees (real MySQL)', () =
     });
 
     const hdr = 'Region,FnSKU,ASIN,Category(Apparel/Other),Longest,Median,Shortest,DimensionUnits,Weight,WeightUnits';
-    it('upload: creates the Actual row from the Amazon one (fees via CalculateFees, MoneyLost rounded, token id of the Amazon row: fix #12) and updates it next time', async () => {
-      await k.repos.feeProtector.insert(fee({ fees: 8, unitsSold: 10, weight: 16, weightUnits: 'ounces' }), P);
-      await k.repos.feeProtector.uploadFeeProtectorTemplate([hdr, 'USA,f1,A1,Apparel,12,9,3,inches,32'].join(NL), P);
+    it('upload: creates the Actual row from the Amazon one (correct fulfillment fee from the rate card, money lost, token id of the Amazon row: fix #12) and updates it next time', async () => {
+      await k.repos.feeProtector.insert(fee({ fees: 8, fulfillmentFee: 6, unitsSold: 10, weight: 16, weightUnits: 'ounces' }), P);
+      await k.repos.feeProtector.uploadFeeProtectorTemplate([hdr, 'USA,f1,A1,Apparel,12,9,0.5,inches,8'].join(NL), P);
       let actual = (await raw("SELECT * FROM FeeProtector WHERE FeeProtectorType = 'Actual'"))[0];
-      const expectedFees = calculateFees('USA', 12, 9, 3, 32 / 16, 'Apparel');
-      expect(actual).toMatchObject({ Longest: 12, Median: 9, Shortest: 3, Weight: 32, Category: 'Apparel', Fees: expectedFees, UnitsSold: 10, FeesCurrency: 'USD', DimensionUnits: 'inches', WeightUnits: 'ounces', PersonTokenId: TOK });
-      expect(actual.MoneyLost).toBeCloseTo(Math.round((8 - expectedFees) * 10 * 100) / 100, 6);
+      // US 2026 apparel, $10-$50 column: Amazon's 10x8x2 in / 1 lb is large standard 1-1.25 lb ($5.87), the seller's 12x9x0.5 in / 8 oz is
+      // small standard 6-8 oz ($3.69): the correct fee is the charged $6.00 less the $2.18 difference
+      expect(actual).toMatchObject({ Longest: 12, Median: 9, Shortest: 0.5, Weight: 8, Category: 'Apparel', Fees: 3.82, MoneyLost: 21.8, UnitsSold: 10, FeesCurrency: 'USD', DimensionUnits: 'inches', WeightUnits: 'ounces', PersonTokenId: TOK });
       await k.repos.feeProtector.uploadFeeProtectorTemplate([hdr, 'USA,f1,A1,Other,1,1,1,inches,1'].join(NL), P);
       actual = (await raw("SELECT * FROM FeeProtector WHERE FeeProtectorType = 'Actual'"))[0];
       expect(actual).toMatchObject({ Longest: 1, Category: 'Other', Weight: 1 });
@@ -243,25 +256,22 @@ describe.skipIf(!TEST_MYSQL_URL)('FeeProtector + BackendFees (real MySQL)', () =
     const vm = (type: string, over = {}) => newFeeProtectorViewModel({ feeType: type, region: 'USA', sku: 's1', fnSKU: 'f1', asin: 'A1', category: 'Other', weightUnits: 'pounds', dimensionUnits: 'inches', currency: 'USD', cost: 10, unitsSold: 5, personTokenId: TOK, ...over });
 
     it('creates the Actual row when missing, updates the Amazon category, and writes a notification', async () => {
-      await k.repos.feeProtector.insert(fee({ fees: 10, unitsSold: 5 }), P);
+      await k.repos.feeProtector.insert(fee({ fees: 10, fulfillmentFee: 7, unitsSold: 5 }), P);
       await k.repos.feeProtector.saveEditedRow([vm('Amazon', { category: 'Apparel' }), vm('Actual', { longest: 5, median: 4, shortest: 3, weight: 2 })], P);
       const rows = await raw('SELECT * FROM FeeProtector ORDER BY FeeProtectorType');
       expect(rows.map((r) => [r.FeeProtectorType, r.Category])).toEqual([['Actual', 'Apparel'], ['Amazon', 'Apparel']]);
-      const actual = rows[0];
-      const f = calculateFees('USA', 5, 4, 3, 2, 'Apparel');
-      expect(actual).toMatchObject({ Fees: f, UnitsSold: 5, PersonTokenId: TOK, FeesCurrency: 'USD' }); // fix #12
-      expect(actual.MoneyLost).toBeCloseTo(Math.round((10 - f) * 5 * 100) / 100, 6);
+      // in the Amazon row's units (ounces): 5x4x3 in / 2 oz is large standard on its 6.9 oz dimensional weight, 4-8 oz ($4.50), against Amazon's $5.87: 7 - 1.37
+      expect(rows[0]).toMatchObject({ Fees: 5.63, MoneyLost: 6.85, UnitsSold: 5, PersonTokenId: TOK, FeesCurrency: 'USD' }); // fix #12
       const n = await raw('SELECT * FROM BackendNotifications');
       expect(n).toHaveLength(1);
       expect(n[0]).toMatchObject({ NotificationId: 'A1', NotificationMessage: 'Dimensions / Weight updated in the Fee Protector for this ASIN.', PersonTokenId: TOK, IsDismissed: 0 });
     });
 
-    it('updates an existing Actual row; AUS kg weights are converted to grams; ounces to pounds', async () => {
+    it('updates an existing Actual row without an Amazon row: priced on the AU card in the form\'s units (kg)', async () => {
       await k.repos.feeProtector.insert(fee({ feeProtectorType: 'Actual', region: 'AUS' }), P);
-      await k.repos.feeProtector.saveEditedRow([vm('Amazon', { region: 'AUS', weightUnits: 'kg', cost: 20 }), vm('Actual', { longest: 30, median: 20, shortest: 10, weight: 2.5 })], P);
+      await k.repos.feeProtector.saveEditedRow([vm('Amazon', { region: 'AUS', weightUnits: 'kg', dimensionUnits: 'cm', cost: 20 }), vm('Actual', { longest: 30, median: 20, shortest: 10, weight: 2.5 })], P);
       const a = (await raw("SELECT * FROM FeeProtector WHERE FeeProtectorType = 'Actual'"))[0];
-      expect(a.Fees).toBe(calculateFees('AUS', 30, 20, 10, 2500, 'Other'));
-      expect(a.Weight).toBe(2.5);
+      expect(a).toMatchObject({ Fees: 9.86, Weight: 2.5, WeightUnits: 'kg', MoneyLost: 0 }); // parcel 2-3 kg, column D
     });
 
     it('saving the same values again writes no second notification (fix #12)', async () => {
@@ -297,28 +307,67 @@ describe.skipIf(!TEST_MYSQL_URL)('FeeProtector + BackendFees (real MySQL)', () =
   });
 
   describe('BackendFees.fetchAndStoreData', () => {
-    it('compares Amazon vs Actual fees per ASIN (inserts then updates, expected amount = difference * units sold)', async () => {
+    // Amazon measures 10x8x2 in / 16 oz (large standard 1-1.25 lb, $5.04); the seller 12x9x0.5 in / 8 oz (small standard 6-8 oz, $3.54)
+    const seller = { feeProtectorType: 'Actual', longest: 12, median: 9, shortest: 0.5, weight: 8, fees: 99 };
+
+    it('claims the fulfillment fee charged above the correct one times the units sold (inserts then updates; the Actual row is priced again)', async () => {
       await k.repos.feeProtector.insertRange([
-        fee({ fees: 10, unitsSold: 3 }), fee({ feeProtectorType: 'Actual', fees: 6, unitsSold: null }),
-        fee({ asin: 'A2', fnSKU: 'f2', fees: 4, unitsSold: 2 }), // no Actual for A2 -> nothing
+        fee({ fees: 10, fulfillmentFee: 6, unitsSold: 3 }), fee({ ...seller, unitsSold: null }),
+        fee({ asin: 'A2', fnSKU: 'f2', fees: 4, fulfillmentFee: 3, unitsSold: 2 }), // no Actual for A2 -> nothing
       ], P);
       await k.repos.backendFees.fetchAndStoreData(token());
       const rows = await raw('SELECT * FROM BackendFees');
       expect(rows).toHaveLength(1);
-      expect(rows[0]).toMatchObject({ ASIN: 'A1', FnSKU: 'f1', Quantity: 3, ChargedFee: 10, ActualFee: 6, DifferenceInFees: 4, ExpectedAmount: 12, ReimbursedAmount: 0, CaseId: '', CaseStatus: '' });
+      expect(rows[0]).toMatchObject({ ASIN: 'A1', FnSKU: 'f1', Quantity: 3, ChargedFee: 6, ActualFee: 4.5, DifferenceInFees: 1.5, ExpectedAmount: 4.5, ReimbursedAmount: 0, CaseId: '', CaseStatus: '' });
+      expect((await raw("SELECT Fees, MoneyLost, UnitsSold FROM FeeProtector WHERE FeeProtectorType = 'Actual'"))[0]).toMatchObject({ Fees: 4.5, MoneyLost: 4.5, UnitsSold: 3 });
       await k.repos.feeProtector.storeUnitsSold(newUnitsSoldResponseViewModel({ payload: [newPayloadUnitsSold({ unitCount: 5 })] }), 'A1', P);
       await k.repos.backendFees.fetchAndStoreData(token());
       const after = await raw('SELECT * FROM BackendFees');
       expect(after).toHaveLength(1);
-      expect(after[0]).toMatchObject({ Quantity: 5, ExpectedAmount: 20 });
+      expect(after[0]).toMatchObject({ Quantity: 5, ExpectedAmount: 7.5 });
     });
 
-    it('a NULL UnitsSold makes ExpectedAmount NULL (lifted arithmetic) and Quantity 0', async () => {
-      await k.repos.feeProtector.insertRange([fee({ fees: 10, unitsSold: null }), fee({ feeProtectorType: 'Actual', fees: 6 })], P);
+    it('the referral fee is not an overcharge: same measurements, no claim, whatever the total fee', async () => {
+      await k.repos.feeProtector.insertRange([fee({ fees: 10, fulfillmentFee: 5, unitsSold: 4 }), fee({ feeProtectorType: 'Actual', fees: 1 })], P);
+      await k.repos.backendFees.fetchAndStoreData(token());
+      expect(await raw('SELECT * FROM BackendFees')).toHaveLength(0);
+    });
+
+    it('without Amazon\'s fulfillment fee no claim is made, and an existing one loses its amount', async () => {
+      await k.repos.feeProtector.insertRange([fee({ fees: 10, fulfillmentFee: 6, unitsSold: 3 }), fee(seller)], P);
+      await k.repos.backendFees.fetchAndStoreData(token());
+      await k.t.pool.query("UPDATE FeeProtector SET FulfillmentFee = NULL WHERE FeeProtectorType = 'Amazon'");
       await k.repos.backendFees.fetchAndStoreData(token());
       const r = (await raw('SELECT * FROM BackendFees'))[0];
-      expect(r).toMatchObject({ Quantity: 0, DifferenceInFees: 4 });
+      expect(r.ChargedFee).toBeNull();
       expect(r.ExpectedAmount).toBeNull();
+      await k.t.pool.query('DELETE FROM BackendFees');
+      await k.repos.backendFees.fetchAndStoreData(token());
+      expect(await raw('SELECT * FROM BackendFees')).toHaveLength(0);
+    });
+
+    it('what Amazon refunded itself after re-measuring is taken off: credits of the window\'s orders, shared out by units, never below 0', async () => {
+      await k.repos.feeProtector.insertRange([fee({ fees: 10, fulfillmentFee: 6, unitsSold: 3 }), fee(seller)], P); // 1.5 x 3 = 4.5 overcharged
+      const at = (d: string) => new Date(`${d}T12:00:00Z`);
+      const e = (eventType: 'sale' | 'fee_credit', orderId: string, sku: string, key: string, day: string, quantity: number, amount: number) =>
+        ({ eventType, orderId, sku, eventKey: key, fnSku: null, asin: null, eventDate: at(day), quantity, amount, currency: 'USD', detail: null });
+      await k.repos.returnEvents.store([
+        e('sale', 'o-1', 's1', 'i1', '2026-02-01', 1, 6), e('sale', 'o-1', 'other', 'i2', '2026-02-01', 1, 6), e('fee_credit', 'o-1', '', 'c1', '2026-02-10', 0, 1), // half is s1's
+        e('sale', 'o-2', 's1', 'i3', '2026-02-02', 2, 12), e('fee_credit', 'o-2', '', 'c2', '2026-02-10', 0, 0.8),
+        e('sale', 'o-3', 's1', 'i4', '2025-11-01', 1, 6), e('fee_credit', 'o-3', '', 'c3', '2026-02-10', 0, 5), // sold before the 90 days
+        e('fee_credit', 'o-4', '', 'c4', '2026-02-10', 0, 9), // no line kept for the order
+      ], token());
+      await k.repos.backendFees.fetchAndStoreData(token());
+      expect((await raw('SELECT * FROM BackendFees'))[0]).toMatchObject({ DifferenceInFees: 1.5, Quantity: 3, CreditedAmount: 1.3, ExpectedAmount: 3.2 });
+      await k.repos.returnEvents.store([e('fee_credit', 'o-2', '', 'c5', '2026-02-20', 0, 10)], token());
+      await k.repos.backendFees.fetchAndStoreData(token());
+      expect((await raw('SELECT * FROM BackendFees'))[0]).toMatchObject({ CreditedAmount: 11.3, ExpectedAmount: 0 });
+    });
+
+    it('a NULL UnitsSold gives Quantity 0 and nothing to claim', async () => {
+      await k.repos.feeProtector.insertRange([fee({ fees: 10, fulfillmentFee: 6, unitsSold: null }), fee(seller)], P);
+      await k.repos.backendFees.fetchAndStoreData(token());
+      expect((await raw('SELECT * FROM BackendFees'))[0]).toMatchObject({ Quantity: 0, DifferenceInFees: 1.5, ExpectedAmount: 0 });
     });
   });
 });

@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DamagedInventory, Fees, LostInventory, MissingInventory, DisposedInventory, Shipments, UnderpaidReimbursements } from './reconciliation';
+import { DamagedInventory, Fees, LostInventory, MissingInventory, DisposedInventory, OtherClaims, Shipments, UnderpaidReimbursements } from './reconciliation';
 import { SIGNED_IN, mockFetch, renderAt, type Call, pickValue, pickColour, comboValue, colourOn, chooseAction } from '../testUtils';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -202,6 +202,21 @@ describe('the other reconciliation pages carry their own columns and endpoints',
     await waitFor(() => expect(calls.some((c) => c.url.startsWith(`${controller}/grid/view/model?page=1`))).toBe(true));
   });
 
+  it('Days Left (red in the last week of an open claim) and the Rule chip with its warning', async () => {
+    const row = (id: string, over: Record<string, unknown>) => ({ personId: A, personTokenId: T1, disposedInventoryId: id, asin: 'AS-' + id, fnSKU: 'FN-' + id, dateAndTime: '2026-03-04T10:00:00', referenceId: '', reason: 'D', disposition: 'SELLABLE', discrepancy: 1, expectedAmount: 9, currency: 'USD', reimbursedAmount: 0, caseId: null, caseStatus: null, highlightColor: 0, ...over });
+    mockFetch(base((c) => (c.url.startsWith('DisposedInventory/grid/view/model')
+      ? { body: [row('P1', { claimStatus: 'Open', daysLeft: 3, rule: 'Secondary', ruleNote: "Likely denied: confirm it was Amazon's error" }), row('P2', { claimStatus: 'Open', daysLeft: 41, rule: 'Confirmed', ruleNote: '' })] }
+      : undefined)));
+    renderAt(<DisposedInventory />, '/disposed', admin);
+    expect(await screen.findByText('FN-P1')).toBeInTheDocument();
+    for (const h of ['Days Left', 'Rule']) expect(screen.getAllByText(h).length).toBeGreaterThan(0);
+    expect(screen.getByText('3', { selector: 'span' })).toHaveClass('text-danger');
+    expect(screen.getByText('41', { selector: 'span' })).not.toHaveClass('text-danger');
+    expect(screen.getByText('Secondary')).toBeInTheDocument();
+    expect(screen.getByText("Likely denied: confirm it was Amazon's error")).toBeInTheDocument();
+    expect(screen.getByText('Confirmed')).toBeInTheDocument();
+  });
+
   it('a damaged row shows the date as dd-MMM-yyyy and the blank text fields as empty', async () => {
     mockFetch(base((c) => (c.url === 'DamagedInventory/grid/view/model'
       ? { body: [{ personId: A, personTokenId: T1, damagedInventoryId: 'D1', asin: 'AS-D1', fnSKU: 'FN-D1', dateAndTime: '2026-03-04T10:00:00', referenceId: '', reason: 'R1', disposition: '', discrepancy: 2, expectedAmount: 0.5, currency: 'USD', reimbursedAmount: 0, caseId: null, caseStatus: null, highlightColor: 0 }] }
@@ -209,6 +224,20 @@ describe('the other reconciliation pages carry their own columns and endpoints',
     renderAt(<DamagedInventory />, '/damaged', admin);
     expect(await screen.findByText('04-Mar-2026')).toBeInTheDocument();
     expect(screen.getByText('R1')).toBeInTheDocument();
+  });
+});
+
+describe('Returns, Removals & Storage', () => {
+  it('a removal problem claim shows the seller\'s photos on request, each linked to its download; other claim types have no Photos button', async () => {
+    const row = (id: string, claimType: string) => ({ personId: A, personTokenId: T1, otherClaimId: id, claimType, sku: 'S', fnSKU: 'FN-' + id, asin: '', orderId: 'r-1', eventDate: '2026-12-12T00:00:00', units: 1, unitValue: 15.31, details: '', expectedAmount: 15.31, currency: 'USD', reimbursedAmount: 0, caseId: null, caseStatus: null, highlightColor: 0 });
+    const calls = mockFetch(base((c) => (c.url.startsWith('OtherClaims/grid/view/model') ? { body: [row('O1', 'Removal damaged'), row('O2', 'Customer return')] }
+      : c.url === 'OtherClaims/photos/O1' ? { body: [{ id: 'P1', fileName: 'box.png', contentType: 'image/png' }] } : undefined)));
+    renderAt(<OtherClaims />, '/otherclaims', admin);
+    expect(await screen.findByText('FN-O1')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show the photos of O2' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show the photos of O1' }));
+    expect(await screen.findByRole('link', { name: 'box.png' })).toHaveAttribute('href', expect.stringContaining('OtherClaims/photo/P1'));
+    expect(calls.filter((c) => c.url.startsWith('OtherClaims/photos/'))).toHaveLength(1);
   });
 });
 
@@ -228,6 +257,7 @@ describe('Shipments', () => {
     expect(screen.getByText('C-5').closest('a')).toHaveAttribute('href', 'https://sc.example/cu/case-dashboard/view-case?ref=sc_cd_lobby_vc_v3&ie=UTF&caseID=C-5');
     expect(screen.getByText(/inv\.pdf/).closest('a')).toHaveAttribute('href', '/admin/api/Shipment/download/file/f1');
     expect(screen.getByText(/bol\.pdf/).closest('a')).toHaveAttribute('href', '/admin/api/Shipment/download/file/f2');
+    expect(screen.getByRole('note')).toHaveTextContent('Amazon accepts one claim per shipment: include every product short in it.');
   });
 
   it('two clients can have the same ShipmentId: both rows show, and the merchant travels with save / colour / delete', async () => {
@@ -248,5 +278,19 @@ describe('Shipments', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Yes' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true));
     expect(calls.find((c) => c.method === 'DELETE')!.url).toBe(`Shipment/delete/SAME?personTokenId=${T2}`);
+  });
+
+  it('the Eligible tick saves the day "Eligible for investigation" was seen, with the merchant; a ticked row shows its date', async () => {
+    const calls = mockFetch(base((c) => (c.url === 'Shipment/grid/view/model'
+      ? { body: [ship('FBA1', A, T1), ship('FBA2', A, T1, { eligibleCheckedOn: '2026-12-15T00:00:00' })] }
+      : c.method !== 'GET' ? { body: '' } : undefined)));
+    renderAt(<Shipments />, '/shipments', admin);
+    await screen.findByText('FBA1');
+    expect(screen.getByRole('note')).toHaveTextContent('Eligible for investigation');
+    expect(screen.getByLabelText('FBA2 is eligible for investigation')).toBeChecked();
+    expect(screen.getByText('15-Dec-2026')).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('FBA1 is eligible for investigation'));
+    await waitFor(() => expect(calls.some((c) => c.url.startsWith('Shipment/eligible/'))).toBe(true));
+    expect(calls.find((c) => c.url.startsWith('Shipment/eligible/'))!.url).toBe(`Shipment/eligible/FBA1?personTokenId=${T1}&checked=true`);
   });
 });

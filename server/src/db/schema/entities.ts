@@ -118,6 +118,13 @@ export interface BackendDamagedInventory {
   createdOn: Date;
   modifiedBy: string;
   modifiedOn: Date;
+  eventDate: Date | null;
+  claimableFrom: Date | null;
+  claimVerifyAfter: Date | null;
+  claimableUntil: Date | null;
+  claimStatus: string | null;
+  valuationBasis: string | null;
+  unitValue: number | null;
 }
 /** new BackendDamagedInventory() with the C# property initialisers / default(T) values. */
 export function newBackendDamagedInventory(init: Partial<BackendDamagedInventory> = {}): BackendDamagedInventory {
@@ -145,6 +152,13 @@ export function newBackendDamagedInventory(init: Partial<BackendDamagedInventory
     createdOn: minDateTime(),
     modifiedBy: ZERO_GUID,
     modifiedOn: minDateTime(),
+    eventDate: null,
+    claimableFrom: null,
+    claimVerifyAfter: null,
+    claimableUntil: null,
+    claimStatus: null,
+    valuationBasis: null,
+    unitValue: null,
     ...init,
   };
 }
@@ -174,6 +188,13 @@ export interface BackendDisposedInventory {
   createdOn: Date;
   modifiedBy: string;
   modifiedOn: Date;
+  eventDate: Date | null;
+  claimableFrom: Date | null;
+  claimVerifyAfter: Date | null;
+  claimableUntil: Date | null;
+  claimStatus: string | null;
+  valuationBasis: string | null;
+  unitValue: number | null;
 }
 /** new BackendDisposedInventory() with the C# property initialisers / default(T) values. */
 export function newBackendDisposedInventory(init: Partial<BackendDisposedInventory> = {}): BackendDisposedInventory {
@@ -201,6 +222,13 @@ export function newBackendDisposedInventory(init: Partial<BackendDisposedInvento
     createdOn: minDateTime(),
     modifiedBy: ZERO_GUID,
     modifiedOn: minDateTime(),
+    eventDate: null,
+    claimableFrom: null,
+    claimVerifyAfter: null,
+    claimableUntil: null,
+    claimStatus: null,
+    valuationBasis: null,
+    unitValue: null,
     ...init,
   };
 }
@@ -229,6 +257,15 @@ export interface BackendFees {
   createdOn: Date;
   modifiedBy: string;
   modifiedOn: Date;
+  eventDate: Date | null;
+  claimableFrom: Date | null;
+  claimVerifyAfter: Date | null;
+  claimableUntil: Date | null;
+  claimStatus: string | null;
+  valuationBasis: string | null;
+  unitValue: number | null;
+  /** Fulfillment fee Amazon already refunded itself on the claim window's orders (re-measurement credits; migration 021). */
+  creditedAmount: number | null;
 }
 /** new BackendFees() with the C# property initialisers / default(T) values. */
 export function newBackendFees(init: Partial<BackendFees> = {}): BackendFees {
@@ -255,6 +292,14 @@ export function newBackendFees(init: Partial<BackendFees> = {}): BackendFees {
     createdOn: minDateTime(),
     modifiedBy: ZERO_GUID,
     modifiedOn: minDateTime(),
+    eventDate: null,
+    claimableFrom: null,
+    claimVerifyAfter: null,
+    claimableUntil: null,
+    claimStatus: null,
+    valuationBasis: null,
+    unitValue: null,
+    creditedAmount: null,
     ...init,
   };
 }
@@ -284,6 +329,13 @@ export interface BackendLostInventory {
   createdOn: Date;
   modifiedBy: string;
   modifiedOn: Date;
+  eventDate: Date | null;
+  claimableFrom: Date | null;
+  claimVerifyAfter: Date | null;
+  claimableUntil: Date | null;
+  claimStatus: string | null;
+  valuationBasis: string | null;
+  unitValue: number | null;
 }
 /** new BackendLostInventory() with the C# property initialisers / default(T) values. */
 export function newBackendLostInventory(init: Partial<BackendLostInventory> = {}): BackendLostInventory {
@@ -311,6 +363,13 @@ export function newBackendLostInventory(init: Partial<BackendLostInventory> = {}
     createdOn: minDateTime(),
     modifiedBy: ZERO_GUID,
     modifiedOn: minDateTime(),
+    eventDate: null,
+    claimableFrom: null,
+    claimVerifyAfter: null,
+    claimableUntil: null,
+    claimStatus: null,
+    valuationBasis: null,
+    unitValue: null,
     ...init,
   };
 }
@@ -340,6 +399,13 @@ export interface BackendMissingInventory {
   createdOn: Date;
   modifiedBy: string;
   modifiedOn: Date;
+  eventDate: Date | null;
+  claimableFrom: Date | null;
+  claimVerifyAfter: Date | null;
+  claimableUntil: Date | null;
+  claimStatus: string | null;
+  valuationBasis: string | null;
+  unitValue: number | null;
 }
 /** new BackendMissingInventory() with the C# property initialisers / default(T) values. */
 export function newBackendMissingInventory(init: Partial<BackendMissingInventory> = {}): BackendMissingInventory {
@@ -367,6 +433,13 @@ export function newBackendMissingInventory(init: Partial<BackendMissingInventory
     createdOn: minDateTime(),
     modifiedBy: ZERO_GUID,
     modifiedOn: minDateTime(),
+    eventDate: null,
+    claimableFrom: null,
+    claimVerifyAfter: null,
+    claimableUntil: null,
+    claimStatus: null,
+    valuationBasis: null,
+    unitValue: null,
     ...init,
   };
 }
@@ -536,6 +609,19 @@ export interface BackendShipments {
   createdOn: Date;
   modifiedBy: string;
   modifiedOn: Date;
+  eventDate: Date | null;
+  claimableFrom: Date | null;
+  claimVerifyAfter: Date | null;
+  claimableUntil: Date | null;
+  claimStatus: string | null;
+  valuationBasis: string | null;
+  unitValue: number | null;
+  grossAmount: number | null;
+  amazonPaidAmount: number | null;
+  amazonPaidUnits: number | null;
+  /** the day a team member saw "Eligible for investigation" in Seller Central (migration 022) */
+  eligibleCheckedOn: Date | null;
+  eligibleCheckedBy: string | null;
 }
 /** new BackendShipments() with the C# property initialisers / default(T) values. */
 export function newBackendShipments(init: Partial<BackendShipments> = {}): BackendShipments {
@@ -561,6 +647,63 @@ export function newBackendShipments(init: Partial<BackendShipments> = {}): Backe
     createdOn: minDateTime(),
     modifiedBy: ZERO_GUID,
     modifiedOn: minDateTime(),
+    eventDate: null,
+    claimableFrom: null,
+    claimVerifyAfter: null,
+    claimableUntil: null,
+    claimStatus: null,
+    valuationBasis: null,
+    unitValue: null,
+    grossAmount: null,
+    amazonPaidAmount: null,
+    amazonPaidUnits: null,
+    eligibleCheckedOn: null,
+    eligibleCheckedBy: null,
+    ...init,
+  };
+}
+
+/** New claim types (table BackendOtherClaims, migration 020). */
+export type OtherClaimType = 'returns' | 'removals' | 'storage' | 'removal_damaged' | 'removal_grading';
+export interface BackendOtherClaims {
+  id: string;
+  personId: string;
+  region: string;
+  personTokenId: string;
+  claimType: string;
+  claimKey: string;
+  sku: string;
+  fnSKU: string;
+  asin: string;
+  orderId: string | null;
+  units: number | null;
+  details: string | null;
+  highlightColor: number;
+  expectedAmount: number | null;
+  currency: string | null;
+  reimbursedAmount: number | null;
+  caseId: string | null;
+  caseStatus: string | null;
+  caseLastSavedOn: Date | null;
+  eventDate: Date | null;
+  claimableFrom: Date | null;
+  claimVerifyAfter: Date | null;
+  claimableUntil: Date | null;
+  claimStatus: string | null;
+  valuationBasis: string | null;
+  unitValue: number | null;
+  isActive: boolean;
+  createdBy: string;
+  createdOn: Date;
+  modifiedBy: string;
+  modifiedOn: Date;
+}
+export function newBackendOtherClaims(init: Partial<BackendOtherClaims> = {}): BackendOtherClaims {
+  return {
+    id: ZERO_GUID, personId: ZERO_GUID, region: '', personTokenId: ZERO_GUID, claimType: '', claimKey: '', sku: '', fnSKU: '', asin: '',
+    orderId: null, units: null, details: null, highlightColor: 0, expectedAmount: null, currency: null, reimbursedAmount: null, caseId: null,
+    caseStatus: null, caseLastSavedOn: null, eventDate: null, claimableFrom: null, claimVerifyAfter: null, claimableUntil: null, claimStatus: null,
+    valuationBasis: null, unitValue: null, isActive: false, createdBy: ZERO_GUID, createdOn: minDateTime(), modifiedBy: ZERO_GUID, modifiedOn: minDateTime(),
     ...init,
   };
 }
@@ -592,6 +735,13 @@ export interface BackendUnderpaid {
   createdOn: Date;
   modifiedBy: string;
   modifiedOn: Date;
+  eventDate: Date | null;
+  claimableFrom: Date | null;
+  claimVerifyAfter: Date | null;
+  claimableUntil: Date | null;
+  claimStatus: string | null;
+  valuationBasis: string | null;
+  unitValue: number | null;
 }
 /** new BackendUnderpaid() with the C# property initialisers / default(T) values. */
 export function newBackendUnderpaid(init: Partial<BackendUnderpaid> = {}): BackendUnderpaid {
@@ -621,6 +771,13 @@ export function newBackendUnderpaid(init: Partial<BackendUnderpaid> = {}): Backe
     createdOn: minDateTime(),
     modifiedBy: ZERO_GUID,
     modifiedOn: minDateTime(),
+    eventDate: null,
+    claimableFrom: null,
+    claimVerifyAfter: null,
+    claimableUntil: null,
+    claimStatus: null,
+    valuationBasis: null,
+    unitValue: null,
     ...init,
   };
 }
@@ -647,6 +804,10 @@ export interface FeeProtector {
   feesCurrency: string;
   unitsSold: number | null;
   moneyLost: number | null;
+  /** fulfillment-only fee from the fees report (Amazon rows; migration 019) */
+  fulfillmentFee: number | null;
+  salesPrice: number | null;
+  productGroup: string | null;
   isActive: boolean;
   createdBy: string;
   createdOn: Date;
@@ -676,6 +837,9 @@ export function newFeeProtector(init: Partial<FeeProtector> = {}): FeeProtector 
     feesCurrency: '',
     unitsSold: null,
     moneyLost: null,
+    fulfillmentFee: null,
+    salesPrice: null,
+    productGroup: null,
     isActive: false,
     createdBy: ZERO_GUID,
     createdOn: minDateTime(),

@@ -9,6 +9,7 @@ export const CUSTOMER_SEARCH: readonly SearchEntry[] = [
   { label: 'Cases', hint: 'Page', path: '/cases', keywords: ['claims', 'reimbursement cases', 'case status', 'amazon cases', 'refund cases'] },
   { label: 'All Shipments', hint: 'Page', path: '/shipments', keywords: ['shipments', 'inbound', 'fba shipments', 'received', 'shortage', 'shipment discrepancy'] },
   { label: 'Fee Protector', hint: 'Page', path: '/fees', keywords: ['fees', 'fba fees', 'overcharged', 'fee overcharge', 'dimensions', 'weight', 'size tier'] },
+  { label: 'Product Costs', hint: 'Page', path: '/costs', keywords: ['cost', 'costs', 'cogs', 'sourcing cost', 'manufacturing cost', 'unit cost', 'product cost'] },
   { label: 'Reports', hint: 'Page', path: '/reports', keywords: ['report', 'download', 'export', 'csv', 'excel', 'monthly report', 'invoice'] },
   { label: 'Integration', hint: 'Page', path: '/settings', keywords: ['settings', 'integration', 'account', 'amazon', 'payments'] },
   { label: 'Payments', hint: 'Integration tab', path: '/settings?tab=creditcard', keywords: ['card', 'credit card', 'billing', 'payment method', 'stripe', 'add card'] },

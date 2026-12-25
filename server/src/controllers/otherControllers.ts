@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { guidEq } from '../common/guid.js';
 import { formatDdMMMyyyy, todayNaive } from '../common/dates.js';
 import { ZERO_GUID } from '../db/csharpDefaults.js';
-import { FileResult, NotFoundResult, OK_EMPTY, action, bodyList, bodyModel, routeGuid, routeInt, routeString } from '../http/mvc.js';
+import { FileResult, NotFoundResult, OK_EMPTY, action, bodyList, bodyModel, bodyText, routeGuid, routeInt, routeString } from '../http/mvc.js';
+import { HttpError } from '../http/httpError.js';
 import { getString, requirePerson } from '../http/session.js';
 import { assertOwns } from '../http/ownership.js';
 import { newEditTicketViewModel } from '../models/viewModels.js';
@@ -213,6 +214,84 @@ export function ticketRoutes(d: AppDeps): Router {
     const personId = requirePerson(ctx.session);
     await assertOwns(d.repos, 'ticket', id, personId);
     await d.repos.tickets.saveHighlightColor(id, color, personId); // no support e-mail for a colour change (PARITY-QUIRK 29 fixed)
+  }));
+  return r;
+}
+
+/** The Removal orders tab of the Shipments page: units of a removal order that came back damaged or wrongly graded (RemovalProblemsRepository). */
+export function removalProblemRoutes(d: AppDeps): Router {
+  const r = Router();
+  r.get('/list', action((ctx) => {
+    const token = typeof ctx.req.query['token'] === 'string' && ctx.req.query['token'] !== '' && ctx.req.query['token'] !== ZERO_GUID ? ctx.req.query['token'] : undefined;
+    return d.repos.removalProblems.list(requirePerson(ctx.session), token);
+  }));
+  r.post('/save', action(async (ctx) => {
+    let body: unknown;
+    try { body = JSON.parse(bodyText(ctx.req)); } catch { throw new HttpError(400, 'The body must be JSON.', {}); }
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'A problem report is required.', {});
+    const o = body as Record<string, unknown>;
+    const edit = {
+      personTokenId: String(o['personTokenId'] ?? ''), orderId: String(o['orderId'] ?? ''), fnSku: String(o['fnSku'] ?? ''), problemType: String(o['problemType'] ?? ''),
+      units: o['units'] as number | string | null, receivedDate: (o['receivedDate'] as string | null | undefined) ?? null, note: (o['note'] as string | null | undefined) ?? null,
+    };
+    return { saved: await asBadRequest(() => d.repos.removalProblems.save(requirePerson(ctx.session), edit)) };
+  }));
+  // photos of the units, the box and the label, which Amazon asks for on the case: JPEG, PNG or PDF as base64 (readAsBase64)
+  r.post('/photo', action(async (ctx) => {
+    let body: unknown;
+    try { body = JSON.parse(bodyText(ctx.req)); } catch { throw new HttpError(400, 'The body must be JSON.', {}); }
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'A photo is required.', {});
+    const o = body as Record<string, unknown>;
+    const upload = { personTokenId: String(o['personTokenId'] ?? ''), orderId: String(o['orderId'] ?? ''), fnSku: String(o['fnSku'] ?? ''), fileName: String(o['fileName'] ?? ''), data: String(o['data'] ?? '') };
+    return asBadRequest(() => d.repos.removalProblems.addPhoto(requirePerson(ctx.session), upload));
+  }));
+  r.get('/photo/:photoId', action(async (ctx) => {
+    const f = await d.repos.removalProblems.photo(requirePerson(ctx.session), routeGuid(ctx.req, 'photoId'));
+    return f === null ? new NotFoundResult() : new FileResult(f.data, f.contentType, f.fileName);
+  }));
+  r.post('/photo/:photoId/delete', action(async (ctx) => {
+    const removed = await d.repos.removalProblems.deletePhoto(requirePerson(ctx.session), routeGuid(ctx.req, 'photoId'));
+    return removed ? { removed } : new NotFoundResult();
+  }));
+  return r;
+}
+
+/** A RangeError from the product-cost repository (a bad cost, someone else's account) is the caller's mistake: 400 with its message. */
+async function asBadRequest<T>(f: () => Promise<T>): Promise<T> {
+  try { return await f(); } catch (e) {
+    if (e instanceof RangeError) throw new HttpError(400, e.message, { cost: [e.message] });
+    throw e;
+  }
+}
+
+/** The Product costs page: the seller's cost per product, which values claims for units lost before an order (ProductCostsRepository). */
+export function productCostRoutes(d: AppDeps): Router {
+  const r = Router();
+  r.get('/list', action((ctx) => {
+    const token = typeof ctx.req.query['token'] === 'string' && ctx.req.query['token'] !== '' && ctx.req.query['token'] !== ZERO_GUID ? ctx.req.query['token'] : undefined;
+    return d.repos.productCosts.list(requirePerson(ctx.session), token);
+  }));
+  r.post('/save', action(async (ctx) => {
+    let body: unknown;
+    try { body = JSON.parse(bodyText(ctx.req)); } catch { throw new HttpError(400, 'The body must be JSON.', {}); }
+    if (!Array.isArray(body)) throw new HttpError(400, 'A list of costs is required.', {});
+    const edits = body.map((e) => {
+      const o = (e ?? {}) as Record<string, unknown>;
+      // isHazmat only when sent: an older page that leaves it out keeps the flag
+      return { personTokenId: String(o['personTokenId'] ?? ''), sku: String(o['sku'] ?? ''), cost: o['cost'] as number | null, ...('isHazmat' in o ? { isHazmat: o['isHazmat'] as boolean | null } : {}) };
+    });
+    return { saved: await asBadRequest(() => d.repos.productCosts.save(requirePerson(ctx.session), edits)) };
+  }));
+  r.get('/download/template', action(async (ctx) => {
+    const csv = await d.repos.productCosts.downloadTemplate(requirePerson(ctx.session));
+    return new FileResult(Buffer.from(csv, 'utf8'), 'text/csv', 'ProductCosts_' + formatDdMMMyyyy(todayNaive()) + '.csv');
+  }));
+  r.post('/upload/template', action(async (ctx) => {
+    let body: unknown;
+    try { body = JSON.parse(bodyText(ctx.req)); } catch { throw new HttpError(400, 'The body must be JSON.', {}); }
+    const csv = (body as Record<string, unknown> | null)?.['csvFile'];
+    if (typeof csv !== 'string' || csv.trim() === '') throw new HttpError(400, 'Please choose a .csv file to upload.', {});
+    return { saved: await asBadRequest(() => d.repos.productCosts.uploadTemplate(csv, requirePerson(ctx.session))) };
   }));
   return r;
 }

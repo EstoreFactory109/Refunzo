@@ -16,7 +16,7 @@ const PAGED_COLUMNS: Record<string, unknown[]> = {
   'ticket/my/active': adminTicketsActiveColumns, 'ticket/my/archived': adminTicketsArchivedColumns,
   'lostinventory/grid/view/model': reconciliationColumns.lost!, 'disposedinventory/grid/view/model': reconciliationColumns.disposed!, 'missinginventory/grid/view/model': reconciliationColumns.missing!,
   'damagedinventory/grid/view/model': reconciliationColumns.damaged!, 'underpaid/grid/view/model': reconciliationColumns.underpaid!, 'fees/grid/view/model': reconciliationColumns.fees!,
-  'shipment/grid/view/model': reconciliationColumns.shipments!,
+  'shipment/grid/view/model': reconciliationColumns.shipments!, 'otherclaims/grid/view/model': reconciliationColumns.otherclaims!,
 };
 const guidEq = (a: unknown, b: unknown) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
 const ZERO = '00000000-0000-0000-0000-000000000000';

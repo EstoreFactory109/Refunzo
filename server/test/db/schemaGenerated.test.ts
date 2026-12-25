@@ -57,9 +57,9 @@ describe('schema consistency', () => {
   const factories = Object.keys(entities).filter((k) => k.startsWith('new'));
   const lc = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
-  it('has the 25 mapped tables everywhere', () => {
-    expect(factories).toHaveLength(25);
-    expect(Object.keys(tableMeta)).toHaveLength(25);
+  it('has the 26 mapped tables everywhere (25 from the C# models, BackendOtherClaims added by migration 020)', () => {
+    expect(factories).toHaveLength(26);
+    expect(Object.keys(tableMeta)).toHaveLength(26);
     for (const f of factories) {
       const key = lc(f.slice(3));
       expect(tables).toHaveProperty(key);

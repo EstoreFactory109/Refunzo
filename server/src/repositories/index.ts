@@ -25,6 +25,12 @@ import { ShipmentUploadsRepository } from './shipmentUploadsRepository.js';
 import { TicketDetailsRepository } from './ticketDetailsRepository.js';
 import { TicketsRepository } from './ticketsRepository.js';
 import type { RepoDeps } from './support.js';
+import { ClaimsRepository } from '../claims/claimSweep.js';
+import { ProductCostsRepository } from './productCostsRepository.js';
+import { RemovalOrdersRepository } from './removalOrdersRepository.js';
+import { RemovalProblemsRepository } from './removalProblemsRepository.js';
+import { ReturnEventsRepository } from './returnEventsRepository.js';
+import { BackendOtherClaimsRepository } from './backendOtherClaimsRepository.js';
 
 export type { RepoDeps, ImageStore, StripeGateway, StripePaymentMethod } from './support.js';
 
@@ -60,6 +66,16 @@ export class Repositories {
   readonly esfReportRows: EsfReportRowsRepository;
   readonly esfReimbursements: EsfReimbursementsRepository;
   readonly monthlyReport: MonthlyReportRepository;
+  /** claim windows and statuses across the claim tables (src/claims) */
+  readonly claims: ClaimsRepository;
+  /** the seller's cost per product (claims for units lost before an order are valued at it) */
+  readonly productCosts: ProductCostsRepository;
+  /** the seller's removal / disposal orders (GET_FBA_FULFILLMENT_REMOVAL_ORDER_DETAIL_DATA) */
+  readonly removalOrders: RemovalOrdersRepository;
+  /** units of a removal order that came back damaged or wrongly graded, reported by the seller */
+  readonly removalProblems: RemovalProblemsRepository;
+  readonly returnEvents: ReturnEventsRepository;
+  readonly backendOtherClaims: BackendOtherClaimsRepository;
 
   constructor(deps: RepoDeps) {
     this.amazonRegions = new AmazonRegionsRepository(deps);
@@ -89,5 +105,11 @@ export class Repositories {
     this.esfReportRows = new EsfReportRowsRepository(deps);
     this.esfReimbursements = new EsfReimbursementsRepository(deps);
     this.monthlyReport = new MonthlyReportRepository(deps, this);
+    this.claims = new ClaimsRepository(deps);
+    this.productCosts = new ProductCostsRepository(deps, this);
+    this.removalOrders = new RemovalOrdersRepository(deps);
+    this.removalProblems = new RemovalProblemsRepository(deps, this);
+    this.returnEvents = new ReturnEventsRepository(deps);
+    this.backendOtherClaims = new BackendOtherClaimsRepository(deps, this);
   }
 }

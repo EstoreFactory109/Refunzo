@@ -26,6 +26,7 @@ const SPECS: Record<string, { spec: GridSpec<Row>; prefilter?: (rows: Row[], q: 
   'admin-missing': { spec: reconciliationSpecs['missinginventory']!, prefilter: byClientMerchant },
   'admin-damaged': { spec: reconciliationSpecs['damagedinventory']!, prefilter: byClientMerchant },
   'admin-underpaid': { spec: reconciliationSpecs['underpaid']!, prefilter: byClientMerchant },
+  'admin-otherclaims': { spec: reconciliationSpecs['otherclaims']!, prefilter: byClientMerchant },
   'admin-fees': { spec: reconciliationSpecs['fees']!, prefilter: byClientMerchant },
   'admin-shipments': { spec: reconciliationSpecs['shipment']!, prefilter: byClientMerchant },
   'admin-persons': { spec: personsSpec },

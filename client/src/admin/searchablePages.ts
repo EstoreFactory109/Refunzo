@@ -14,6 +14,7 @@ export const ADMIN_SEARCH: readonly (SearchEntry & { adminOnly?: boolean })[] = 
   { label: 'Damaged Inventory', hint: 'Reconciliation', path: '/damaged', keywords: ['damaged', 'broken', 'warehouse damaged'] },
   { label: 'Underpaid Reimbursements', hint: 'Reconciliation', path: '/underpaid', keywords: ['underpaid', 'reimbursement', 'short paid'] },
   { label: 'Fees Reconciliation', hint: 'Reconciliation', path: '/fees', keywords: ['fees', 'fba fees', 'overcharged', 'fee protector'] },
+  { label: 'Returns, Removals & Storage', hint: 'Reconciliation', path: '/otherclaims', keywords: ['customer returns', 'refund not returned', 'removal order', 'storage fees'] },
   { label: 'Access Configuration', hint: 'Page', path: '/backendpersontokensaccess', keywords: ['access', 'permissions', 'staff', 'tokens', 'roles'], adminOnly: true },
   { label: 'Profile', hint: 'Page', path: '/profile', keywords: ['password', 'change password', 'my account', 'name', 'email'] },
 ];

@@ -47,6 +47,14 @@ export function shipmentRoutes(d: AdminDeps): Router {
     await sh.updateCaseInformation(model, token, adminId, await adminScope(d, ctx.session));
   }));
 
+  /** "Eligible for investigation" seen in Seller Central: POST /eligible/:shipmentId?personTokenId=…&checked=true|false */
+  r.post('/eligible/:shipmentId', action(async (ctx) => {
+    const adminId = requireAdmin(ctx.session);
+    const checked = String(ctx.req.query.checked ?? 'true').toLowerCase() !== 'false';
+    const ok = await sh.saveEligible(routeString(ctx.req, 'shipmentId'), checked, requireToken(ctx.req.query.personTokenId), adminId, await adminScope(d, ctx.session));
+    if (!ok) throw new HttpError(404, 'No such shipment.', {});
+  }));
+
   /** POST (was GET). */
   r.post('/highlight/:shipmentId/:color', action(async (ctx) => {
     const adminId = requireAdmin(ctx.session);

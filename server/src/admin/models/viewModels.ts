@@ -169,6 +169,7 @@ export interface AdminExpectedRefundsViewModel {
   missing: number;
   underpaid: number;
   fee: number;
+  other: number;
   total: number;
 }
 export function newAdminExpectedRefundsViewModel(init: Partial<AdminExpectedRefundsViewModel> = {}): AdminExpectedRefundsViewModel {
@@ -180,6 +181,7 @@ export function newAdminExpectedRefundsViewModel(init: Partial<AdminExpectedRefu
     missing: 0,
     underpaid: 0,
     fee: 0,
+    other: 0,
     total: 0,
     ...init,
   };
@@ -294,6 +296,7 @@ export interface AdminFeesGridViewModel {
   chargedFee: number | null;
   actualFee: number | null;
   differenceInFees: number | null;
+  creditedAmount: number | null;
   expectedAmount: number | null;
   reimbursedAmount: number | null;
   caseId: string | null;
@@ -311,6 +314,7 @@ export function newAdminFeesGridViewModel(init: Partial<AdminFeesGridViewModel> 
     chargedFee: null,
     actualFee: null,
     differenceInFees: null,
+    creditedAmount: null,
     expectedAmount: null,
     reimbursedAmount: null,
     caseId: null,
@@ -828,6 +832,43 @@ export function newAdminUpdateTicketViewModel(init: Partial<AdminUpdateTicketVie
   };
 }
 
+/** Back-office list of BackendOtherClaims (customer returns, removal orders, storage fees). Not a .NET model. */
+export interface AdminOtherClaimsGridViewModel {
+  personId: string;
+  personTokenId: string;
+  otherClaimId: string;
+  claimType: string;
+  sku: string;
+  fnSKU: string;
+  asin: string;
+  orderId: string;
+  eventDate: Date | null;
+  units: number | null;
+  unitValue: number | null;
+  details: string;
+  expectedAmount: number | null;
+  currency: string | null;
+  reimbursedAmount: number | null;
+  caseId: string | null;
+  caseStatus: string | null;
+  highlightColor: number;
+}
+export function newAdminOtherClaimsGridViewModel(init: Partial<AdminOtherClaimsGridViewModel> = {}): AdminOtherClaimsGridViewModel {
+  return {
+    personId: ZERO_GUID, personTokenId: ZERO_GUID, otherClaimId: ZERO_GUID, claimType: '', sku: '', fnSKU: '', asin: '', orderId: '', eventDate: null,
+    units: null, unitValue: null, details: '', expectedAmount: null, currency: null, reimbursedAmount: null, caseId: null, caseStatus: null, highlightColor: 0,
+    ...init,
+  };
+}
+export interface AdminUpdateOtherClaimCaseViewModel {
+  otherClaimId: string;
+  caseId: string | null;
+  reimbursedAmount: number | null;
+  caseStatus: string | null;
+}
+export function newAdminUpdateOtherClaimCaseViewModel(init: Partial<AdminUpdateOtherClaimCaseViewModel> = {}): AdminUpdateOtherClaimCaseViewModel {
+  return { otherClaimId: ZERO_GUID, caseId: null, reimbursedAmount: null, caseStatus: null, ...init };
+}
 export interface AdminUpdateUnderpaidCaseViewModel {
   underpaidId: string;
   caseId: string | null;

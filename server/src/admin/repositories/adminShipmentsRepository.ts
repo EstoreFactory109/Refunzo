@@ -1,6 +1,8 @@
+import { claimListFields, claimStatusLabelSql, daysLeftSql, ruleLabelSql, statusAt, windowFor } from '../../claims/claimRules.js';
+import { valuationLabelSql } from '../../claims/valuation.js';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { dayWindow } from '../../grids/dateWindow.js';
-import { claimInWindow } from '../../repositories/claimDates.js';
+import { claimInWindow, shipmentDay } from '../../repositories/claimDates.js';
 import { roundAwayFromZero } from '../../common/dotnetMath.js';
 import { guidEq } from '../../common/guid.js';
 import { newNotifications, type BackendShipments } from '../../db/schema/entities.js';
@@ -10,7 +12,7 @@ import type { RepoDeps } from '../../repositories/support.js';
 import { newAdminShipmentGridFileViewModel, newAdminShipmentGridViewModel, type AdminShipmentGridViewModel } from '../models/viewModels.js';
 import type { AdminCoreRepos } from './index.js';
 import { SCOPE_ALL, inScope, inScopeSql, notDataOnlySql, scopeSql, type AdminScope } from '../scope.js';
-import { r2Sql, sqlNullableText, sqlNumber, sqlPage, sqlText, type SqlColumn } from '../../grids/sqlPaged.js';
+import { r2Sql, sqlDate, sqlNullableText, sqlNumber, sqlPage, sqlText, type SqlColumn } from '../../grids/sqlPaged.js';
 import type { PagedResult } from '../../grids/paged.js';
 import type { GridQuery } from '../../grids/query.js';
 import { byClientMerchantSql, reconciliationSpecs } from '../../grids/specs/admin.js';
@@ -29,13 +31,15 @@ const fileNamesSql = (type: string): SqlColumn => sqlText(sql`(SELECT GROUP_CONC
   AND ${shipmentUploads.personId} = ${backendShipments.personId} AND ${shipmentUploads.documentType} = ${type} COLLATE utf8mb4_bin)`);
 
 /** How the Shipments grid's columns (grids/specs/admin.ts `shipment`) sort and match in SQL: the twin of the view model built in toGridRows(). */
-const SHIPMENT_COLUMNS: Record<string, SqlColumn> = {
+const shipmentColumns = (today: Date): Record<string, SqlColumn> => ({
   shipmentId: sqlText(backendShipments.shipmentId), shippedQuantity: sqlNumber(sql`${backendShipments.shippedQuantity}`), locatedQuantity: sqlNumber(sql`${backendShipments.locatedQuantity}`),
   discrepancyQuantity: sqlNumber(sql`${backendShipments.discrepancyQuantity}`), expectedAmount: sqlNumber(r2Sql(sql`COALESCE(${backendShipments.expectedAmount}, 0)`)),
-  currency: sqlNullableText(backendShipments.currency), reimbursedAmount: sqlNumber(r2Sql(backendShipments.reimbursedAmount)), // NULL stays NULL here (no `?? 0`)
+  currency: sqlNullableText(backendShipments.currency), eligibleCheckedOn: sqlDate(backendShipments.eligibleCheckedOn), reimbursedAmount: sqlNumber(r2Sql(backendShipments.reimbursedAmount)), // NULL stays NULL here (no `?? 0`)
+  claimStatus: sqlText(claimStatusLabelSql(backendShipments.claimStatus)), claimableUntil: sqlDate(backendShipments.claimableUntil),
+  daysLeft: sqlNumber(daysLeftSql(today)), rule: sqlText(ruleLabelSql('shipments')), valuation: sqlText(valuationLabelSql(backendShipments.valuationBasis)),
   caseId: sqlText(backendShipments.caseId), caseStatus: sqlText(backendShipments.caseStatus), highlightColor: sqlNumber(sql`${backendShipments.highlightColor}`),
   invoiceFiles: fileNamesSql(INVOICE), bolFiles: fileNamesSql(BOL),
-};
+});
 
 /** BackendShipmentsDatabase + ShipmentUploadsDatabase of the admin tool. */
 export class AdminShipmentsRepository {
@@ -67,7 +71,7 @@ export class AdminShipmentsRepository {
       w ? claimInWindow('shipments', `${w.from} 00:00:00`, `${w.to} 00:00:00`) : undefined,
     ) as SQL;
     return sqlPage<BackendShipments, Row>({
-      db: this.deps.db, table: backendShipments, id: backendShipments.id, base, spec: reconciliationSpecs['shipment']!, columns: SHIPMENT_COLUMNS, query: q,
+      db: this.deps.db, table: backendShipments, id: backendShipments.id, base, spec: reconciliationSpecs['shipment']!, columns: shipmentColumns(this.now()), query: q,
       toRows: (rows) => this.toGridRows(rows),
       avoidIndex: 'ix_active_saved',
     });
@@ -97,7 +101,7 @@ export class AdminShipmentsRepository {
       expectedAmount: roundAwayFromZero(s.expectedAmount ?? 0, 2), currency: s.currency, highlightColor: s.highlightColor,
       reimbursedAmount: s.reimbursedAmount === null ? null : roundAwayFromZero(s.reimbursedAmount, 2), caseId: s.caseId, caseStatus: s.caseStatus,
       invoiceFiles: filesOf(s, INVOICE), bolFiles: filesOf(s, BOL),
-    }));
+    })).map((row, i) => ({ ...row, eligibleCheckedOn: rows[i]!.eligibleCheckedOn, ...claimListFields(rows[i]!, 'shipments', this.now()) }));
   }
 
   /** GetActualFile: the stored document of an active upload the user may see, or null (the .NET answered an empty file with an empty name). */
@@ -126,12 +130,35 @@ export class AdminShipmentsRepository {
     existing.caseStatus = input.caseStatus;
     existing.reimbursedAmount = input.reimbursedAmount;
     existing.caseLastSavedOn = this.now();
+    existing.claimStatus = statusAt(existing, this.now()); // a case id makes it 'case' at once, clearing it brings the window back
     await this.repos.backendShipments.update(existing, adminId);
     const message = caseMessage('Shipment Id', existing.shipmentId, existing.caseStatus ?? '', existing.reimbursedAmount, existing.currency);
     await this.repos.notifications.insertNotification(newNotifications({
       backendPersonId: adminId, personId: existing.personId, region: existing.region, personTokenId: existing.personTokenId, notificationId: existing.caseId,
       notificationMessage: message, notificationDate: this.now(), isDismissed: false, highlightColor: 1,
     }));
+    return true;
+  }
+
+  /**
+   * The team saw "Eligible for investigation" on the shipment's Contents tab in Seller Central (checked) or takes that back. A checked
+   * shipment is claimable from that day, even before the 14-day fallback (the daily sweep keeps it so). Returns false for an unknown row.
+   */
+  async saveEligible(shipmentId: string, checked: boolean, personTokenId: string, adminId: string, scope: AdminScope = SCOPE_ALL): Promise<boolean> {
+    const existing = await this.activeByShipment(shipmentId, personTokenId, scope);
+    if (!existing) return false;
+    const now = this.now();
+    existing.eligibleCheckedOn = checked ? (existing.eligibleCheckedOn ?? now) : null;
+    existing.eligibleCheckedBy = checked ? (existing.eligibleCheckedBy ?? adminId) : null;
+    // the window as the next sweep stamps it (claimRules.sweepSql, claimDaySql): the 14-day start, counted from the event date, else the date
+    // in the shipment's name (SHIPMENT_DAY_SQL), or the tick day, whichever is first. No day and no tick: no start, as the sweep leaves it.
+    const named = shipmentDay(existing.shipmentName, existing.region);
+    const day = existing.eventDate ?? (named ? new Date(`${named}T00:00:00Z`) : null);
+    const fallback = windowFor('shipments', existing.region, day)?.claimableFrom ?? null;
+    const tick = existing.eligibleCheckedOn ? new Date(Date.UTC(existing.eligibleCheckedOn.getUTCFullYear(), existing.eligibleCheckedOn.getUTCMonth(), existing.eligibleCheckedOn.getUTCDate())) : null;
+    existing.claimableFrom = tick && (!fallback || tick < fallback) ? tick : fallback;
+    existing.claimStatus = statusAt(existing, now);
+    await this.repos.backendShipments.update(existing, adminId);
     return true;
   }
 

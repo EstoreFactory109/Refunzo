@@ -111,7 +111,7 @@ describe('FeeProtector grid', () => {
     expect(calls.map((c) => c.url.split('?')[0])).toEqual(['/app/api/Authentication/person/tokens', '/app/api/fee/fees/grid']);
     expect(calls[1]!.url).toMatch(/\?page=1&pageSize=10&/); // the server pages: only a page travels
     expect(dataRows()).toHaveLength(3);
-    expect(screen.getByText(/for the last 12 months/)).toBeInTheDocument();
+    expect(screen.getByText(/Units sold count the last 90 days/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('combobox', { name: 'Seller account' }));
     expect(within(screen.getByRole('listbox', { name: 'Seller account' })).getAllByRole('option').map((o) => o.textContent)).toEqual(['ALL', 'Shop One (A1)', 'Shop Two']);
   });

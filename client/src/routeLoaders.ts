@@ -14,6 +14,7 @@ export const appLoaders = {
   cases: () => import('./pages/Cases'),
   shipments: () => import('./pages/Shipments'),
   fees: () => import('./pages/FeeProtector'),
+  costs: () => import('./pages/ProductCosts'),
   reports: () => import('./pages/Reports'),
   settings: () => import('./pages/Settings'),
   tickets: () => import('./pages/Tickets'),

@@ -28,7 +28,7 @@ const COUNTRY_CURRENCY: Record<string, string> = {
 };
 
 const emptyViewModel = (): DashboardDataViewModel => ({
-  expectedRefund: { shipments: 0, lost: 0, damaged: 0, disposed: 0, missing: 0, underpaid: 0, fee: 0, total: 0 },
+  expectedRefund: { shipments: 0, lost: 0, damaged: 0, disposed: 0, missing: 0, underpaid: 0, fee: 0, other: 0, total: 0 },
   openCases: 0, averageSuccessRatio: 0, totalReimbursements: 0, totalCases: 0, chartDataPoints: [], chartLables: [],
 });
 
@@ -149,7 +149,7 @@ export default function Dashboard() {
   };
   const cur = currencySymbol();
   const er = viewModel.expectedRefund;
-  const tip: [string, number][] = [['Shipments', er.shipments], ['Lost', er.lost], ['Damaged', er.damaged], ['Disposed', er.disposed], ['Missing', er.missing], ['Underpaid', er.underpaid], ['Fees', er.fee]];
+  const tip: [string, number][] = [['Shipments', er.shipments], ['Lost', er.lost], ['Damaged', er.damaged], ['Disposed', er.disposed], ['Missing', er.missing], ['Underpaid', er.underpaid], ['Fees', er.fee], ['Returns, removals & storage', er.other ?? 0]];
 
   return (
     <>

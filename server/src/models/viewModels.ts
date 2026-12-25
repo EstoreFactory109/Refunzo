@@ -342,6 +342,8 @@ export interface ExpectedRefundsViewModel {
   missing: number;
   underpaid: number;
   fee: number;
+  /** BackendOtherClaims: customer returns, removal orders, storage fees */
+  other: number;
   total: number;
 }
 export function newExpectedRefundsViewModel(init: Partial<ExpectedRefundsViewModel> = {}): ExpectedRefundsViewModel {
@@ -353,6 +355,7 @@ export function newExpectedRefundsViewModel(init: Partial<ExpectedRefundsViewMod
     missing: 0,
     underpaid: 0,
     fee: 0,
+    other: 0,
     total: 0,
     ...init,
   };
@@ -1496,6 +1499,13 @@ export function newPayloadUnitsSold(init: Partial<PayloadUnitsSold> = {}): Paylo
   };
 }
 
+/** Finances API listFinancialEvents answer: the payload is read as raw JSON (returnEventsRepository.parseRefundEvents). Not a .NET model. */
+export interface FinancialEventsResponseViewModel {
+  payload: unknown;
+}
+export function newFinancialEventsResponseViewModel(init: Partial<FinancialEventsResponseViewModel> = {}): FinancialEventsResponseViewModel {
+  return { payload: null, ...init };
+}
 export interface UnitsSoldResponseViewModel {
   payload: PayloadUnitsSold[];
 }

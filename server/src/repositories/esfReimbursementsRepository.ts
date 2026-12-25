@@ -1,4 +1,5 @@
 import { eventDaySql } from './claimDates.js';
+import { NOT_EXPIRED_SQL } from '../claims/claimRules.js';
 import { sql, type SQL } from 'drizzle-orm';
 import { dbNum, rawRows, type RepoDeps } from './support.js';
 
@@ -61,7 +62,8 @@ export class EsfReimbursementsRepository {
    */
   async readKind(kind: ReimbursementKind, personId: string, region: string, from: string, to: string, itemsFrom: string, maxItems: number): Promise<KindRead> {
     const table = t(TABLE[kind]);
-    const base = sql`PersonId = ${personId.toLowerCase()} AND IsActive = 1 AND Region = ${region}`;
+    // expired claims (claimRules.ts) can no longer be filed: SellerQI never sees them
+    const base = sql`PersonId = ${personId.toLowerCase()} AND IsActive = 1 AND Region = ${region} AND ${NOT_EXPIRED_SQL}`;
     // the day the claim happened (claimDates.ts); a claim without one is an open balance and is always read
     const ev = eventDaySql(kind);
     const day = ev ? sql`DATE_FORMAT(${ev}, '%Y-%m-%d')` : sql`NULL`;

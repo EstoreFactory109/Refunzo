@@ -2,7 +2,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import { guidEq, newGuid } from '../common/guid.js';
 import { listAt, splitString } from '../common/dotnetString.js';
 import { convertToDouble, tryParseDouble } from '../common/dotnetParse.js';
-import { calculateFees } from '../common/calculateFees.js';
+import { fulfillmentFee } from '../common/feeRateCards/index.js';
 import { doubleToString, roundAwayFromZero } from '../common/dotnetMath.js';
 import { ArgumentOutOfRangeError, NullReferenceError } from '../common/dotnetErrors.js';
 import { CommonRepository } from '../db/commonRepository.js';
@@ -11,7 +11,7 @@ import { tableMeta } from '../db/schema/meta.js';
 import { newBackendNotifications, newBackendShipmentItems, newFeeProtector, type BackendShipmentItems, type FeeProtector, type ListingItems, type PersonTokens } from '../db/schema/entities.js';
 import { newFeeProtectorViewModel, type FeeProtectorViewModel, type UnitsSoldResponseViewModel } from '../models/viewModels.js';
 import type { RepoDeps } from './support.js';
-import { NEW_LINE, firstBy, inBatches, keyOf, nMul, nSub, splitLines, tokenCurrency } from './importSupport.js';
+import { NEW_LINE, firstBy, inBatches, keyOf, splitLines, tokenCurrency } from './importSupport.js';
 import type { Repositories } from './index.js';
 
 const AMAZON = 'Amazon'; // FeeProtectorType.Amazon.ToString()
@@ -19,17 +19,43 @@ const ACTUAL = 'Actual';
 
 type FeeJoinRow = { fees: FeeProtector; listing: ListingItems | null };
 
-/** `existing.Fees = CalculateFees(...)` ladder shared by SaveEditedRow and UploadFeeProtectorTemplate (units come from the AMAZON row). */
-function applyCalculatedFees(target: FeeProtector, region: string | null, weightUnits: string | null): void {
-  const l = target.longest ?? 0, m = target.median ?? 0, s = target.shortest ?? 0;
-  if (region === 'AUS') {
-    const kg = weightUnits === 'kg' || weightUnits === 'kgs' || weightUnits === 'kilogram' || weightUnits === 'kilograms';
-    target.fees = calculateFees('AUS', l, m, s, kg ? (target.weight === null ? 0 : target.weight * 1000) : target.weight ?? 0, target.category);
-  } else if (region === 'USA') {
-    const oz = weightUnits === 'oz' || weightUnits === 'ozs' || weightUnits === 'ounce' || weightUnits === 'ounces';
-    target.fees = calculateFees('USA', l, m, s, oz ? (target.weight === null ? 0 : target.weight / 16) : target.weight ?? 0, target.category);
-  }
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+/**
+ * The fulfillment fee the seller's own measurements should cost (the Actual row's Fees). Both the seller's and Amazon's measurements are priced
+ * on the same rate card (feeRateCards), and Amazon's charged fulfillment fee is lowered by the difference: a rate rise, a peak period or a
+ * surcharge the card does not know then cancels out, and only the measurement difference is claimed. Without Amazon's fulfillment fee (an
+ * Amazon row imported before migration 019) the rate card price itself is used. null when the item cannot be priced.
+ * Replaces the 2022 CalculateFees ladder (QUIRKS #58).
+ */
+export function correctFulfillmentFee(target: FeeProtector, amazon: FeeProtector | undefined, region: string | null, day: string, hazmat = false): number | null {
+  const price = amazon?.salesPrice ?? null, productGroup = amazon?.productGroup ?? null;
+  const apparel = target.category === 'Apparel';
+  // the seller's numbers are in the Amazon row's units (the upload and edit forms show Amazon's units)
+  const dimensionUnits = amazon?.dimensionUnits || target.dimensionUnits || null, weightUnits = amazon?.weightUnits || target.weightUnits || null;
+  const priced = (r: FeeProtector) => fulfillmentFee({
+    region: region ?? '', longest: r.longest, median: r.median, shortest: r.shortest, dimensionUnits, weight: r.weight, weightUnits, price, apparel, productGroup, day, hazmat,
+  });
+  const own = priced(target);
+  if (!own) return null;
+  const charged = amazon?.fulfillmentFee ?? null;
+  const theirs = amazon ? priced(amazon) : null;
+  if (charged === null || !theirs) return own.fee;
+  return round2(charged - (theirs.fee - own.fee));
 }
+
+/** What the seller lost per the Fee Protector grid: the fulfillment fee charged above the correct one, times the units sold (never below 0). */
+export function moneyLostOf(amazon: FeeProtector | undefined, correctFee: number | null): number {
+  const charged = amazon?.fulfillmentFee ?? null;
+  if (charged === null || correctFee === null) return 0;
+  return round2(Math.max(0, charged - correctFee) * (amazon?.unitsSold ?? 0));
+}
+
+const NO_HAZMAT: ReadonlySet<string> = new Set();
+/** A product's key in the hazmat set: connection + SKU. */
+export const hazmatKey = (personTokenId: string, sku: string): string => `${personTokenId.toLowerCase()}\t${sku}`;
+const isHazmat = (set: ReadonlySet<string>, personTokenId: string | null | undefined, sku: string | null | undefined): boolean =>
+  !!personTokenId && !!sku && set.has(hazmatKey(personTokenId, sku));
 
 const categoryOf = (c: string | null) => (c === 'Apparel' ? 'Apparel' : 'Other');
 
@@ -60,6 +86,25 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
     const fees = headers.indexOf('estimated-fee-total');
     const currency = headers.indexOf('currency');
     const salesPrice = headers.indexOf('sales-price');
+    const yourPrice = headers.indexOf('your-price');
+    const productGroup = headers.indexOf('product-group');
+    const fulfillment = headers.indexOf('expected-fulfillment-fee-per-unit');
+    const referral = headers.indexOf('estimated-referral-fee-per-unit');
+    const optional = (tab: string[], i: number): number | null => {
+      const t = i >= 0 ? listAt(tab, i).trim() : '';
+      return t === '' ? null : tryParseDouble(t);
+    };
+    // the fulfillment-only fee: the US column, else the total less the referral fee (QUIRKS #58); null when neither is in the file
+    const fulfillmentOf = (tab: string[]): number | null => {
+      const own = optional(tab, fulfillment);
+      if (own !== null) return own;
+      const total = optional(tab, fees), ref = optional(tab, referral);
+      return total !== null && ref !== null ? Math.round((total - ref) * 100) / 100 : null;
+    };
+    const priceOf = (tab: string[]): number | null => {
+      const p = optional(tab, salesPrice);
+      return p !== null && p > 0 ? p : optional(tab, yourPrice);
+    };
 
     const updateEntities: FeeProtector[] = [];
     const insertEntities: FeeProtector[] = [];
@@ -100,6 +145,9 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
             existing.weightUnits = listAt(tabData, weightunits);
             existing.fees = fe;
             existing.feesCurrency = listAt(tabData, currency);
+            existing.fulfillmentFee = fulfillmentOf(tabData);
+            existing.salesPrice = priceOf(tabData);
+            existing.productGroup = productGroup >= 0 ? listAt(tabData, productGroup) : existing.productGroup;
             updateEntities.push(existing);
           }
         } else {
@@ -107,6 +155,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
             id: newGuid(), personId: token.personId, region: token.region, personTokenId: token.id, sku, fnSKU: fnSku, asin, highlightColor: 0,
             feeProtectorType: AMAZON, category: 'Other', longest: lon, median: med, shortest: sho, dimensionUnits: listAt(tabData, dimunits),
             weight: wei, weightUnits: listAt(tabData, weightunits), fees: fe, feesCurrency: listAt(tabData, currency), moneyLost: 0,
+            fulfillmentFee: fulfillmentOf(tabData), salesPrice: priceOf(tabData), productGroup: productGroup >= 0 ? listAt(tabData, productGroup) : null,
           }));
         }
       }
@@ -217,8 +266,9 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
         base64ImageUrl: f.listing?.base64ImageUrl ?? '', title: f.listing?.itemName ?? '--Item name not found--',
         sku: f.fees.sku, fnSKU: f.fees.fnSKU, asin: f.fees.asin, feeType: f.fees.feeProtectorType, category: f.fees.category,
         longest: f.fees.longest, median: f.fees.median, shortest: f.fees.shortest, dimensionUnits: f.fees.dimensionUnits, weight: f.fees.weight,
-        weightUnits: f.fees.weightUnits, cost: f.fees.fees, currency: f.fees.feesCurrency, unitsSold: f.fees.unitsSold ?? 0, moneyLost: f.fees.moneyLost ?? 0.0,
-        highlightColor: f.fees.highlightColor,
+        // the Amazon row shows the fulfillment-only fee it is compared on (QUIRKS #58); the total with the referral fee before migration 019
+        weightUnits: f.fees.weightUnits, cost: f.fees.feeProtectorType === AMAZON ? f.fees.fulfillmentFee ?? f.fees.fees : f.fees.fees, currency: f.fees.feesCurrency,
+        unitsSold: f.fees.unitsSold ?? 0, moneyLost: f.fees.moneyLost ?? 0.0, highlightColor: f.fees.highlightColor,
       });
     });
   }
@@ -270,6 +320,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
    */
   async uploadFeeProtectorTemplate(csvFile: string, personId: string): Promise<void> {
     const lines = splitLines(csvFile);
+    const hz = await this.repos.productCosts.hazmatKeys(personId);
     const headers = parseCsvLine(listAt(lines, 0)).filter((h) => h !== '');
     const fnSkuIndex = headers.indexOf('FnSKU');
     const asinIndex = headers.indexOf('ASIN');
@@ -289,8 +340,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
         longest: convertToDouble(listAt(tabData, longest)), median: convertToDouble(listAt(tabData, median)), shortest: convertToDouble(listAt(tabData, shortest)),
         dimensionUnits: amazon.dimensionUnits, weight: convertToDouble(listAt(tabData, weight)), weightUnits: amazon.weightUnits,
       });
-      applyCalculatedFees(actual, amazon.region, amazon.weightUnits);
-      actual.moneyLost = roundAwayFromZero(nMul(nSub(amazon.fees, actual.fees), amazon.unitsSold) ?? 0.0, 2);
+      this.price(actual, amazon, undefined, hz);
       actual.feesCurrency = amazon.feesCurrency;
       actual.unitsSold = amazon.unitsSold;
       return actual;
@@ -315,8 +365,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
           actual.weight = convertToDouble(listAt(tabData, weight));
           actual.category = category >= 0 ? categoryOf(listAt(tabData, category)) : 'Other';
           if (amazon) {
-            applyCalculatedFees(actual, amazon.region, amazon.weightUnits);
-            actual.moneyLost = roundAwayFromZero(nMul(nSub(amazon.fees, actual.fees), amazon.unitsSold) ?? 0.0, 2);
+            this.price(actual, amazon, undefined, hz);
           } else {
             actual.fees = 0.0;
             actual.moneyLost = 0.0;
@@ -341,6 +390,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
     const amazon = viewModels.find((a) => a.feeType === AMAZON);
     const actual = viewModels.find((a) => a.feeType === ACTUAL);
     if (amazon && actual) {
+      const hz = await this.repos.productCosts.hazmatKeys(personId);
       const match = (type: string) => this.get(
         (a) => a.isActive === true && a.feeProtectorType === type && guidEq(a.personId, personId) && a.fnSKU === actual.fnSKU && a.asin === actual.asin,
         and(eq(feeProtector.personId, personId.toLowerCase()), eq(feeProtector.feeProtectorType, type), eq(feeProtector.isActive, true)),
@@ -361,8 +411,8 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
         existing.shortest = actual.shortest;
         existing.weight = actual.weight;
         existing.category = categoryOf(amazon.category);
-        applyCalculatedFees(existing, amazon.region, amazon.weightUnits);
-        existing.moneyLost = roundAwayFromZero(nMul(nSub(amazon.cost, existing.fees), amazon.unitsSold) ?? 0.0, 2);
+        if (!original) { existing.dimensionUnits = amazon.dimensionUnits ?? existing.dimensionUnits; existing.weightUnits = amazon.weightUnits ?? existing.weightUnits; }
+        this.price(existing, original, amazon.region, hz);
         await this.update(existing, personId);
       } else {
         existing = newFeeProtector({
@@ -371,8 +421,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
           asin: amazon.asin ?? '', unitsSold: amazon.unitsSold, feeProtectorType: ACTUAL, category: categoryOf(amazon.category), longest: actual.longest, median: actual.median, shortest: actual.shortest,
           dimensionUnits: amazon.dimensionUnits ?? '', weight: actual.weight, weightUnits: amazon.weightUnits ?? '',
         });
-        applyCalculatedFees(existing, amazon.region, amazon.weightUnits);
-        existing.moneyLost = roundAwayFromZero(nMul(nSub(amazon.cost, existing.fees), amazon.unitsSold) ?? 0.0, 2);
+        this.price(existing, original, amazon.region, hz);
         existing.feesCurrency = amazon.currency ?? '';
         await this.insert(existing, personId);
         changed = true;
@@ -383,6 +432,36 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
         notificationMessage: 'Dimensions / Weight updated in the Fee Protector for this ASIN.', notificationDate: this.nowFn(), isDismissed: false,
       }));
     }
+  }
+
+  /**
+   * Sets the Actual row's correct fulfillment fee and money lost from its Amazon row (rate card of today). `hazmat` holds the products the
+   * seller ticked as dangerous goods on Product costs (ProductCostsRepository.hazmatKeys): both sides are then priced at hazmat rates.
+   */
+  private price(actual: FeeProtector, amazon: FeeProtector | undefined, region: string | null = amazon?.region ?? actual.region, hazmat: ReadonlySet<string> = NO_HAZMAT): void {
+    actual.fees = correctFulfillmentFee(actual, amazon, region, this.nowFn().toISOString().slice(0, 10), isHazmat(hazmat, actual.personTokenId, actual.sku));
+    actual.moneyLost = moneyLostOf(amazon, actual.fees);
+  }
+
+  /**
+   * Prices every Actual row of the person again from its Amazon row: the rate card in force changes with the date (US 2027 card from
+   * 15 Jan 2027), and Amazon's fulfillment fee with each fees report. Only changed rows are written. Returns every active row.
+   */
+  async refreshActualFees(personId: string): Promise<FeeProtector[]> {
+    const all = await this.getAllByPersonId(personId);
+    const hz = await this.repos.productCosts.hazmatKeys(personId);
+    const changed: FeeProtector[] = [];
+    for (const actual of all.filter((a) => a.feeProtectorType === ACTUAL)) {
+      const amazon = all.find((a) => a.feeProtectorType === AMAZON && a.asin === actual.asin && a.fnSKU === actual.fnSKU)
+        ?? all.find((a) => a.feeProtectorType === AMAZON && a.asin === actual.asin);
+      if (!amazon) continue;
+      const before = [actual.fees, actual.moneyLost, actual.unitsSold];
+      this.price(actual, amazon, undefined, hz);
+      actual.unitsSold = amazon.unitsSold;
+      if (before[0] !== actual.fees || before[1] !== actual.moneyLost || before[2] !== actual.unitsSold) changed.push(actual);
+    }
+    if (changed.length) await this.updateRange(changed, personId);
+    return all;
   }
 
   async saveHighlightColor(feeProtectorId: string, color: number, personId: string): Promise<void> {

@@ -26,6 +26,7 @@ const T = {
   missing: tableMeta.backendMissingInventory.table,
   underpaid: tableMeta.backendUnderpaid.table,
   fee: tableMeta.backendFees.table,
+  other: tableMeta.backendOtherClaims.table,
 } as const;
 type TableKey = keyof typeof T;
 const id = (name: string): SQL => sql.raw(`\`${name}\``); // table names are the trusted constants above
@@ -33,8 +34,8 @@ const id = (name: string): SQL => sql.raw(`\`${name}\``); // table names are the
 const notBlank = (col: string): SQL => sql.raw(`(${col} IS NOT NULL AND RTRIM(${col}) <> '')`);
 
 /** The per-section table order of the C# sums: floating point addition is not associative, so the order is part of the contract. */
-const ORDER_MAIN: TableKey[] = ['shipments', 'lost', 'damaged', 'disposed', 'missing', 'underpaid', 'fee'];
-const ORDER_CASES_AND_MONTHS: TableKey[] = ['shipments', 'lost', 'damaged', 'missing', 'disposed', 'underpaid', 'fee'];
+const ORDER_MAIN: TableKey[] = ['shipments', 'lost', 'damaged', 'disposed', 'missing', 'underpaid', 'fee', 'other'];
+const ORDER_CASES_AND_MONTHS: TableKey[] = ['shipments', 'lost', 'damaged', 'missing', 'disposed', 'underpaid', 'fee', 'other'];
 
 /** ReportsDatabase */
 export class ReportsRepository extends CommonRepository<Reports> {
@@ -168,6 +169,7 @@ export class ReportsRepository extends CommonRepository<Reports> {
       { table: T.missing, type: 7, source: 'Missing Inventory', discrepancy: 'DiscrepancyUnits' }, // fix #18: own type (was 3)
       { table: T.underpaid, type: 4, source: 'Underpaid Reimbursements', discrepancy: 'AmountPerUnitActual' },
       { table: T.fee, type: 5, source: 'Fees', discrepancy: 'DifferenceInFees' },
+      { table: T.other, type: 8, source: 'Returns, Removals & Storage', discrepancy: 'Units' }, // BackendOtherClaims (QUIRKS #59)
     ];
     // the seven tables at once; concatenated afterwards in the same source order as before
     const perSource = await Promise.all(sources.map((s) => rawRows<Record<string, unknown>>(this.deps.db, sql`
@@ -242,7 +244,8 @@ export class ReportsRepository extends CommonRepository<Reports> {
     er.missing = rounded('missing');
     er.underpaid = rounded('underpaid');
     er.fee = rounded('fee');
-    er.total = er.shipments + er.lost + er.damaged + er.disposed + er.missing + er.underpaid + er.fee;
+    er.other = rounded('other');
+    er.total = er.shipments + er.lost + er.damaged + er.disposed + er.missing + er.underpaid + er.fee + er.other;
 
     // NOTE: the original text compares CaseStatus with `= N'Open'`, which ignores case and trailing spaces in SQL Server (tableFigures: RTRIM)
     result.openCases = 0;

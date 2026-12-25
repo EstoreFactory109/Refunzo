@@ -158,6 +158,8 @@ export interface ExpectedRefundsViewModel {
   missing: number;
   underpaid: number;
   fee: number;
+  /** customer returns, removal orders, storage fees */
+  other: number;
   total: number;
 }
 

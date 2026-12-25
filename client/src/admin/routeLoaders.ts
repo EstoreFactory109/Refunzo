@@ -15,6 +15,7 @@ export const adminLoaders = {
   damaged: () => import('./pages/reconciliation').then((m) => ({ default: m.DamagedInventory })),
   underpaid: () => import('./pages/reconciliation').then((m) => ({ default: m.UnderpaidReimbursements })),
   fees: () => import('./pages/reconciliation').then((m) => ({ default: m.Fees })),
+  otherclaims: () => import('./pages/reconciliation').then((m) => ({ default: m.OtherClaims })),
   tickets: () => import('./pages/Tickets'),
   edittickets: () => import('./pages/EditTickets'),
   payments: () => import('./pages/Payments'),

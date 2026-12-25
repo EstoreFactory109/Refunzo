@@ -83,6 +83,7 @@ export interface AdminExpectedRefundsViewModel {
   missing: number;
   underpaid: number;
   fee: number;
+  other: number;
   total: number;
 }
 
@@ -141,6 +142,7 @@ export interface AdminFeesGridViewModel {
   chargedFee: number | null;
   actualFee: number | null;
   differenceInFees: number | null;
+  creditedAmount: number | null;
   expectedAmount: number | null;
   reimbursedAmount: number | null;
   caseId: string | null;

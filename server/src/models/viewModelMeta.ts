@@ -142,6 +142,7 @@ export const modelMeta: Record<string, readonly MetaProp[]> = {
     { key: "missing", cs: "Missing", type: "int", nullable: false },
     { key: "underpaid", cs: "Underpaid", type: "int", nullable: false },
     { key: "fee", cs: "Fee", type: "int", nullable: false },
+    { key: "other", cs: "Other", type: "int", nullable: false },
     { key: "total", cs: "Total", type: "int", nullable: false },
   ],
   EditTicketViewModel: [
@@ -578,6 +579,9 @@ export const modelMeta: Record<string, readonly MetaProp[]> = {
     { key: "orderCount", cs: "orderCount", type: "int", nullable: true },
     { key: "averageUnitPrice", cs: "averageUnitPrice", type: { model: "AverageUnitPrice" }, nullable: true },
     { key: "totalSales", cs: "totalSales", type: { model: "TotalSales" }, nullable: true },
+  ],
+  FinancialEventsResponseViewModel: [
+    { key: "payload", cs: "payload", type: "object", nullable: true },
   ],
   UnitsSoldResponseViewModel: [
     { key: "payload", cs: "payload", type: { list: { model: "PayloadUnitsSold" } }, nullable: false },

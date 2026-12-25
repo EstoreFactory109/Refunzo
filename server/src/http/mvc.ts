@@ -73,7 +73,7 @@ export function queryInt(req: Request, name: string): number {
   return tryParseInt32(v) ?? badRequest(name, `The value '${v}' is not valid for ${name}.`);
 }
 
-function bodyText(req: Request): string {
+export function bodyText(req: Request): string {
   const type = (req.headers['content-type'] ?? '').toString().toLowerCase();
   if (!/^application\/(?:[\w.+-]*\+)?json(?:\s*;.*)?$/.test(type) && !/^text\/json/.test(type)) throw new HttpError(415, 'Unsupported Media Type');
   const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
