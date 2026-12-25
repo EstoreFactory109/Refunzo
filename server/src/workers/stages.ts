@@ -347,7 +347,8 @@ export async function runStage(ctx: StageContext, d: StageDeps): Promise<StageOu
   if (s === 'otherClaims') {
     const r = await d.repos.backendOtherClaims.detectReturns(ctx.token);
     const m = await d.repos.backendOtherClaims.detectRemovals(ctx.token);
-    return { kind: 'done', note: `returns +${r.inserted} ~${r.updated} -${r.removed}; removals +${m.inserted} ~${m.updated} -${m.removed}` };
+    const p = await d.repos.backendOtherClaims.detectRemovalProblems(ctx.token);
+    return { kind: 'done', note: `returns +${r.inserted} ~${r.updated} -${r.removed}; removals +${m.inserted} ~${m.updated} -${m.removed}; removal problems +${p.inserted} ~${p.updated} -${p.removed}` };
   }
   if (s === 'claimStatus') {
     const n = await d.repos.claims.sweep(ctx.token.id, d.today(), ctx.token.personId);

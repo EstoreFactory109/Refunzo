@@ -181,7 +181,7 @@ const CLAIM_KIND: Record<string, ClaimKind> = {
   lostinventory: 'lost', damagedinventory: 'damaged', disposedinventory: 'disposed', missinginventory: 'missing', underpaid: 'underpaid', fees: 'fee', otherclaims: 'other',
 };
 /** The words the list shows for a BackendOtherClaims type. */
-export const OTHER_CLAIM_LABEL: Record<string, string> = { returns: 'Customer return', removals: 'Removal order', storage: 'Storage fee' };
+export const OTHER_CLAIM_LABEL: Record<string, string> = { returns: 'Customer return', removals: 'Removal order', storage: 'Storage fee', removal_damaged: 'Removal damaged', removal_grading: 'Removal graded wrong' };
 
 export const RECONCILIATION_TYPES: ReconciliationType[] = SPECS.map((x) => ({ path: x.path, updateModel: x.updateModel, idOf: x.idOf }));
 

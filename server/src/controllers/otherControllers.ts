@@ -218,6 +218,27 @@ export function ticketRoutes(d: AppDeps): Router {
   return r;
 }
 
+/** The Removal orders tab of the Shipments page: units of a removal order that came back damaged or wrongly graded (RemovalProblemsRepository). */
+export function removalProblemRoutes(d: AppDeps): Router {
+  const r = Router();
+  r.get('/list', action((ctx) => {
+    const token = typeof ctx.req.query['token'] === 'string' && ctx.req.query['token'] !== '' && ctx.req.query['token'] !== ZERO_GUID ? ctx.req.query['token'] : undefined;
+    return d.repos.removalProblems.list(requirePerson(ctx.session), token);
+  }));
+  r.post('/save', action(async (ctx) => {
+    let body: unknown;
+    try { body = JSON.parse(bodyText(ctx.req)); } catch { throw new HttpError(400, 'The body must be JSON.', {}); }
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'A problem report is required.', {});
+    const o = body as Record<string, unknown>;
+    const edit = {
+      personTokenId: String(o['personTokenId'] ?? ''), orderId: String(o['orderId'] ?? ''), fnSku: String(o['fnSku'] ?? ''), problemType: String(o['problemType'] ?? ''),
+      units: o['units'] as number | string | null, receivedDate: (o['receivedDate'] as string | null | undefined) ?? null, note: (o['note'] as string | null | undefined) ?? null,
+    };
+    return { saved: await asBadRequest(() => d.repos.removalProblems.save(requirePerson(ctx.session), edit)) };
+  }));
+  return r;
+}
+
 /** A RangeError from the product-cost repository (a bad cost, someone else's account) is the caller's mistake: 400 with its message. */
 async function asBadRequest<T>(f: () => Promise<T>): Promise<T> {
   try { return await f(); } catch (e) {

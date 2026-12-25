@@ -215,3 +215,85 @@ describe.skipIf(!TEST_MYSQL_URL)('BackendOtherClaims detectors (real MySQL)', ()
     expect(rows.map((r) => [r.o, r.e, r.u])).toEqual([['r-old', '2026-01-10', '2026-03-26']]);
   });
 });
+
+describe.skipIf(!TEST_MYSQL_URL)('removal orders that came back damaged or wrongly graded (real MySQL)', () => {
+  let k: Kit;
+  beforeAll(async () => { k = await createKit(); });
+  afterAll(async () => { await k?.t.drop(); });
+  beforeEach(() => k.reset());
+
+  const Q = U(2), TOK_AU = U(11), TOKQ = U(12);
+  const raw = async (sql: string, args: unknown[] = []) => ((await k.t.pool.query(sql, args)) as any)[0] as any[];
+  const hdr = ['request-date', 'order-id', 'order-type', 'order-status', 'last-updated-date', 'sku', 'fnsku', 'disposition', 'requested-quantity', 'cancelled-quantity', 'disposed-quantity', 'shipped-quantity', 'in-process-quantity', 'removal-fee', 'currency'];
+  const us = newPersonTokens({ id: TOK, personId: P, region: 'USA', sellerName: 'US shop', isActive: true });
+  const au = newPersonTokens({ id: TOK_AU, personId: P, region: 'AUS', sellerName: 'AU shop', isActive: true });
+  const seed = async () => {
+    await k.repos.personTokens.insertRange([us, au, newPersonTokens({ id: TOKQ, personId: Q, region: 'USA', isActive: true })], P);
+    await raw('INSERT INTO ProductCosts (Id, PersonId, PersonTokenId, Region, SKU, FnSKU, ASIN, Cost, Currency, CreatedOn, ModifiedOn) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())',
+      [uid(), P, TOK.toLowerCase(), 'USA', 'sku-a', 'FN1', null, 8, 'USD']);
+    await k.repos.removalOrders.storeTabbedData(tsv(hdr,
+      ['2026-01-10T00:00:00+00:00', 'r-1', 'Return', 'Completed', '2026-01-20T00:00:00+00:00', 'sku-a', 'FN1', 'Sellable', '3', '0', '0', '3', '0', '1', 'USD'],
+      ['2026-01-10T00:00:00+00:00', 'r-1', 'Return', 'Completed', '2026-01-20T00:00:00+00:00', 'sku-a', 'FN1', 'Unsellable', '1', '0', '0', '1', '0', '1', 'USD'],
+      ['2026-01-10T00:00:00+00:00', 'd-1', 'Disposal', 'Completed', '2026-01-20T00:00:00+00:00', 'sku-a', 'FN1', 'Sellable', '2', '0', '2', '0', '0', '1', 'USD'], // never reaches the seller
+    ), us);
+    await k.repos.removalOrders.storeTabbedData(tsv(hdr,
+      ['2026-01-05T00:00:00+00:00', 'a-1', 'Return', 'Completed', '2026-01-15T00:00:00+00:00', 'sku-z', 'FNZ', 'Sellable', '2', '0', '0', '2', '0', '1', 'AUD'],
+    ), au);
+  };
+  const claims = () => raw(`SELECT ClaimType t, OrderId o, Units u, UnitValue v, ExpectedAmount x, ValuationBasis b, ClaimStatus s,
+    DATE_FORMAT(EventDate, '%Y-%m-%d') e, DATE_FORMAT(ClaimableUntil, '%Y-%m-%d') until FROM BackendOtherClaims WHERE IsActive = 1 ORDER BY OrderId, ClaimType`);
+  const report = (over: Record<string, unknown>) => ({ personTokenId: TOK, orderId: 'r-1', fnSku: 'FN1', problemType: 'damaged', units: 1, ...over });
+
+  it('lists the orders shipped back to the seller (every disposition together), never a disposal or another person\'s', async () => {
+    await seed();
+    const rows = await k.repos.removalProblems.list(P);
+    expect(rows.map((r) => [r.sellerName, r.orderId, r.fnSku, r.shipped, r.requestDate, r.lastUpdatedDate, r.problems])).toEqual([
+      ['US shop', 'r-1', 'FN1', 4, '2026-01-10', '2026-01-20', []],
+      ['AU shop', 'a-1', 'FNZ', 2, '2026-01-05', '2026-01-15', []],
+    ]);
+    expect(await k.repos.removalProblems.list(Q)).toEqual([]);
+  });
+
+  it('a report becomes a claim at the seller\'s cost: damaged counts 60 days from the day received (US), the day defaults to the last update', async () => {
+    await seed(); // today is 4 Mar 2026
+    await k.repos.removalProblems.save(P, report({ units: 2, receivedDate: '2026-01-25', note: 'box crushed' }));
+    await k.repos.removalProblems.save(P, report({ problemType: 'grading', units: 1 }));
+    expect(await claims()).toEqual([
+      { t: 'removal_damaged', o: 'r-1', u: 2, v: 8, x: 16, b: 'cost', s: 'open', e: '2026-01-25', until: '2026-03-26' },
+      { t: 'removal_grading', o: 'r-1', u: 1, v: 8, x: 8, b: 'cost', s: 'open', e: '2026-01-20', until: '2026-03-21' },
+    ]);
+    const listed = (await k.repos.removalProblems.list(P, TOK))[0]!;
+    expect(listed.problems).toEqual([
+      { problemType: 'damaged', units: 2, receivedDate: '2026-01-25', note: 'box crushed' },
+      { problemType: 'grading', units: 1, receivedDate: '2026-01-20', note: '' },
+    ]);
+    expect((await raw(`SELECT Details d FROM BackendOtherClaims WHERE ClaimType = 'removal_damaged'`))[0].d).toBe("arrived damaged: 2 of 4 shipped, received 2026-01-25; seller's note: box crushed");
+    // units 0 removes the report and its claim
+    await k.repos.removalProblems.save(P, report({ units: 0 }));
+    expect((await claims()).map((c) => c.t)).toEqual(['removal_grading']);
+  });
+
+  it('Australia: 120 days; grading counts from the removal date (the order\'s request date)', async () => {
+    await seed();
+    await k.repos.removalProblems.save(P, report({ personTokenId: TOK_AU, orderId: 'a-1', fnSku: 'FNZ', problemType: 'grading', units: 2, receivedDate: '2026-02-01' }));
+    await k.repos.removalProblems.save(P, report({ personTokenId: TOK_AU, orderId: 'a-1', fnSku: 'FNZ', problemType: 'damaged', units: 1, receivedDate: '2026-02-01' }));
+    expect((await claims()).map((c) => [c.t, c.e, c.until, c.b])).toEqual([
+      ['removal_damaged', '2026-02-01', '2026-06-01', 'amazon_estimate'],
+      ['removal_grading', '2026-01-05', '2026-05-05', 'amazon_estimate'],
+    ]);
+  });
+
+  it('refuses: another person\'s account, an order not on the account, a disposal order, more units than shipped, an unknown problem, a bad or future date', async () => {
+    await seed();
+    const refused = (over: Record<string, unknown>) => expect(k.repos.removalProblems.save(P, report(over))).rejects.toThrow(RangeError);
+    await refused({ personTokenId: TOKQ });
+    await refused({ orderId: 'nope' });
+    await refused({ orderId: 'd-1' });
+    await refused({ units: 5 });
+    await refused({ units: 1.5 });
+    await refused({ problemType: 'lost' });
+    await refused({ receivedDate: '25/01/2026' });
+    await refused({ receivedDate: '2026-04-01' });
+    expect(await raw('SELECT * FROM RemovalProblems')).toEqual([]);
+  });
+});

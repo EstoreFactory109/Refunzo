@@ -211,6 +211,33 @@ export class BackendOtherClaimsRepository extends CommonRepository<BackendOtherC
     return this.apply(token, 'removals', found, () => true);
   }
 
+  /**
+   * Removal order units the seller reported as arrived damaged or wrongly graded (RemovalProblems, the Shipments page): one claim per order,
+   * FNSKU and problem, valued like a missing removal unit (the seller's cost, in Australia estimated proceeds; Amazon's estimate without one).
+   * The claim's day: the day received for damaged units everywhere and for grading in the US (Removal claims G9ZB3H4DP4H72U6R, "60 days after
+   * delivery"); the removal date (the order's request date) for grading in Australia (spec AU-5).
+   */
+  async detectRemovalProblems(token: PersonTokens) {
+    const costs = await this.repos.productCosts.costIndex(token.id, token.region);
+    const day = (s: string | null) => (s === null ? null : new Date(`${s}T00:00:00Z`));
+    const found = { removal_damaged: [] as FoundClaim[], removal_grading: [] as FoundClaim[] };
+    for (const p of await this.repos.removalProblems.forToken(token.id)) {
+      const type = p.problemType === 'damaged' ? 'removal_damaged' : 'removal_grading';
+      const cost = costs.find(null, p.fnSku, p.sku);
+      const auGrading = type === 'removal_grading' && (token.region ?? '').toUpperCase() === 'AUS';
+      found[type].push({
+        claimKey: `${p.orderId}|${p.fnSku}`, sku: p.sku, fnSKU: p.fnSku, asin: '', orderId: p.orderId, units: p.units,
+        unitValue: capUnitValue(cost, token.region), basis: cost === null ? 'amazon_estimate' : costs.kind === 'proceeds' ? 'proceeds' : 'cost', currency: p.currency || null,
+        eventDate: auGrading ? day(p.requestDate) ?? day(p.receivedDate) : day(p.receivedDate) ?? day(p.requestDate),
+        details: `${p.problemType === 'damaged' ? 'arrived damaged' : 'graded wrong'}: ${p.units} of ${p.shipped} shipped, received ${p.receivedDate ?? 'date not given'}`
+          + (p.note ? `; seller's note: ${p.note}` : ''),
+      });
+    }
+    const a = await this.apply(token, 'removal_damaged', found.removal_damaged, () => true);
+    const b = await this.apply(token, 'removal_grading', found.removal_grading, () => true);
+    return { inserted: a.inserted + b.inserted, updated: a.updated + b.updated, removed: a.removed + b.removed };
+  }
+
   /** Storage fees (monthly storage fee report) charged on Amazon's measurements where the seller's are smaller. */
   async storeStorageFees(text: string, token: PersonTokens) {
     const lines = parseStorageFees(text);

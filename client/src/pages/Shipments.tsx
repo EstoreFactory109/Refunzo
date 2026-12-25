@@ -24,6 +24,8 @@ import type {
   AllShipmentDetailViewModel, AllShipmentGridViewModel, PersonTokenViewModel, ShipmentAdjustRequestViewModel, ShipmentUploadViewModel, ShipmentUploadViewViewModel,
 } from '../types/wire';
 import { readAsBase64 } from './shipments/files';
+import { RemovalOrders } from './shipments/RemovalOrders';
+import { SegmentedTabs, TabPanel } from '../ui/SegmentedTabs';
 
 const ZERO = '00000000-0000-0000-0000-000000000000';
 /** Separator for columns whose filter matches several fields (`a.Contains(x) || b.Contains(x)`): a user cannot type it, so a match never spans two fields. */
@@ -56,6 +58,7 @@ export default function Shipments() {
   const [uploadShipmentId, setUploadShipmentId] = useState('');
   const [uploadAllShipmentId, setUploadAllShipmentId] = useState(ZERO);
   const [documentType, setDocumentType] = useState(1);
+  const [tab, setTab] = useState<'inbound' | 'removals'>('inbound');
 
   const [error, setError] = useState('');
   const [adjustError, setAdjustError] = useState('');
@@ -304,11 +307,18 @@ export default function Shipments() {
   return (
     <>
       <PageHeader title="All Shipments (CLOSED)" subtitle="Last 12 months" />
-      <ErrorBanner message={error || grid.error} />
-      <TopProgress active={grid.loading} />
-      <DataGrid columns={columns} data={grid.rows} rowKey={(r) => r.allShipmentId} rowTone={(r) => highlightTone(r.highlightColor)}
-        toolbar={<><SharedDateRangeField undated /><TokenSelect tokens={personTokens} value={currentToken} onChange={setCurrentToken} loading={grid.loading && personTokens.length === 0} /></>}
-        loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
+      <SegmentedTabs idPrefix="shipments" ariaLabel="Shipments sections" value={tab} onChange={(k) => setTab(k as 'inbound' | 'removals')}
+        tabs={[{ key: 'inbound', label: 'Inbound shipments' }, { key: 'removals', label: 'Removal orders' }]} />
+      <TabPanel idPrefix="shipments" tab="inbound" value={tab} keepMounted>
+        <ErrorBanner message={error || grid.error} />
+        <TopProgress active={grid.loading} />
+        <DataGrid columns={columns} data={grid.rows} rowKey={(r) => r.allShipmentId} rowTone={(r) => highlightTone(r.highlightColor)}
+          toolbar={<><SharedDateRangeField undated /><TokenSelect tokens={personTokens} value={currentToken} onChange={setCurrentToken} loading={grid.loading && personTokens.length === 0} /></>}
+          loading={grid.loading && grid.data === null} server={{ total: grid.total, page: grid.page, onQuery: grid.onQuery }} />
+      </TabPanel>
+      <TabPanel idPrefix="shipments" tab="removals" value={tab}>
+        <RemovalOrders personTokens={personTokens} />
+      </TabPanel>
 
       <Modal open={modalOpen} size="xl" title="Adjust shipment" onClose={() => void close()}>
         <TopProgress active={isLoadingAdjust} />

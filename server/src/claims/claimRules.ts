@@ -71,6 +71,9 @@ const US: RuleSet = {
   removals: { fromDays: 15, untilDays: 75, status: 'confirmed', source: 'Removal claims, G9ZB3H4DP4H72U6R (15 days after last movement, 75 days from shipment creation)' },
   // GGL7U4JFSDXUTQAJ's 90 days covers FBA fees and says it "does not apply to other fee reimbursements": nothing on Amazon's pages names storage
   storage: { fromDays: 0, untilDays: 90, status: 'open', source: 'no storage-specific deadline on Amazon\'s pages: the 90 days of the FBA fee policy (GGL7U4JFSDXUTQAJ)' },
+  // units the seller reports as arrived damaged or wrongly graded (RemovalProblems): the day is the day received (spec US-10)
+  removal_damaged: { fromDays: 0, untilDays: 60, status: 'confirmed', source: 'Removal claims, G9ZB3H4DP4H72U6R: damaged units, within 60 days after delivery' },
+  removal_grading: { fromDays: 0, untilDays: 60, status: 'confirmed', source: 'Removal claims, G9ZB3H4DP4H72U6R: grading errors, within 60 days after delivery' },
 };
 
 const AU_NOTICE = 'Amazon.com.au claim windows announcement (effective 15 Oct 2025)';
@@ -88,11 +91,14 @@ const AU: RuleSet = {
   returns: { fromDays: 45, untilDays: 105, status: 'confirmed', source: `${AU_NOTICE} and the AU policy page: 45-105 days after the refund or replacement` },
   removals: { fromDays: 15, untilDays: 135, status: 'confirmed', source: `${AU_NOTICE}: removal lost, 15-135 days from shipment creation` },
   storage: { fromDays: 0, untilDays: 90, status: 'open', source: 'no storage-specific deadline on Amazon\'s AU pages: the 90 days of the fee policy (GGL7U4JFSDXUTQAJ)' },
+  // spec AU-4 / AU-5: damaged counts from the delivery (day received), grading from the removal date (the order's request date)
+  removal_damaged: { fromDays: 0, untilDays: 120, status: 'confirmed', source: `${AU_NOTICE}: removal damaged, 0-120 days from delivery` },
+  removal_grading: { fromDays: 0, untilDays: 120, status: 'confirmed', source: `${AU_NOTICE}: removal grading, 0-120 days from the removal date` },
 };
 
 /** The marketplaces with their own rules (Region as stored on the rows). */
 export const RULE_SETS: Record<'USA' | 'AUS', RuleSet> = { USA: US, AUS: AU };
-const OTHER_TYPES: OtherClaimType[] = ['returns', 'removals', 'storage'];
+const OTHER_TYPES: OtherClaimType[] = ['returns', 'removals', 'storage', 'removal_damaged', 'removal_grading'];
 export const OTHER_CLAIM_TYPES = OTHER_TYPES;
 
 const setOf = (region: string | null | undefined): { set: RuleSet; own: boolean; key: string } => {

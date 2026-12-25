@@ -664,7 +664,7 @@ export function newBackendShipments(init: Partial<BackendShipments> = {}): Backe
 }
 
 /** New claim types (table BackendOtherClaims, migration 020). */
-export type OtherClaimType = 'returns' | 'removals' | 'storage';
+export type OtherClaimType = 'returns' | 'removals' | 'storage' | 'removal_damaged' | 'removal_grading';
 export interface BackendOtherClaims {
   id: string;
   personId: string;
