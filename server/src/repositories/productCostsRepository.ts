@@ -5,7 +5,7 @@ import { doubleToString, roundAwayFromZero } from '../common/dotnetMath.js';
 import { listAt } from '../common/dotnetString.js';
 import { dbNum, rawRows, type RepoDeps } from './support.js';
 import { NEW_LINE, splitLines } from './importSupport.js';
-import { parseCsvLine } from './feeProtectorRepository.js';
+import { hazmatKey, parseCsvLine } from './feeProtectorRepository.js';
 import type { Repositories } from './index.js';
 import type { CostKind } from '../claims/valuation.js';
 
@@ -20,10 +20,15 @@ export interface ProductCostRow {
   title: string;
   cost: number | null;
   currency: string;
+  /** dangerous goods (hazmat): null = not set */
+  isHazmat: boolean | null;
 }
 
-/** A cost the page or the CSV sends: one product, identified by its connection and SKU. A null or blank cost removes the cost. */
-export interface ProductCostEdit { personTokenId: string; sku: string; cost: number | null }
+/**
+ * A cost the page or the CSV sends: one product, identified by its connection and SKU. A null or blank cost removes the cost.
+ * `isHazmat` left out keeps the product's hazmat flag; true / false / null sets it.
+ */
+export interface ProductCostEdit { personTokenId: string; sku: string; cost: number | null; isHazmat?: boolean | null }
 
 /**
  * The value of a unit, found by the identifiers a claim row has: the seller's sourcing cost, or for Australia Amazon's estimated proceeds
@@ -36,7 +41,7 @@ export const EMPTY_COSTS: CostIndex = { kind: 'cost', region: null, find: () => 
 /** Marketplaces whose pre-order losses Amazon pays at estimated proceeds (sale price minus referral and fulfilment fees), not at cost. */
 export const PROCEEDS_REGIONS: ReadonlySet<string> = new Set(['AUS']);
 
-const HEADER = 'Region,SKU,FnSKU,ASIN,Title,Cost,Currency';
+const HEADER = 'Region,SKU,FnSKU,ASIN,Title,Cost,Currency,Hazmat';
 
 /** A typed cost: a finite number of at least 0, or null for blank. Anything else is refused with a message. */
 export function parseCost(raw: unknown): number | null {
@@ -50,6 +55,17 @@ export function parseCost(raw: unknown): number | null {
   const n = Number(t);
   if (!Number.isFinite(n) || n < 0) throw new RangeError(`"${String(raw)}" is not a cost: use a number of 0 or more.`);
   return roundAwayFromZero(n, 4);
+}
+
+/** A typed hazmat cell: yes / no (also true / false, 1 / 0, y / n), blank = not set. Anything else is refused with a message. */
+export function parseHazmat(raw: unknown): boolean | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'boolean') return raw;
+  const t = String(raw).trim().toLowerCase();
+  if (t === '') return null;
+  if (['yes', 'y', 'true', '1'].includes(t)) return true;
+  if (['no', 'n', 'false', '0'].includes(t)) return false;
+  throw new RangeError(`"${String(raw)}" is not a hazmat answer: use yes, no or leave it blank.`);
 }
 
 function csvCell(v: string): string {
@@ -72,7 +88,7 @@ export class ProductCostsRepository {
     if (tokens.length === 0) return [];
     const ids = sql.join(tokens.map((t) => sql`${t.id.toLowerCase()}`), sql`, `);
     const rows = await rawRows<Record<string, unknown>>(this.deps.db, sql`
-      SELECT g.PersonTokenId, g.SKU, g.FnSKU, g.ASIN, c.Cost,
+      SELECT g.PersonTokenId, g.SKU, g.FnSKU, g.ASIN, c.Cost, c.IsHazmat,
              (SELECT MAX(l.ItemName) FROM ListingItems l WHERE l.PersonTokenId = g.PersonTokenId AND l.ASIN = g.ASIN AND l.IsActive = 1) AS Title
       FROM (SELECT PersonTokenId, SKU, MIN(FnSKU) AS FnSKU, MIN(ASIN) AS ASIN FROM BackendShipmentItems
             WHERE PersonTokenId IN (${ids}) AND IsActive = 1 AND SKU <> '' GROUP BY PersonTokenId, SKU) g
@@ -86,6 +102,7 @@ export class ProductCostsRepository {
       return {
         personTokenId: t.id, region: t.region, sellerName: t.sellerName ?? '', sku: String(r.SKU), fnSKU: String(r.FnSKU ?? ''), asin: String(r.ASIN ?? ''),
         title: String(r.Title ?? ''), cost: r.Cost === null || r.Cost === undefined ? null : dbNum(r.Cost), currency,
+        isHazmat: r.IsHazmat === null || r.IsHazmat === undefined ? null : Number(r.IsHazmat) === 1,
       };
     });
   }
@@ -103,28 +120,31 @@ export class ProductCostsRepository {
       const sku = String(e.sku ?? '').trim();
       if (sku === '') continue;
       const cost = parseCost(e.cost);
+      const setHazmat = e.isHazmat !== undefined;
+      const hazmat = setHazmat ? parseHazmat(e.isHazmat) : null;
       const item = (await rawRows<Record<string, unknown>>(this.deps.db, sql`
         SELECT MIN(FnSKU) AS FnSKU, MIN(ASIN) AS ASIN FROM BackendShipmentItems WHERE PersonTokenId = ${token.id.toLowerCase()} AND SKU = ${sku} AND IsActive = 1`))[0];
       let currency: string | null = null;
       try { currency = regionToCurrency(token.region); } catch { /* unknown region */ }
       await this.deps.db.execute(sql`
-        INSERT INTO ProductCosts (Id, PersonId, PersonTokenId, Region, SKU, FnSKU, ASIN, Cost, Currency, CreatedOn, ModifiedOn, ModifiedBy)
+        INSERT INTO ProductCosts (Id, PersonId, PersonTokenId, Region, SKU, FnSKU, ASIN, Cost, Currency, IsHazmat, CreatedOn, ModifiedOn, ModifiedBy)
         VALUES (${newGuid()}, ${personId.toLowerCase()}, ${token.id.toLowerCase()}, ${token.region}, ${sku}, ${(item?.FnSKU as string | null) ?? null},
-                ${(item?.ASIN as string | null) ?? null}, ${cost}, ${currency}, ${now}, ${now}, ${personId.toLowerCase()})
+                ${(item?.ASIN as string | null) ?? null}, ${cost}, ${currency}, ${hazmat === null ? null : hazmat ? 1 : 0}, ${now}, ${now}, ${personId.toLowerCase()})
         ON DUPLICATE KEY UPDATE Cost = VALUES(Cost), FnSKU = COALESCE(VALUES(FnSKU), FnSKU), ASIN = COALESCE(VALUES(ASIN), ASIN),
+                                IsHazmat = IF(${setHazmat ? 1 : 0} = 1, VALUES(IsHazmat), IsHazmat),
                                 ModifiedOn = VALUES(ModifiedOn), ModifiedBy = VALUES(ModifiedBy)`);
       saved++;
     }
     return saved;
   }
 
-  /** CSV of every product (Region, SKU, FnSKU, ASIN, Title, Cost, Currency); the seller fills in Cost and uploads it again. */
+  /** CSV of every product (Region, SKU, FnSKU, ASIN, Title, Cost, Currency, Hazmat); the seller fills in Cost (and Hazmat yes / no) and uploads it again. */
   async downloadTemplate(personId: string): Promise<string> {
     const rows = await this.list(personId);
     const lines = [HEADER];
     for (const r of rows) {
       lines.push([csvCell(r.region), csvCell(r.sku), csvCell(r.fnSKU), csvCell(r.asin), csvCell(r.title),
-        r.cost === null ? '' : doubleToString(r.cost), csvCell(r.currency)].join(','));
+        r.cost === null ? '' : doubleToString(r.cost), csvCell(r.currency), r.isHazmat === null ? '' : r.isHazmat ? 'yes' : 'no'].join(','));
     }
     return lines.join(NEW_LINE);
   }
@@ -133,7 +153,7 @@ export class ProductCostsRepository {
   async uploadTemplate(csv: string, personId: string): Promise<number> {
     const lines = splitLines(csv.replace(/^\uFEFF/, ''));
     const headers = parseCsvLine(listAt(lines, 0)).map((h) => h.trim().toLowerCase());
-    const regionIx = headers.indexOf('region'), skuIx = headers.indexOf('sku'), costIx = headers.indexOf('cost');
+    const regionIx = headers.indexOf('region'), skuIx = headers.indexOf('sku'), costIx = headers.indexOf('cost'), hazmatIx = headers.indexOf('hazmat');
     if (skuIx < 0 || costIx < 0) throw new RangeError('The file needs a SKU column and a Cost column (download the template to see the layout).');
     const tokens = await this.repos.personTokens.getTokensForPerson(personId);
     const edits: ProductCostEdit[] = [];
@@ -144,10 +164,21 @@ export class ProductCostsRepository {
       const token = region === '' && tokens.length === 1 ? tokens[0] : tokens.find((t) => t.region.toUpperCase() === region);
       if (!token) throw new RangeError(`Line ${i + 1}: no connected seller account for region "${region}".`);
       let cost: number | null;
-      try { cost = parseCost(cells[costIx]); } catch (e) { throw new RangeError(`Line ${i + 1}: ${(e as Error).message}`); }
-      edits.push({ personTokenId: token.id, sku: (cells[skuIx] ?? '').trim(), cost });
+      let isHazmat: boolean | null | undefined;
+      try {
+        cost = parseCost(cells[costIx]);
+        if (hazmatIx >= 0) isHazmat = parseHazmat(cells[hazmatIx]); // no Hazmat column (an older template): flags stay as they are
+      } catch (e) { throw new RangeError(`Line ${i + 1}: ${(e as Error).message}`); }
+      edits.push({ personTokenId: token.id, sku: (cells[skuIx] ?? '').trim(), cost, ...(isHazmat === undefined ? {} : { isHazmat }) });
     }
     return this.save(personId, edits);
+  }
+
+  /** The products of the person ticked as hazmat, as hazmatKey(connection, SKU) (FeeProtectorRepository prices them at hazmat rates). */
+  async hazmatKeys(personId: string): Promise<Set<string>> {
+    const rows = await rawRows<Record<string, unknown>>(this.deps.db, sql`
+      SELECT PersonTokenId, SKU FROM ProductCosts WHERE PersonId = ${personId.toLowerCase()} AND IsHazmat = 1`);
+    return new Set(rows.map((r) => hazmatKey(String(r.PersonTokenId), String(r.SKU))));
   }
 
   /** The costs of one connection, for valuing its claims: by FnSKU + ASIN first, then SKU, then ASIN alone (the identifiers a claim row has). */

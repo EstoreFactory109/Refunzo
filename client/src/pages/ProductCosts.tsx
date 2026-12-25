@@ -28,6 +28,8 @@ export interface ProductCostRow {
   title: string;
   cost: number | null;
   currency: string;
+  /** dangerous goods: null = not set */
+  isHazmat: boolean | null;
 }
 
 /** A refused request: the server's own reason for a 400 (a bad cost, the CSV line that is wrong), else the usual message. */
@@ -63,6 +65,8 @@ export default function ProductCosts() {
   const [personTokens, setPersonTokens] = useState<PersonTokenViewModel[]>([]);
   /** the costs typed but not saved yet, by product */
   const [typed, setTyped] = useState<Record<string, string>>({});
+  /** the hazmat ticks changed but not saved yet, by product */
+  const [hazmatTyped, setHazmatTyped] = useState<Record<string, boolean>>({});
   const [tab, setTab] = useState<'costs' | 'bulk-upload'>('costs');
   const [uploadMessage, setUploadMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [fileInputKey, setFileInputKey] = useState(0);
@@ -89,19 +93,25 @@ export default function ProductCosts() {
       .catch((e) => setError(errorText(e, 'Loading the seller accounts')));
   }, [gate]);
 
-  const changed = rows.filter((r) => typed[keyOf(r)] !== undefined && typed[keyOf(r)] !== asText(r.cost));
-  const invalid = changed.filter((r) => { const t = typed[keyOf(r)]!.trim(); return t !== '' && !(Number.isFinite(Number(t)) && Number(t) >= 0); });
+  const costChanged = (r: ProductCostRow) => typed[keyOf(r)] !== undefined && typed[keyOf(r)] !== asText(r.cost);
+  const hazmatChanged = (r: ProductCostRow) => hazmatTyped[keyOf(r)] !== undefined && hazmatTyped[keyOf(r)] !== (r.isHazmat === true);
+  const changed = rows.filter((r) => costChanged(r) || hazmatChanged(r));
+  const costText = (r: ProductCostRow) => (typed[keyOf(r)] ?? asText(r.cost)).trim();
+  const invalid = changed.filter((r) => { const t = costText(r); return t !== '' && !(Number.isFinite(Number(t)) && Number(t) >= 0); });
 
   const onSave = async () => {
     setError(''); setSaved('');
     if (invalid.length > 0) { setError(`A cost must be a number of 0 or more (${invalid[0]!.sku}).`); return; }
     setBusy(true);
     try {
-      const body = changed.map((r) => { const t = typed[keyOf(r)]!.trim(); return { personTokenId: r.personTokenId, sku: r.sku, cost: t === '' ? null : Number(t) }; });
+      const body = changed.map((r) => {
+        const t = costText(r);
+        return { personTokenId: r.personTokenId, sku: r.sku, cost: t === '' ? null : Number(t), ...(hazmatChanged(r) ? { isHazmat: hazmatTyped[keyOf(r)] } : {}) };
+      });
       const res = await api.send('POST', 'costs/save', body);
       if (!res.ok) { setError(refusal(res, 'Saving the costs')); return; }
-      setTyped({});
-      if (await load()) setSaved(`${body.length} cost${body.length === 1 ? '' : 's'} saved. Claims are valued at them from the next daily update.`);
+      setTyped({}); setHazmatTyped({});
+      if (await load()) setSaved(`${body.length} product${body.length === 1 ? '' : 's'} saved. Claims are valued at them from the next daily update.`);
     } catch (e) {
       setError(errorText(e, 'Saving the costs'));
     } finally {
@@ -151,6 +161,13 @@ export default function ProductCosts() {
         </span>
       ),
     },
+    {
+      key: 'isHazmat', caption: 'Hazmat', value: (r) => (r.isHazmat ? 'yes' : ''), searchable: false, cellClass: 'grid-cell-class', headerClass: 'grid-cell-class',
+      render: (r) => (
+        <input type="checkbox" className="form-check-input" aria-label={`${r.sku} is hazmat (dangerous goods)`}
+          checked={hazmatTyped[keyOf(r)] ?? r.isHazmat === true} onChange={(e) => setHazmatTyped((t) => ({ ...t, [keyOf(r)]: e.target.checked }))} />
+      ),
+    },
   ];
 
   if (!gate) return <LogOff />;
@@ -169,6 +186,7 @@ export default function ProductCosts() {
           <b> sourcing cost</b> (what the unit cost you, without shipping, handling or customs), not the sale price. Enter it for each product so
           your claims show the right amount. It is the same number as Amazon&apos;s <b>Manage Your Sourcing Cost</b> page in Seller Central.
           {rows.length > 0 && <> You have entered a cost for <b>{withCost}</b> of <b>{rows.length}</b> products.</>}
+          {' '}Tick <b>Hazmat</b> for dangerous goods: Amazon charges them higher fulfillment fees, and fee overcharge claims use those rates.
         </Notice>
         {rows.some((r) => r.region === 'AUS') && (
           <Notice tone="info" static className="mb-2">

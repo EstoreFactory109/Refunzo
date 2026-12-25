@@ -206,3 +206,29 @@ describe('US oversize handling fees (Seller Central GGCGMQHGX95C5CB8 and G7BWWPF
     expect(fulfillmentFee(us({ day, longest: 100, median: 10, shortest: 10, weight: 20 }))!.handlingFee).toBeUndefined();
   });
 });
+
+describe('US hazmat (dangerous goods) rates, standard size (Seller Central GABBX6GZPA8MSZGW, read 24 Dec 2026)', () => {
+  it('small and large standard hazmat rows as Amazon\'s page gives them; bulky hazmat items keep the regular rates', () => {
+    const small = us({ longest: 12, median: 9, shortest: 0.5, weight: 5, weightUnits: 'ounces', hazmat: true });
+    expect(fulfillmentFee(small)).toMatchObject({ tier: 'Small standard', fee: 4.37 }); // 4+ to 6 oz, $10-$50
+    expect(fulfillmentFee({ ...small, day: '2027-01-20' })!.fee).toBe(Math.round(4.75 * 1.035 * 100) / 100);
+    // 1.52 lb large standard (6 x 6 x 4 in, dim weight 1.04 lb), $10-$50: hazmat 6.17 against 5.57 regular
+    const large = us({ longest: 6, median: 6, shortest: 4, weight: 1.52, hazmat: true });
+    expect(fulfillmentFee(large)!.fee).toBe(6.17);
+    expect(fulfillmentFee({ ...large, hazmat: false })!.fee).toBe(5.57);
+    // 5 lb: 7.43 + 8 x 0.08
+    expect(fulfillmentFee(us({ longest: 6, median: 6, shortest: 4, weight: 5, hazmat: true }))!.fee).toBe(Math.round((7.43 + 8 * 0.08) * 100) / 100);
+    const bulky = us({ longest: 30, median: 20, shortest: 10, weight: 10 });
+    expect(fulfillmentFee({ ...bulky, hazmat: true })!.fee).toBe(fulfillmentFee(bulky)!.fee);
+  });
+
+  it('a hazmat product\'s claim prices both measurements at hazmat rates', () => {
+    const fp = (over: Partial<FeeProtector>): FeeProtector => newFeeProtector({ id: 'x', personId: 'p', region: 'USA', personTokenId: 't', sku: 's', fnSKU: 'f', asin: 'a',
+      highlightColor: 0, feeProtectorType: 'Amazon', longest: 6, median: 6, shortest: 4, dimensionUnits: 'inches', weight: 2.9, weightUnits: 'pounds',
+      salesPrice: 25, fulfillmentFee: 7.13, isActive: true, ...over });
+    const amazon = fp({}), mine = fp({ feeProtectorType: 'Actual', weight: 1.9 });
+    // charged 7.13 (hazmat 2.75-3 lb). Hazmat rows: 7.13 - 6.31 (1.75-2 lb) = 0.82 over; regular rows would say 6.67 - 5.82 = 0.85
+    expect(correctFulfillmentFee(mine, amazon, 'USA', '2026-03-01', true)).toBe(6.31);
+    expect(correctFulfillmentFee(mine, amazon, 'USA', '2026-03-01', false)).toBe(6.28);
+  });
+});

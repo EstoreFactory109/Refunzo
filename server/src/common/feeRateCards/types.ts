@@ -51,8 +51,9 @@ export interface UsCard {
   surcharge: { from: string; rate: number } | null;
   /** product groups (Amazon's fees report) that pay the $10-$50 rate even under $10 (the Low-Price FBA exceptions) */
   lowPriceExcluded?: RegExp;
-  smallStandard: { nonApparel: Array<Band<UsFees>>; apparel: Array<Band<UsFees>> };
-  largeStandard: { nonApparel: Array<Band<UsFees>>; apparel: Array<Band<UsFees>>; over3: { nonApparel: Rate<UsFees>; apparel: Rate<UsFees> } };
+  /** `hazmat`: dangerous goods, standard size only (Seller Central GABBX6GZPA8MSZGW, read 24 Dec 2026); bulky and larger hazmat items use the regular rows */
+  smallStandard: { nonApparel: Array<Band<UsFees>>; apparel: Array<Band<UsFees>>; hazmat?: Array<Band<UsFees>> };
+  largeStandard: { nonApparel: Array<Band<UsFees>>; apparel: Array<Band<UsFees>>; hazmat?: Array<Band<UsFees>>; over3: { nonApparel: Rate<UsFees>; apparel: Rate<UsFees>; hazmat?: Rate<UsFees> } };
   /** bulky / extra-large / oversize tiers, tried in order; items heavier than `heavyAbove` lb (unit weight) take `heavy` */
   oversize: UsOversizeTier[];
   heavyAbove: number;

@@ -32,6 +32,7 @@ export async function createTestDb(): Promise<TestDb> {
     await admin.query(readFileSync('sql/migrations/019_fee_protector_fulfillment_fee.sql', 'utf8')); // fulfillment-only fee, price, product group
     await admin.query(readFileSync('sql/migrations/020_other_claims.sql', 'utf8')); // returns / removals / storage claims, return events
     await admin.query(readFileSync('sql/migrations/021_fee_credits.sql', 'utf8')); // fee claim net of Amazon's re-measurement credits
+    await admin.query(readFileSync('sql/migrations/022_removal_problems_eligible_hazmat.sql', 'utf8')); // removal problems, eligible tick, hazmat flag
   } finally {
     await admin.end();
   }

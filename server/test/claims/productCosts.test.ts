@@ -82,10 +82,15 @@ describe.skipIf(!TEST_MYSQL_URL)('Product costs (real MySQL)', () => {
   it('the CSV template round-trips: download, fill in Cost, upload (Region picks the connection); a bad line names its line number', async () => {
     await seed();
     const csv = await k.repos.productCosts.downloadTemplate(P);
-    expect(csv.split('\r\n')).toEqual(['Region,SKU,FnSKU,ASIN,Title,Cost,Currency', 'USA,sku-1,FN1,A1,Blue mug,,USD', 'AUS,sku-1,FNAU,A1,,,AUD', 'USA,sku-2,FN2,A2,,,USD']);
-    const filled = csv.replace('USA,sku-1,FN1,A1,Blue mug,,USD', 'USA,sku-1,FN1,A1,"Blue mug",7.5,USD').replace('AUS,sku-1,FNAU,A1,,,AUD', 'AUS,sku-1,FNAU,A1,,"1,200",AUD');
+    expect(csv.split('\r\n')).toEqual(['Region,SKU,FnSKU,ASIN,Title,Cost,Currency,Hazmat', 'USA,sku-1,FN1,A1,Blue mug,,USD,', 'AUS,sku-1,FNAU,A1,,,AUD,', 'USA,sku-2,FN2,A2,,,USD,']);
+    const filled = csv.replace('USA,sku-1,FN1,A1,Blue mug,,USD,', 'USA,sku-1,FN1,A1,"Blue mug",7.5,USD,yes').replace('AUS,sku-1,FNAU,A1,,,AUD,', 'AUS,sku-1,FNAU,A1,,"1,200",AUD,no');
     expect(await k.repos.productCosts.uploadTemplate(filled, P)).toBe(3);
-    expect((await k.repos.productCosts.list(P)).map((r) => `${r.region} ${r.sku} ${r.cost}`)).toEqual(['USA sku-1 7.5', 'AUS sku-1 1200', 'USA sku-2 null']);
+    expect((await k.repos.productCosts.list(P)).map((r) => `${r.region} ${r.sku} ${r.cost} ${r.isHazmat}`)).toEqual(['USA sku-1 7.5 true', 'AUS sku-1 1200 false', 'USA sku-2 null null']);
+    // an older template without a Hazmat column keeps the flags
+    expect(await k.repos.productCosts.uploadTemplate('Region,SKU,Cost\r\nUSA,sku-1,8', P)).toBe(1);
+    expect((await k.repos.productCosts.list(P))[0]).toMatchObject({ cost: 8, isHazmat: true });
+    expect([...await k.repos.productCosts.hazmatKeys(P)]).toEqual([`${TOK.toLowerCase()}\tsku-1`]);
+    await expect(k.repos.productCosts.uploadTemplate('Region,SKU,Cost,Hazmat\r\nUSA,sku-1,1,maybe', P)).rejects.toThrow('Line 2');
     await expect(k.repos.productCosts.uploadTemplate('Region,SKU,Cost\r\nUSA,sku-1,lots', P)).rejects.toThrow('Line 2');
     await expect(k.repos.productCosts.uploadTemplate('Region,SKU,Cost\r\nDEU,sku-1,1', P)).rejects.toThrow('region "DEU"');
     await expect(k.repos.productCosts.uploadTemplate('Region,Price\r\nUSA,1', P)).rejects.toThrow('SKU column and a Cost column');
@@ -101,6 +106,18 @@ describe.skipIf(!TEST_MYSQL_URL)('Product costs (real MySQL)', () => {
     expect(us.find('A2', 'FN2', 'sku-2')).toBeNull();
     expect((await k.repos.productCosts.costIndex(TOK_AU)).find('A1', 'FNAU')).toBe(9);
     expect((await k.repos.productCosts.costIndex(TOK, 'USA')).kind).toBe('cost');
+  });
+
+  it('a product ticked hazmat is priced at hazmat rates when Fee Protector rows are priced again', async () => {
+    await seed();
+    const fp = (over: Partial<FeeProtector>) => newFeeProtector({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, sku: 'sku-1', fnSKU: 'FN1', asin: 'A1',
+      highlightColor: 0, feeProtectorType: 'Amazon', longest: 6, median: 6, shortest: 4, dimensionUnits: 'inches', weight: 2.9, weightUnits: 'pounds',
+      salesPrice: 25, fulfillmentFee: 7.13, unitsSold: 10, isActive: true, ...over });
+    await k.repos.feeProtector.insertRange([fp({}), fp({ feeProtectorType: 'Actual', weight: 1.9 })], P);
+    const actualFee = async () => (await k.repos.feeProtector.refreshActualFees(P)).find((r) => r.feeProtectorType === 'Actual')!.fees;
+    expect(await actualFee()).toBe(6.28);
+    await k.repos.productCosts.save(P, [{ personTokenId: TOK, sku: 'sku-1', cost: null, isHazmat: true }]);
+    expect(await actualFee()).toBe(6.31);
   });
 
   it('Australia: the index holds Amazon\'s estimated proceeds (sale price minus estimated fees, fee report rows), never the cost entered', async () => {

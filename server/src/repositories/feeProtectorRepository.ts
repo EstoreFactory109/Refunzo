@@ -28,13 +28,13 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
  * Amazon row imported before migration 019) the rate card price itself is used. null when the item cannot be priced.
  * Replaces the 2022 CalculateFees ladder (QUIRKS #58).
  */
-export function correctFulfillmentFee(target: FeeProtector, amazon: FeeProtector | undefined, region: string | null, day: string): number | null {
+export function correctFulfillmentFee(target: FeeProtector, amazon: FeeProtector | undefined, region: string | null, day: string, hazmat = false): number | null {
   const price = amazon?.salesPrice ?? null, productGroup = amazon?.productGroup ?? null;
   const apparel = target.category === 'Apparel';
   // the seller's numbers are in the Amazon row's units (the upload and edit forms show Amazon's units)
   const dimensionUnits = amazon?.dimensionUnits || target.dimensionUnits || null, weightUnits = amazon?.weightUnits || target.weightUnits || null;
   const priced = (r: FeeProtector) => fulfillmentFee({
-    region: region ?? '', longest: r.longest, median: r.median, shortest: r.shortest, dimensionUnits, weight: r.weight, weightUnits, price, apparel, productGroup, day,
+    region: region ?? '', longest: r.longest, median: r.median, shortest: r.shortest, dimensionUnits, weight: r.weight, weightUnits, price, apparel, productGroup, day, hazmat,
   });
   const own = priced(target);
   if (!own) return null;
@@ -50,6 +50,12 @@ export function moneyLostOf(amazon: FeeProtector | undefined, correctFee: number
   if (charged === null || correctFee === null) return 0;
   return round2(Math.max(0, charged - correctFee) * (amazon?.unitsSold ?? 0));
 }
+
+const NO_HAZMAT: ReadonlySet<string> = new Set();
+/** A product's key in the hazmat set: connection + SKU. */
+export const hazmatKey = (personTokenId: string, sku: string): string => `${personTokenId.toLowerCase()}\t${sku}`;
+const isHazmat = (set: ReadonlySet<string>, personTokenId: string | null | undefined, sku: string | null | undefined): boolean =>
+  !!personTokenId && !!sku && set.has(hazmatKey(personTokenId, sku));
 
 const categoryOf = (c: string | null) => (c === 'Apparel' ? 'Apparel' : 'Other');
 
@@ -314,6 +320,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
    */
   async uploadFeeProtectorTemplate(csvFile: string, personId: string): Promise<void> {
     const lines = splitLines(csvFile);
+    const hz = await this.repos.productCosts.hazmatKeys(personId);
     const headers = parseCsvLine(listAt(lines, 0)).filter((h) => h !== '');
     const fnSkuIndex = headers.indexOf('FnSKU');
     const asinIndex = headers.indexOf('ASIN');
@@ -333,7 +340,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
         longest: convertToDouble(listAt(tabData, longest)), median: convertToDouble(listAt(tabData, median)), shortest: convertToDouble(listAt(tabData, shortest)),
         dimensionUnits: amazon.dimensionUnits, weight: convertToDouble(listAt(tabData, weight)), weightUnits: amazon.weightUnits,
       });
-      this.price(actual, amazon);
+      this.price(actual, amazon, undefined, hz);
       actual.feesCurrency = amazon.feesCurrency;
       actual.unitsSold = amazon.unitsSold;
       return actual;
@@ -358,7 +365,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
           actual.weight = convertToDouble(listAt(tabData, weight));
           actual.category = category >= 0 ? categoryOf(listAt(tabData, category)) : 'Other';
           if (amazon) {
-            this.price(actual, amazon);
+            this.price(actual, amazon, undefined, hz);
           } else {
             actual.fees = 0.0;
             actual.moneyLost = 0.0;
@@ -383,6 +390,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
     const amazon = viewModels.find((a) => a.feeType === AMAZON);
     const actual = viewModels.find((a) => a.feeType === ACTUAL);
     if (amazon && actual) {
+      const hz = await this.repos.productCosts.hazmatKeys(personId);
       const match = (type: string) => this.get(
         (a) => a.isActive === true && a.feeProtectorType === type && guidEq(a.personId, personId) && a.fnSKU === actual.fnSKU && a.asin === actual.asin,
         and(eq(feeProtector.personId, personId.toLowerCase()), eq(feeProtector.feeProtectorType, type), eq(feeProtector.isActive, true)),
@@ -404,7 +412,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
         existing.weight = actual.weight;
         existing.category = categoryOf(amazon.category);
         if (!original) { existing.dimensionUnits = amazon.dimensionUnits ?? existing.dimensionUnits; existing.weightUnits = amazon.weightUnits ?? existing.weightUnits; }
-        this.price(existing, original, amazon.region);
+        this.price(existing, original, amazon.region, hz);
         await this.update(existing, personId);
       } else {
         existing = newFeeProtector({
@@ -413,7 +421,7 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
           asin: amazon.asin ?? '', unitsSold: amazon.unitsSold, feeProtectorType: ACTUAL, category: categoryOf(amazon.category), longest: actual.longest, median: actual.median, shortest: actual.shortest,
           dimensionUnits: amazon.dimensionUnits ?? '', weight: actual.weight, weightUnits: amazon.weightUnits ?? '',
         });
-        this.price(existing, original, amazon.region);
+        this.price(existing, original, amazon.region, hz);
         existing.feesCurrency = amazon.currency ?? '';
         await this.insert(existing, personId);
         changed = true;
@@ -426,9 +434,12 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
     }
   }
 
-  /** Sets the Actual row's correct fulfillment fee and money lost from its Amazon row (rate card of today). */
-  private price(actual: FeeProtector, amazon: FeeProtector | undefined, region: string | null = amazon?.region ?? actual.region): void {
-    actual.fees = correctFulfillmentFee(actual, amazon, region, this.nowFn().toISOString().slice(0, 10));
+  /**
+   * Sets the Actual row's correct fulfillment fee and money lost from its Amazon row (rate card of today). `hazmat` holds the products the
+   * seller ticked as dangerous goods on Product costs (ProductCostsRepository.hazmatKeys): both sides are then priced at hazmat rates.
+   */
+  private price(actual: FeeProtector, amazon: FeeProtector | undefined, region: string | null = amazon?.region ?? actual.region, hazmat: ReadonlySet<string> = NO_HAZMAT): void {
+    actual.fees = correctFulfillmentFee(actual, amazon, region, this.nowFn().toISOString().slice(0, 10), isHazmat(hazmat, actual.personTokenId, actual.sku));
     actual.moneyLost = moneyLostOf(amazon, actual.fees);
   }
 
@@ -438,13 +449,14 @@ export class FeeProtectorRepository extends CommonRepository<FeeProtector> {
    */
   async refreshActualFees(personId: string): Promise<FeeProtector[]> {
     const all = await this.getAllByPersonId(personId);
+    const hz = await this.repos.productCosts.hazmatKeys(personId);
     const changed: FeeProtector[] = [];
     for (const actual of all.filter((a) => a.feeProtectorType === ACTUAL)) {
       const amazon = all.find((a) => a.feeProtectorType === AMAZON && a.asin === actual.asin && a.fnSKU === actual.fnSKU)
         ?? all.find((a) => a.feeProtectorType === AMAZON && a.asin === actual.asin);
       if (!amazon) continue;
       const before = [actual.fees, actual.moneyLost, actual.unitsSold];
-      this.price(actual, amazon);
+      this.price(actual, amazon, undefined, hz);
       actual.unitsSold = amazon.unitsSold;
       if (before[0] !== actual.fees || before[1] !== actual.moneyLost || before[2] !== actual.unitsSold) changed.push(actual);
     }

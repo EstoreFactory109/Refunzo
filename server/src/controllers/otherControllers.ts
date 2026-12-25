@@ -237,7 +237,11 @@ export function productCostRoutes(d: AppDeps): Router {
     let body: unknown;
     try { body = JSON.parse(bodyText(ctx.req)); } catch { throw new HttpError(400, 'The body must be JSON.', {}); }
     if (!Array.isArray(body)) throw new HttpError(400, 'A list of costs is required.', {});
-    const edits = body.map((e) => ({ personTokenId: String((e as Record<string, unknown>)?.['personTokenId'] ?? ''), sku: String((e as Record<string, unknown>)?.['sku'] ?? ''), cost: (e as Record<string, unknown>)?.['cost'] as number | null }));
+    const edits = body.map((e) => {
+      const o = (e ?? {}) as Record<string, unknown>;
+      // isHazmat only when sent: an older page that leaves it out keeps the flag
+      return { personTokenId: String(o['personTokenId'] ?? ''), sku: String(o['sku'] ?? ''), cost: o['cost'] as number | null, ...('isHazmat' in o ? { isHazmat: o['isHazmat'] as boolean | null } : {}) };
+    });
     return { saved: await asBadRequest(() => d.repos.productCosts.save(requirePerson(ctx.session), edits)) };
   }));
   r.get('/download/template', action(async (ctx) => {

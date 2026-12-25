@@ -26,6 +26,8 @@ export interface FeeInput {
   apparel: boolean;
   /** Amazon's product group from the fees report: AU columns depend on it */
   productGroup: string | null;
+  /** dangerous goods (the seller's Hazmat tick on Product costs): US standard-size hazmat rates */
+  hazmat?: boolean;
   /** the day priced, YYYY-MM-DD */
   day: string;
 }
@@ -87,19 +89,20 @@ export function auColumn(price: number | null, productGroup: string | null): num
   return 3;
 }
 
-function usFee(card: UsCard, l: number, m: number, s: number, unit: number, price: number | null, apparel: boolean, productGroup: string | null): FeeResult {
+function usFee(card: UsCard, l: number, m: number, s: number, unit: number, price: number | null, apparel: boolean, productGroup: string | null, hazmat = false): FeeResult {
   const col = usColumn(card, price, productGroup);
   const dim = (l * m * s) / 139;
   const ship = Math.max(unit, dim);
   const out = (fee: number, tier: string, w: number) => ({ fee, tier, card: card.name, shippingWeight: w });
   // small standard: unit weight only
   if (fits(l, 15) && fits(m, 12) && fits(s, 0.75) && fits(unit, 1)) {
-    const b = band(apparel ? card.smallStandard.apparel : card.smallStandard.nonApparel, unit)!;
+    const b = band(hazmat && card.smallStandard.hazmat ? card.smallStandard.hazmat : apparel ? card.smallStandard.apparel : card.smallStandard.nonApparel, unit)!;
     return out(b.fees[col]!, 'Small standard', unit);
   }
   if (fits(l, 18) && fits(m, 14) && fits(s, 8) && fits(ship, 20)) {
-    const b = band(apparel ? card.largeStandard.apparel : card.largeStandard.nonApparel, ship);
-    const fee = b ? b.fees[col]! : rated(apparel ? card.largeStandard.over3.apparel : card.largeStandard.over3.nonApparel, ship, col);
+    const hz = hazmat && card.largeStandard.hazmat && card.largeStandard.over3.hazmat;
+    const b = band(hz ? card.largeStandard.hazmat! : apparel ? card.largeStandard.apparel : card.largeStandard.nonApparel, ship);
+    const fee = b ? b.fees[col]! : rated(hz ? card.largeStandard.over3.hazmat! : apparel ? card.largeStandard.over3.apparel : card.largeStandard.over3.nonApparel, ship, col);
     return out(fee, 'Large standard', ship);
   }
   const lengthGirth = l + 2 * (m + s);
@@ -158,7 +161,7 @@ export function fulfillmentFee(input: FeeInput): FeeResult | null {
   const [l, m, s] = raw.map((v) => toLength(v!, input.dimensionUnits, card.region)).sort((a, b) => b - a) as [number, number, number];
   const w = toWeight(input.weight, input.weightUnits, card.region);
   if (card.region === 'USA') {
-    const r = usFee(card, l, m, s, w, input.price, input.apparel, input.productGroup);
+    const r = usFee(card, l, m, s, w, input.price, input.apparel, input.productGroup, input.hazmat === true);
     // handling fees are added after the fuel surcharge: Amazon names the surcharge on fulfillment fees only, so this can only under-claim
     return { ...r, fee: round2(r.fee * surcharged(card, input.day) + (r.handlingFee ?? 0)) };
   }
