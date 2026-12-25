@@ -271,6 +271,17 @@ describe.skipIf(!TEST_MYSQL_URL)('removal orders that came back damaged or wrong
     // units 0 removes the report and its claim
     await k.repos.removalProblems.save(P, report({ units: 0 }));
     expect((await claims()).map((c) => c.t)).toEqual(['removal_grading']);
+    // reported again: the removed row comes back (its key is still taken), no duplicate
+    const idOf = async (t: string) => (await raw(`SELECT Id i, IsActive a FROM BackendOtherClaims WHERE ClaimType = '${t}'`)) as { i: string; a: number }[];
+    const before = await idOf('removal_damaged');
+    await k.repos.removalProblems.save(P, report({ units: 3 }));
+    expect(await idOf('removal_damaged')).toEqual([{ i: before[0]!.i, a: 1 }]);
+    expect((await claims()).find((c) => c.t === 'removal_damaged')!.u).toBe(3);
+    // deleted by the team in the back office: stays deleted when the seller changes the report
+    const row = (await k.repos.backendOtherClaims.get((c) => c.claimType === 'removal_grading'))[0]!;
+    await k.repos.backendOtherClaims.delete(row, U(99));
+    await k.repos.removalProblems.save(P, report({ problemType: 'grading', units: 2 }));
+    expect(await idOf('removal_grading')).toEqual([{ i: row.id, a: 0 }]);
   });
 
   it('Australia: 120 days; grading counts from the removal date (the order\'s request date)', async () => {

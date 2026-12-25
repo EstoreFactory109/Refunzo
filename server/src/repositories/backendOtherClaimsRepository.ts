@@ -116,16 +116,31 @@ export class BackendOtherClaimsRepository extends CommonRepository<BackendOtherC
       and(eq(backendOtherClaims.personTokenId, token.id.toLowerCase()), eq(backendOtherClaims.claimType, type), eq(backendOtherClaims.isActive, true)));
   }
 
+  /** The removed rows of one type (IsActive = 0): their keys are still taken (UX_BackendOtherClaims_Key). */
+  private removed(token: PersonTokens, type: OtherClaimType): Promise<BackendOtherClaims[]> {
+    return this.get((c) => c.isActive === false && c.claimType === type && guidEq(c.personTokenId, token.id),
+      and(eq(backendOtherClaims.personTokenId, token.id.toLowerCase()), eq(backendOtherClaims.claimType, type), eq(backendOtherClaims.isActive, false)));
+  }
+
   /**
    * Writes the claims a detector found: new ones are inserted, existing ones (same type and key) updated, keeping their case. Rows the detector
    * would have found but no longer does (`stale` says which rows it looked at) are removed unless a case was filed for them.
+   * A claim found again after it was removed keeps its row (the key is unique, removed rows included): brought back when Refunzo removed it
+   * (removed in the seller's name: a detector run, a report taken back), left removed when the team deleted it in the back office.
    */
   async apply(token: PersonTokens, type: OtherClaimType, found: FoundClaim[], stale: (row: BackendOtherClaims) => boolean): Promise<{ inserted: number; updated: number; removed: number }> {
     const today = this.nowFn();
     const existing = await this.active(token, type);
     const byKey = new Map(existing.map((e) => [e.claimKey, e]));
+    const removedByKey = new Map((await this.removed(token, type)).map((e) => [e.claimKey, e]));
     const inserts: BackendOtherClaims[] = [], updates: BackendOtherClaims[] = [];
     for (const f of found) {
+      const removed = byKey.has(f.claimKey) ? undefined : removedByKey.get(f.claimKey.slice(0, 255));
+      if (removed) {
+        if (!guidEq(removed.modifiedBy ?? '', token.personId)) continue; // deleted by the team: stays deleted
+        removed.isActive = true;
+        byKey.set(f.claimKey, removed);
+      }
       const expected = f.unitValue === null ? null : round2(f.units * f.unitValue);
       const row = byKey.get(f.claimKey) ?? newBackendOtherClaims({
         id: newGuid(), personId: token.personId, region: token.region, personTokenId: token.id, claimType: type, claimKey: f.claimKey.slice(0, 255), reimbursedAmount: 0, caseId: '', caseStatus: '',
