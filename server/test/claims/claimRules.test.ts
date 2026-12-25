@@ -161,6 +161,29 @@ describe.skipIf(!TEST_MYSQL_URL)('claim sweep and totals (real MySQL)', () => {
     expect((await raw("SELECT ClaimStatus s, EligibleCheckedOn e FROM BackendShipments WHERE ShipmentId = 'FBA-T'"))[0]).toEqual({ s: 'not_yet', e: null });
   });
 
+  it('a product with two remeasure cases in 60 days waits until the older one is 60 days old; one case does not hold (spec F-1)', async () => {
+    const fee = (sku: string, over = {}) => newBackendFees({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, sku, fnSKU: `F-${sku}`, asin: `A-${sku}`, isActive: true, eventDate: day('2026-12-15'), ...over });
+    await k.repos.backendFees.insertRange([
+      fee('h', { caseId: 'C-1', caseLastSavedOn: day('2026-11-01') }),
+      fee('h'), // the new claim
+      fee('one', { caseId: 'C-3', caseLastSavedOn: day('2026-12-01') }),
+      fee('one'),
+      fee('old', { caseId: 'C-4', caseLastSavedOn: day('2026-09-01') }), fee('old', { caseId: 'C-5', caseLastSavedOn: day('2026-12-01') }),
+      fee('old'), // the September case is outside 60 days
+    ], P);
+    await raw(`INSERT INTO BackendOtherClaims (Id, PersonId, Region, PersonTokenId, ClaimType, ClaimKey, SKU, IsActive, EventDate, CaseId, CaseLastSavedOn)
+      VALUES ('${uid()}', '${P}', 'USA', '${TOK.toLowerCase()}', 'storage', 'st-h', 'h', 1, '2026-11-20', 'C-2', '2026-12-10')`);
+    const n = await k.repos.claims.sweep(TOK, today);
+    expect(n.remeasureHeld).toBe(1);
+    expect(await raw("SELECT SKU k, ClaimStatus s, DATE_FORMAT(ClaimableFrom, '%Y-%m-%d') f FROM BackendFees WHERE COALESCE(CaseId, '') = '' ORDER BY SKU")).toEqual([
+      { k: 'h', s: 'not_yet', f: '2026-12-31' }, // cases on 1 Nov and 10 Dec: 1 Nov + 60 days
+      { k: 'old', s: 'open', f: '2026-12-15' },
+      { k: 'one', s: 'open', f: '2026-12-15' },
+    ]);
+    await k.repos.claims.sweep(TOK, day('2026-12-31'));
+    expect((await raw("SELECT ClaimStatus s FROM BackendFees WHERE SKU = 'h' AND COALESCE(CaseId, '') = ''"))[0]).toEqual({ s: 'open' });
+  });
+
   it('expired claims leave Expected Refund; claims not stamped yet still count', async () => {
     await k.repos.backendDamagedInventory.insert(damaged({ referenceId: 'old', dateAndTime: day('2026-09-01'), expectedAmount: 100 }), P);
     await k.repos.backendDamagedInventory.insert(damaged({ referenceId: 'new', dateAndTime: day('2026-12-01'), expectedAmount: 7 }), P);

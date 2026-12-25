@@ -5,6 +5,7 @@ import type { ClaimKind } from '../repositories/claimDates.js';
 import { sql, type SQL } from 'drizzle-orm';
 import { observeWrite } from '../cache/writeObserver.js';
 import { sweepSql } from './claimRules.js';
+import { applyRemeasureHolds } from './remeasure.js';
 
 /** The claim table of each kind. */
 export const CLAIM_TABLES: Record<ClaimKind, string> = {
@@ -44,6 +45,8 @@ export async function sweepClaims(db: Db, personTokenId: string, today: Date, pe
   for (const kind of Object.keys(CLAIM_TABLES) as (keyof typeof CLAIM_TABLES)[]) {
     out[kind] = await run(CLAIM_TABLES[kind], sweepSql(kind, CLAIM_TABLES[kind], personTokenId, today));
   }
+  // Amazon's remeasurement limit: fee and storage claims of a SKU with two cases in 60 days wait (claims/remeasure.ts)
+  out['remeasureHeld'] = await observeWrite(CLAIM_TABLES.fee, who, () => observeWrite(CLAIM_TABLES.other, who, () => applyRemeasureHolds(db, personTokenId, today)));
   return out;
 }
 
