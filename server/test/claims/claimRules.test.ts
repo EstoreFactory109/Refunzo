@@ -1,3 +1,4 @@
+import { AdminShipmentsRepository } from '../../src/admin/repositories/adminShipmentsRepository.js';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { claimStatusLabel, daysLeft, ruleFor, ruleOfRow, stampClaim, statusAt, windowFor } from '../../src/claims/claimRules.js';
@@ -138,6 +139,26 @@ describe.skipIf(!TEST_MYSQL_URL)('claim sweep and totals (real MySQL)', () => {
       { k: 'au-m', f: '2026-10-16', u: '2027-02-13' }, { k: 'au-r', f: '2026-11-15', u: '2027-01-14' },
       { k: 'gb-r', f: '2026-11-30', u: '2027-01-29' }, { k: 'us-m', f: '2026-10-16', u: '2026-12-15' }, { k: 'us-r', f: '2026-11-30', u: '2027-01-29' }]);
     expect((await raw('SELECT DATE_FORMAT(ClaimableUntil, "%Y-%m-%d") u FROM BackendDamagedInventory'))[0].u).toBe('2026-11-30');
+  });
+
+  it('a shipment the team ticked "Eligible for investigation" opens on the tick day, before the 14-day fallback; untick brings the fallback back', async () => {
+    const ship = (id: string, over = {}) => newBackendShipments({ id: uid(), personId: P, region: 'USA', personTokenId: TOK, isActive: true, shipmentId: id, shipmentName: 'FBA STA (12/10/2026 10:00)-X', ...over });
+    await k.repos.backendShipments.insertRange([ship('FBA-T', { eligibleCheckedOn: day('2026-12-15') }), ship('FBA-U'), ship('FBA-LATE', { eligibleCheckedOn: day('2026-12-30') })], P);
+    await k.repos.claims.sweep(TOK, today);
+    expect(await raw('SELECT ShipmentId i, ClaimStatus s, DATE_FORMAT(ClaimableFrom, "%Y-%m-%d") f FROM BackendShipments ORDER BY ShipmentId')).toEqual([
+      { i: 'FBA-LATE', s: 'not_yet', f: '2026-12-24' }, // a tick later than the fallback changes nothing
+      { i: 'FBA-T', s: 'open', f: '2026-12-15' },
+      { i: 'FBA-U', s: 'not_yet', f: '2026-12-24' },
+    ]);
+    // the back office: tick, then untick (scope: the connection must match)
+    const admin = new AdminShipmentsRepository({ db: k.t.db, now: () => today }, k.repos, {} as never);
+    expect(await admin.saveEligible('FBA-U', true, OTHER, U(99))).toBe(false);
+    expect(await admin.saveEligible('FBA-U', true, TOK, U(99))).toBe(true);
+    expect((await raw("SELECT ClaimStatus s, DATE_FORMAT(EligibleCheckedOn, '%Y-%m-%d') e, EligibleCheckedBy b FROM BackendShipments WHERE ShipmentId = 'FBA-U'"))[0])
+      .toEqual({ s: 'open', e: '2026-12-21', b: U(99).toLowerCase() });
+    await admin.saveEligible('FBA-T', false, TOK, U(99));
+    await k.repos.claims.sweep(TOK, today);
+    expect((await raw("SELECT ClaimStatus s, EligibleCheckedOn e FROM BackendShipments WHERE ShipmentId = 'FBA-T'"))[0]).toEqual({ s: 'not_yet', e: null });
   });
 
   it('expired claims leave Expected Refund; claims not stamped yet still count', async () => {

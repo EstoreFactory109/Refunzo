@@ -53,6 +53,8 @@ export interface ReconConfig {
   scope?: (r: ReconRow) => string | null;
   /** a line shown above the list (Shipments: Amazon's one-claim-per-shipment rule) */
   note?: string;
+  /** Shipments: an "Eligible" tick box, the day the team saw "Eligible for investigation" in Seller Central (opens the claim that day) */
+  eligible?: boolean;
 }
 
 /** Days Left: blank without a deadline; red in the last 7 days of a claim that can still be filed (Open / Check window). */
@@ -151,6 +153,21 @@ export default function ReconciliationPage({ config }: { config: ReconConfig }) 
     }
   };
 
+  const setEligible = async (r: ReconRow, checked: boolean) => {
+    const key = keyOf(r);
+    grid.patchRows((a) => a.map((x) => (keyOf(x) === key ? { ...x, eligibleCheckedOn: checked ? new Date().toISOString() : null } : x)));
+    const q = scopeQuery(r);
+    try {
+      const res = await send('POST', `${config.controller}/eligible/${encodeURIComponent(idOf(r))}${q}${q ? '&' : '?'}checked=${checked}`);
+      if (!res.ok) setError(responseError(res, 'Saving the eligibility'));
+      await load(); // the claim's status and window change with it
+    } catch (e) {
+      console.error(e);
+      setError(errorText(e, 'Saving the eligibility'));
+      await load();
+    }
+  };
+
   const doDelete = async () => {
     const r = deleteRow;
     setDeleteRow(null);
@@ -173,6 +190,16 @@ export default function ReconciliationPage({ config }: { config: ReconConfig }) 
   const tail = config.tailWidth ?? '8%';
   const columns: Column<ReconRow>[] = [
     ...config.columns,
+    ...(config.eligible ? [{
+      key: 'eligibleCheckedOn', caption: 'Eligible', width: tail, ...cell,
+      render: (r: ReconRow) => (
+        <label className="d-inline-flex align-items-center gap-1 mb-0">
+          <input type="checkbox" className="form-check-input" aria-label={`${idOf(r)} is eligible for investigation`} checked={!!r.eligibleCheckedOn}
+            onChange={(ev) => void setEligible(r, ev.target.checked)} />
+          {r.eligibleCheckedOn ? <small>{formatDate(r.eligibleCheckedOn as string, 'dd-MMM-yyyy')}</small> : null}
+        </label>
+      ),
+    } as Column<ReconRow>] : []),
     // the claim's window (server/src/claims/claimRules.ts): whether it can still be filed, and the last day to file it
     { key: 'claimStatus', caption: 'Claim Status', width: tail, ...cell, render: (r) => <ClaimChip status={s(r.claimStatus)} /> },
     { key: 'claimableUntil', caption: 'Claim By', width: tail, ...cell, render: (r) => <span>{r.claimableUntil ? formatDate(r.claimableUntil as string, 'dd-MMM-yyyy') : ''}</span> },

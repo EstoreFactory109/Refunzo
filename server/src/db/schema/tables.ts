@@ -304,6 +304,8 @@ export const backendShipments = mysqlTable("BackendShipments", {
   grossAmount: double("GrossAmount"),
   amazonPaidAmount: double("AmazonPaidAmount"),
   amazonPaidUnits: double("AmazonPaidUnits"),
+  eligibleCheckedOn: datetime("EligibleCheckedOn", { mode: 'date' }),
+  eligibleCheckedBy: char("EligibleCheckedBy", { length: 36 }),
 });
 
 export const backendUnderpaid = mysqlTable("BackendUnderpaid", {

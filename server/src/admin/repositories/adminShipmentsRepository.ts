@@ -1,4 +1,4 @@
-import { claimListFields, claimStatusLabelSql, daysLeftSql, ruleLabelSql, statusAt } from '../../claims/claimRules.js';
+import { claimListFields, claimStatusLabelSql, daysLeftSql, ruleLabelSql, statusAt, windowFor } from '../../claims/claimRules.js';
 import { valuationLabelSql } from '../../claims/valuation.js';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { dayWindow } from '../../grids/dateWindow.js';
@@ -34,7 +34,7 @@ const fileNamesSql = (type: string): SqlColumn => sqlText(sql`(SELECT GROUP_CONC
 const shipmentColumns = (today: Date): Record<string, SqlColumn> => ({
   shipmentId: sqlText(backendShipments.shipmentId), shippedQuantity: sqlNumber(sql`${backendShipments.shippedQuantity}`), locatedQuantity: sqlNumber(sql`${backendShipments.locatedQuantity}`),
   discrepancyQuantity: sqlNumber(sql`${backendShipments.discrepancyQuantity}`), expectedAmount: sqlNumber(r2Sql(sql`COALESCE(${backendShipments.expectedAmount}, 0)`)),
-  currency: sqlNullableText(backendShipments.currency), reimbursedAmount: sqlNumber(r2Sql(backendShipments.reimbursedAmount)), // NULL stays NULL here (no `?? 0`)
+  currency: sqlNullableText(backendShipments.currency), eligibleCheckedOn: sqlDate(backendShipments.eligibleCheckedOn), reimbursedAmount: sqlNumber(r2Sql(backendShipments.reimbursedAmount)), // NULL stays NULL here (no `?? 0`)
   claimStatus: sqlText(claimStatusLabelSql(backendShipments.claimStatus)), claimableUntil: sqlDate(backendShipments.claimableUntil),
   daysLeft: sqlNumber(daysLeftSql(today)), rule: sqlText(ruleLabelSql('shipments')), valuation: sqlText(valuationLabelSql(backendShipments.valuationBasis)),
   caseId: sqlText(backendShipments.caseId), caseStatus: sqlText(backendShipments.caseStatus), highlightColor: sqlNumber(sql`${backendShipments.highlightColor}`),
@@ -101,7 +101,7 @@ export class AdminShipmentsRepository {
       expectedAmount: roundAwayFromZero(s.expectedAmount ?? 0, 2), currency: s.currency, highlightColor: s.highlightColor,
       reimbursedAmount: s.reimbursedAmount === null ? null : roundAwayFromZero(s.reimbursedAmount, 2), caseId: s.caseId, caseStatus: s.caseStatus,
       invoiceFiles: filesOf(s, INVOICE), bolFiles: filesOf(s, BOL),
-    })).map((row, i) => ({ ...row, ...claimListFields(rows[i]!, 'shipments', this.now()) }));
+    })).map((row, i) => ({ ...row, eligibleCheckedOn: rows[i]!.eligibleCheckedOn, ...claimListFields(rows[i]!, 'shipments', this.now()) }));
   }
 
   /** GetActualFile: the stored document of an active upload the user may see, or null (the .NET answered an empty file with an empty name). */
@@ -137,6 +137,25 @@ export class AdminShipmentsRepository {
       backendPersonId: adminId, personId: existing.personId, region: existing.region, personTokenId: existing.personTokenId, notificationId: existing.caseId,
       notificationMessage: message, notificationDate: this.now(), isDismissed: false, highlightColor: 1,
     }));
+    return true;
+  }
+
+  /**
+   * The team saw "Eligible for investigation" on the shipment's Contents tab in Seller Central (checked) or takes that back. A checked
+   * shipment is claimable from that day, even before the 14-day fallback (the daily sweep keeps it so). Returns false for an unknown row.
+   */
+  async saveEligible(shipmentId: string, checked: boolean, personTokenId: string, adminId: string, scope: AdminScope = SCOPE_ALL): Promise<boolean> {
+    const existing = await this.activeByShipment(shipmentId, personTokenId, scope);
+    if (!existing) return false;
+    const now = this.now();
+    existing.eligibleCheckedOn = checked ? (existing.eligibleCheckedOn ?? now) : null;
+    existing.eligibleCheckedBy = checked ? (existing.eligibleCheckedBy ?? adminId) : null;
+    // the window as the next sweep will stamp it: the 14-day start (from the event date) or the tick day, whichever is first
+    const fallback = windowFor('shipments', existing.region, existing.eventDate)?.claimableFrom ?? null;
+    const tick = existing.eligibleCheckedOn ? new Date(Date.UTC(existing.eligibleCheckedOn.getUTCFullYear(), existing.eligibleCheckedOn.getUTCMonth(), existing.eligibleCheckedOn.getUTCDate())) : null;
+    existing.claimableFrom = tick && (!fallback || tick < fallback) ? tick : (fallback ?? existing.claimableFrom); // no event date: the sweep sets it
+    existing.claimStatus = statusAt(existing, now);
+    await this.repos.backendShipments.update(existing, adminId);
     return true;
   }
 

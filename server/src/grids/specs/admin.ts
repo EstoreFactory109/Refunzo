@@ -48,7 +48,7 @@ export const reconciliationSpecs: Record<string, GridSpec<Row>> = {
     name: 'admin-shipments',
     columns: [
       { key: 'shipmentId', caption: 'Shipment Id', value: (r) => str(r['shipmentId']) }, num('shippedQuantity', 'Shipped'), num('locatedQuantity', 'Located'), num('discrepancyQuantity', 'Discrepancy'), money('expectedAmount', 'Expected'), num('currency', 'Currency'),
-      ...tail, files('invoiceFiles', 'Download Invoices'), files('bolFiles', 'Download BOL'),
+      dateCol('eligibleCheckedOn', 'Eligible'), ...tail, files('invoiceFiles', 'Download Invoices'), files('bolFiles', 'Download BOL'),
     ],
   },
 };

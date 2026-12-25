@@ -210,8 +210,14 @@ export function claimDaySql(kind: ClaimKind): SQL {
  */
 export function sweepSql(kind: ClaimKind, table: string, personTokenId: string, today: Date): SQL {
   const day = claimDaySql(kind);
+  const from = offsetSql(kind, day, (r) => r.fromDays);
+  // inbound: a team member who saw "Eligible for investigation" in Seller Central (EligibleCheckedOn, migration 022) opens the claim that
+  // day, even before the 14-day fallback; MySQL sets the columns left to right, so ClaimStatus below sees this ClaimableFrom
+  const claimableFrom = kind === 'shipments'
+    ? sql`(CASE WHEN EligibleCheckedOn IS NULL THEN ${from} ELSE LEAST(COALESCE(${from}, DATE(EligibleCheckedOn)), DATE(EligibleCheckedOn)) END)`
+    : from;
   return sql`UPDATE ${sql.raw(`\`${table}\``)} SET
-      ClaimableFrom = ${offsetSql(kind, day, (r) => r.fromDays)},
+      ClaimableFrom = ${claimableFrom},
       ClaimVerifyAfter = ${offsetSql(kind, day, (r) => r.verifyAfterDays)},
       ClaimableUntil = ${offsetSql(kind, day, (r) => r.untilDays)},
       ClaimStatus = ${claimStatusSql(today)}

@@ -70,7 +70,8 @@ const files = (key: string, caption: string): Column<ReconRow> => ({
 
 export const SHIPMENTS: ReconConfig = {
   nav: 'shipment', title: 'Shipment Reconciliation', controller: 'Shipment', idKey: 'shipmentId', tailWidth: '10%', caseIdLeft: true,
-  note: 'Amazon accepts one claim per shipment: include every product short in it.',
+  note: 'Tick Eligible once the shipment shows "Eligible for investigation" on its Contents tab in Seller Central: the claim opens that day (otherwise 14 days after receipt). Amazon accepts one claim per shipment: include every product short in it.',
+  eligible: true,
   // ShipmentId is not unique across clients: rows are keyed by merchant + shipment, and the merchant travels with every change
   rowKey: (r) => `${str(r.personTokenId)}|${str(r.shipmentId)}`,
   scope: (r) => str(r.personTokenId),

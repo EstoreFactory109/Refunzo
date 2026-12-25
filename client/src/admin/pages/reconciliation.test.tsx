@@ -265,4 +265,18 @@ describe('Shipments', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true));
     expect(calls.find((c) => c.method === 'DELETE')!.url).toBe(`Shipment/delete/SAME?personTokenId=${T2}`);
   });
+
+  it('the Eligible tick saves the day "Eligible for investigation" was seen, with the merchant; a ticked row shows its date', async () => {
+    const calls = mockFetch(base((c) => (c.url === 'Shipment/grid/view/model'
+      ? { body: [ship('FBA1', A, T1), ship('FBA2', A, T1, { eligibleCheckedOn: '2026-12-15T00:00:00' })] }
+      : c.method !== 'GET' ? { body: '' } : undefined)));
+    renderAt(<Shipments />, '/shipments', admin);
+    await screen.findByText('FBA1');
+    expect(screen.getByRole('note')).toHaveTextContent('Eligible for investigation');
+    expect(screen.getByLabelText('FBA2 is eligible for investigation')).toBeChecked();
+    expect(screen.getByText('15-Dec-2026')).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('FBA1 is eligible for investigation'));
+    await waitFor(() => expect(calls.some((c) => c.url.startsWith('Shipment/eligible/'))).toBe(true));
+    expect(calls.find((c) => c.url.startsWith('Shipment/eligible/'))!.url).toBe(`Shipment/eligible/FBA1?personTokenId=${T1}&checked=true`);
+  });
 });

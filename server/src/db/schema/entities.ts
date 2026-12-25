@@ -619,6 +619,9 @@ export interface BackendShipments {
   grossAmount: number | null;
   amazonPaidAmount: number | null;
   amazonPaidUnits: number | null;
+  /** the day a team member saw "Eligible for investigation" in Seller Central (migration 022) */
+  eligibleCheckedOn: Date | null;
+  eligibleCheckedBy: string | null;
 }
 /** new BackendShipments() with the C# property initialisers / default(T) values. */
 export function newBackendShipments(init: Partial<BackendShipments> = {}): BackendShipments {
@@ -654,6 +657,8 @@ export function newBackendShipments(init: Partial<BackendShipments> = {}): Backe
     grossAmount: null,
     amazonPaidAmount: null,
     amazonPaidUnits: null,
+    eligibleCheckedOn: null,
+    eligibleCheckedBy: null,
     ...init,
   };
 }
